@@ -214,38 +214,38 @@ export const LiveThankYouPage: React.FC<LiveThankYouPageProps> = ({
   // Brand Name & Visuals (siempre desde BD / proyecto)
   const brandName = (tyConfig.headerLogoText || content.brandName || rawProjectTopic || project?.name || "Academia Digital").trim();
 
-  // WhatsApp Link Resolution (Configurado en Hotlinks / Project Wizard - Imagen 4)
-  const isValidWhatsappUrl = (url: string | null | undefined): boolean => {
+  // Enlace del botón de comunidad / WhatsApp (acepta cualquier URL válida configurada por el usuario)
+  const isValidGroupUrl = (url: string | null | undefined): boolean => {
     if (!url) return false;
     const cleanUrl = url.trim();
     const lowerUrl = cleanUrl.toLowerCase();
-    if (cleanUrl === '' || cleanUrl === '#') return false;
-    // Evitar URLs que correspondan al panel de control o edición del proyecto
-    if (lowerUrl.includes('aprende.marketing/dashboard') || lowerUrl.includes('projects/edit') || lowerUrl.includes('aprende.marketing/admin')) {
-      return false;
-    }
-    // Evitar enlaces que no pertenezcan a WhatsApp (como Canva, Google Drive, descargas, etc.)
     if (
-      lowerUrl.includes('canva.com') ||
-      lowerUrl.includes('canva.link') ||
-      lowerUrl.includes('drive.google') ||
-      lowerUrl.includes('dropbox') ||
-      lowerUrl.includes('pdf')
+      cleanUrl === '' ||
+      cleanUrl === '#' ||
+      lowerUrl === 'https://chat.whatsapp.com/demo' ||
+      lowerUrl.startsWith('javascript:') ||
+      lowerUrl.startsWith('data:') ||
+      lowerUrl.startsWith('vbscript:')
     ) {
       return false;
     }
-    // Para ser un enlace de WhatsApp válido, debe ser una URL de WhatsApp (ej: chat.whatsapp.com, wa.me, api.whatsapp.com, wa.link, whatsapp.com)
-    return lowerUrl.includes('whatsapp') || lowerUrl.includes('wa.me') || lowerUrl.includes('wa.link');
+    try {
+      const normalized = /^https?:\/\//i.test(cleanUrl) ? cleanUrl : `https://${cleanUrl}`;
+      const parsed = new URL(normalized);
+      return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname && parsed.hostname.includes('.'));
+    } catch {
+      return false;
+    }
   };
 
   const rawWhatsapp = 
-    (project?.whatsappGroupUrl && isValidWhatsappUrl(project.whatsappGroupUrl))
+    (project?.whatsappGroupUrl && isValidGroupUrl(project.whatsappGroupUrl))
       ? project.whatsappGroupUrl.trim()
-      : (project?.whatsapp_group_url && isValidWhatsappUrl(project.whatsapp_group_url))
+      : (project?.whatsapp_group_url && isValidGroupUrl(project.whatsapp_group_url))
         ? project.whatsapp_group_url.trim()
-        : ((project?.multimedia_json as any)?.whatsappGroupUrl && isValidWhatsappUrl((project.multimedia_json as any).whatsappGroupUrl))
+        : ((project?.multimedia_json as any)?.whatsappGroupUrl && isValidGroupUrl((project.multimedia_json as any).whatsappGroupUrl))
           ? (project.multimedia_json as any).whatsappGroupUrl.trim()
-          : (tyConfig.ctaLink && isValidWhatsappUrl(tyConfig.ctaLink))
+          : (tyConfig.ctaLink && isValidGroupUrl(tyConfig.ctaLink))
             ? tyConfig.ctaLink.trim()
             : null;
 

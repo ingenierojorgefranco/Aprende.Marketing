@@ -206,7 +206,7 @@ const attachProjectData = (page) => {
             if (effectiveTy.stepsSubtitle) ty.stepsSubtitle = effectiveTy.stepsSubtitle;
             if (effectiveTy.footerTagline) ty.footerTagline = effectiveTy.footerTagline;
 
-            if (resolvedWhatsappUrl && (!ty.ctaLink || ty.ctaLink === '#' || ty.ctaLink === 'https://chat.whatsapp.com/demo')) {
+            if (resolvedWhatsappUrl) {
                 ty.ctaLink = resolvedWhatsappUrl;
             }
 

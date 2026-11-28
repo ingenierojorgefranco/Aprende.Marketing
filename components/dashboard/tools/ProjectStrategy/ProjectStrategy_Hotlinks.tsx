@@ -133,8 +133,10 @@ export const ProjectStrategy_Hotlinks: React.FC<ProjectStrategy_HotlinksProps> =
                 },
                 multimedia_json: {
                     ...currentMultimedia,
+                    whatsappGroupUrl: form.whatsappGroupUrl.trim(),
                     thankYouPage: {
                         ...(currentMultimedia.thankYouPage || {}),
+                        ctaLink: form.whatsappGroupUrl.trim(),
                         ...(firstHotlinkUrl ? { upsellButtonUrl: firstHotlinkUrl } : {})
                     }
                 }
