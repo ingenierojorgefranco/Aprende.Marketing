@@ -444,8 +444,8 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
       {/* Reproductor Principal */}
       <div className="relative bg-[#060a12] rounded-2xl sm:rounded-3xl overflow-hidden border border-slate-800 shadow-2xl w-full">
         
-        {/* Top Overlay Bar */}
-        <div className="absolute top-4 left-4 z-20 flex flex-wrap items-center gap-2 bg-black/70 backdrop-blur-md border border-white/10 px-3 py-1.5 rounded-xl max-w-[calc(100%-2rem)]">
+        {/* Top Overlay Bar (oculto en móvil para dar protagonismo al video) */}
+        <div className="hidden md:flex absolute top-4 left-4 z-20 flex-wrap items-center gap-2 bg-black/70 backdrop-blur-md border border-white/10 px-3 py-1.5 rounded-xl max-w-[calc(100%-2rem)]">
           <span className="bg-[#FF5A1F] text-white text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md shadow-sm flex items-center gap-1 shrink-0">
             <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
             REPRODUCIENDO

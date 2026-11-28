@@ -1136,15 +1136,15 @@ export const StrategyReadyStep: React.FC<StepProps & { project?: any }> = ({ onN
         <motion.div 
             initial={{ opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="flex flex-col w-full max-w-[1400px] mx-auto px-2 sm:px-6 py-2 sm:py-4 font-sans relative space-y-6 sm:space-y-8"
+            className="flex flex-col w-full max-w-[1400px] mx-auto px-0 sm:px-6 py-2 sm:py-4 font-sans relative space-y-6 sm:space-y-8"
         >
             {/* Ambient Background Glows */}
             <div className="absolute inset-0 -z-10 pointer-events-none overflow-hidden flex items-center justify-center">
                 <div className="w-[900px] h-[900px] rounded-full bg-[#FF5A1F]/10 blur-[150px] opacity-70"></div>
             </div>
 
-            {/* Top Stepper Breadcrumbs */}
-            <div className="flex items-center justify-center gap-2 sm:gap-4 text-xs sm:text-sm font-medium pt-1">
+            {/* Top Stepper Breadcrumbs (solo PC) */}
+            <div className="hidden md:flex items-center justify-center gap-2 sm:gap-4 text-xs sm:text-sm font-medium pt-1">
                 <div className="flex items-center gap-2 px-4 py-2 rounded-full bg-[#161210] border border-[#FF5A1F]/30 text-zinc-300 shadow-sm">
                     <div className="w-4 h-4 rounded-full bg-[#FF5A1F] text-white flex items-center justify-center text-[10px] font-bold">
                         <Check className="w-2.5 h-2.5 stroke-[3]" />
@@ -1164,30 +1164,30 @@ export const StrategyReadyStep: React.FC<StepProps & { project?: any }> = ({ onN
             </div>
 
             {/* 2-Column Main Layout: Video Left, Content Right */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 xl:gap-14 items-center text-left pt-2 w-full">
-                {/* LEFT COLUMN: Interactive Browser Video Preview */}
-                <div className="lg:col-span-6 relative w-full pt-2 lg:pt-0 flex flex-col justify-center">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 xl:gap-14 items-center text-left pt-1 lg:pt-2 w-full">
+                {/* LEFT COLUMN: Interactive Browser Video Preview (solo video limpio en móvil, marco completo en PC) */}
+                <div className="lg:col-span-6 relative w-full flex flex-col justify-center">
                     {/* Glowing Backdrop */}
-                    <div className="absolute inset-0 bg-gradient-to-tr from-[#FF5A1F]/20 via-orange-600/10 to-transparent blur-3xl -z-10 rounded-3xl"></div>
+                    <div className="hidden lg:block absolute inset-0 bg-gradient-to-tr from-[#FF5A1F]/20 via-orange-600/10 to-transparent blur-3xl -z-10 rounded-3xl"></div>
                     
                     {/* Texto llamada a la acción del video */}
-                    <div className="relative z-10 mb-4 flex items-center justify-center w-full">
-                        <p className="text-yellow-400 font-extrabold text-[13px] sm:text-[14px] flex items-center gap-2 drop-shadow-[0_2px_15px_rgba(234,179,8,0.4)] animate-pulse bg-black/50 px-5 py-2.5 rounded-full border border-yellow-500/30 backdrop-blur-md text-center max-w-md md:max-w-none">
+                    <div className="relative z-10 mb-3 lg:mb-4 flex items-center justify-center w-full">
+                        <p className="text-yellow-400 font-extrabold text-[13px] sm:text-[14px] flex items-center gap-2 drop-shadow-[0_2px_15px_rgba(234,179,8,0.4)] animate-pulse bg-black/50 px-4 sm:px-5 py-2 sm:py-2.5 rounded-full border border-yellow-500/30 backdrop-blur-md text-center max-w-md md:max-w-none">
                             <MousePointer2 className="w-4 h-4 shrink-0" />
                             Haz clic en el video para conocer más detalles sobre tu página de captura
                         </p>
                     </div>
 
                     <div className="relative w-full">
-                        {/* Floating Wand Badge top-right */}
-                        <div className="absolute -top-3 -right-3 sm:-top-4 sm:-right-4 w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-[#FF5A1F] to-orange-600 flex items-center justify-center text-white shadow-[0_0_35px_rgba(255,90,31,0.65)] z-20 border border-orange-300/40">
-                            <Wand2 className="w-6 h-6 sm:w-7 sm:h-7" />
+                        {/* Floating Wand Badge top-right (solo PC) */}
+                        <div className="hidden lg:flex absolute -top-4 -right-4 w-14 h-14 rounded-2xl bg-gradient-to-br from-[#FF5A1F] to-orange-600 items-center justify-center text-white shadow-[0_0_35px_rgba(255,90,31,0.65)] z-20 border border-orange-300/40">
+                            <Wand2 className="w-7 h-7" />
                         </div>
 
-                        {/* Browser Container */}
-                        <div className="bg-[#0a0a0e] border border-[#FF5A1F]/35 rounded-2xl sm:rounded-3xl overflow-hidden shadow-[0_25px_60px_rgba(0,0,0,0.85)] relative">
-                        {/* Browser Top Navigation Bar */}
-                        <div className="bg-[#121218] border-b border-zinc-800/80 px-5 py-3.5 flex items-center justify-between">
+                        {/* Browser Container (en móvil sin marco ni relleno, solo video) */}
+                        <div className="lg:bg-[#0a0a0e] lg:border lg:border-[#FF5A1F]/35 lg:rounded-3xl lg:overflow-hidden lg:shadow-[0_25px_60px_rgba(0,0,0,0.85)] relative">
+                        {/* Browser Top Navigation Bar (solo PC) */}
+                        <div className="hidden lg:flex bg-[#121218] border-b border-zinc-800/80 px-5 py-3.5 items-center justify-between">
                             <div className="flex items-center gap-2">
                                 <div className="w-3.5 h-3.5 rounded-full bg-rose-500/80"></div>
                                 <div className="w-3.5 h-3.5 rounded-full bg-amber-500/80"></div>
@@ -1203,10 +1203,10 @@ export const StrategyReadyStep: React.FC<StepProps & { project?: any }> = ({ onN
                         </div>
 
                         {/* Browser Landing Page Content Preview */}
-                        <div className="relative p-4 bg-gradient-to-b from-[#101016] via-[#0d0d12] to-[#08080a] space-y-8 text-left overflow-hidden min-h-[440px] sm:min-h-[480px] flex flex-col justify-between">
+                        <div className="relative p-0 lg:p-4 lg:bg-gradient-to-b lg:from-[#101016] lg:via-[#0d0d12] lg:to-[#08080a] lg:space-y-8 text-left lg:overflow-hidden lg:min-h-[480px] flex flex-col justify-center lg:justify-between">
                             {/* Landing Video Preview */}
-                            <div className="relative z-10 w-full h-full flex flex-col items-center justify-center">
-                                <div className="w-full max-w-3xl aspect-video rounded-xl overflow-hidden shadow-2xl border border-white/10 bg-black/50">
+                            <div className="relative z-10 w-full flex flex-col items-center justify-center">
+                                <div className="w-full lg:max-w-3xl aspect-video rounded-xl overflow-hidden shadow-2xl border border-white/10 bg-black">
                                     <iframe 
                                         className="w-full h-full"
                                         src="https://www.youtube.com/embed/eer7wU3ePYQ?rel=0" 
@@ -1352,15 +1352,15 @@ export const LandingSuccessStep: React.FC<LandingSuccessProps> = ({ onNext, proj
         <motion.div 
             initial={{ opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="flex flex-col w-full max-w-[1400px] mx-auto px-2 sm:px-6 py-2 sm:py-4 font-sans relative space-y-6 sm:space-y-8"
+            className="flex flex-col w-full max-w-[1400px] mx-auto px-0 sm:px-6 py-2 sm:py-4 font-sans relative space-y-6 sm:space-y-8"
         >
             {/* Ambient Background Glows */}
             <div className="absolute inset-0 -z-10 pointer-events-none overflow-hidden flex items-center justify-center">
                 <div className="w-[900px] h-[900px] rounded-full bg-[#FF5A1F]/10 blur-[150px] opacity-70"></div>
             </div>
 
-            {/* Top Stepper Breadcrumbs */}
-            <div className="flex items-center justify-center gap-2 sm:gap-4 text-xs sm:text-sm font-medium pt-1">
+            {/* Top Stepper Breadcrumbs (solo PC) */}
+            <div className="hidden md:flex items-center justify-center gap-2 sm:gap-4 text-xs sm:text-sm font-medium pt-1">
                 <div className="flex items-center gap-2 px-4 py-2 rounded-full bg-[#161210] border border-[#FF5A1F]/30 text-zinc-300 shadow-sm">
                     <div className="w-4 h-4 rounded-full bg-[#FF5A1F] text-white flex items-center justify-center text-[10px] font-bold">
                         <Check className="w-2.5 h-2.5 stroke-[3]" />
@@ -1382,30 +1382,30 @@ export const LandingSuccessStep: React.FC<LandingSuccessProps> = ({ onNext, proj
             </div>
 
             {/* 2-Column Main Layout: Video Left, Content Right */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 xl:gap-14 items-center text-left pt-2 w-full">
-                {/* LEFT COLUMN: Interactive Reels & Video Content Preview Mockup */}
-                <div className="lg:col-span-6 relative w-full pt-2 lg:pt-0 flex flex-col justify-center">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 xl:gap-14 items-center text-left pt-1 lg:pt-2 w-full">
+                {/* LEFT COLUMN: Interactive Reels & Video Content Preview (solo video limpio en móvil, marco completo en PC) */}
+                <div className="lg:col-span-6 relative w-full flex flex-col justify-center">
                     {/* Glowing Backdrop */}
-                    <div className="absolute inset-0 bg-gradient-to-tr from-[#FF5A1F]/20 via-orange-600/10 to-transparent blur-3xl -z-10 rounded-3xl"></div>
+                    <div className="hidden lg:block absolute inset-0 bg-gradient-to-tr from-[#FF5A1F]/20 via-orange-600/10 to-transparent blur-3xl -z-10 rounded-3xl"></div>
                     
                     {/* Texto llamada a la acción del video */}
-                    <div className="relative z-10 mb-4 flex items-center justify-center w-full">
-                        <p className="text-yellow-400 font-extrabold text-[13px] sm:text-[14px] flex items-center gap-2 drop-shadow-[0_2px_15px_rgba(234,179,8,0.4)] animate-pulse bg-black/50 px-5 py-2.5 rounded-full border border-yellow-500/30 backdrop-blur-md text-center max-w-md md:max-w-none">
+                    <div className="relative z-10 mb-3 lg:mb-4 flex items-center justify-center w-full">
+                        <p className="text-yellow-400 font-extrabold text-[13px] sm:text-[14px] flex items-center gap-2 drop-shadow-[0_2px_15px_rgba(234,179,8,0.4)] animate-pulse bg-black/50 px-4 sm:px-5 py-2 sm:py-2.5 rounded-full border border-yellow-500/30 backdrop-blur-md text-center max-w-md md:max-w-none">
                             <MousePointer2 className="w-4 h-4 shrink-0" />
                             Haz clic en el video para conocer sobre Reels de atracción
                         </p>
                     </div>
 
                     <div className="relative w-full">
-                        {/* Video Icon Floating Badge */}
-                        <div className="absolute -top-3 -right-3 sm:-top-4 sm:-right-4 w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-[#FF5A1F] to-orange-600 flex items-center justify-center text-white shadow-[0_0_35px_rgba(255,90,31,0.65)] z-20 border border-orange-300/40">
-                            <Video className="w-6 h-6 sm:w-7 sm:h-7" />
+                        {/* Video Icon Floating Badge (solo PC) */}
+                        <div className="hidden lg:flex absolute -top-4 -right-4 w-14 h-14 rounded-2xl bg-gradient-to-br from-[#FF5A1F] to-orange-600 items-center justify-center text-white shadow-[0_0_35px_rgba(255,90,31,0.65)] z-20 border border-orange-300/40">
+                            <Video className="w-7 h-7" />
                         </div>
 
-                        {/* Reels Studio Frame */}
-                        <div className="bg-[#0a0a0e] border border-[#FF5A1F]/35 rounded-2xl sm:rounded-3xl overflow-hidden shadow-[0_25px_60px_rgba(0,0,0,0.85)] relative">
-                        {/* Studio Top Bar */}
-                        <div className="bg-[#121218] border-b border-zinc-800/80 px-5 py-3.5 flex items-center justify-between">
+                        {/* Reels Studio Frame (en móvil sin marco ni relleno, solo video) */}
+                        <div className="lg:bg-[#0a0a0e] lg:border lg:border-[#FF5A1F]/35 lg:rounded-3xl lg:overflow-hidden lg:shadow-[0_25px_60px_rgba(0,0,0,0.85)] relative">
+                        {/* Studio Top Bar (solo PC) */}
+                        <div className="hidden lg:flex bg-[#121218] border-b border-zinc-800/80 px-5 py-3.5 items-center justify-between">
                             <div className="flex items-center gap-2">
                                 <div className="w-3.5 h-3.5 rounded-full bg-rose-500/80"></div>
                                 <div className="w-3.5 h-3.5 rounded-full bg-amber-500/80"></div>
@@ -1423,11 +1423,11 @@ export const LandingSuccessStep: React.FC<LandingSuccessProps> = ({ onNext, proj
                         </div>
 
                         {/* Reels Studio Content Area */}
-                        <div className="relative p-4 bg-gradient-to-b from-[#101016] via-[#0d0d12] to-[#08080a] space-y-6 text-left overflow-hidden min-h-[440px] sm:min-h-[480px] flex flex-col justify-between">
+                        <div className="relative p-0 lg:p-4 lg:bg-gradient-to-b lg:from-[#101016] lg:via-[#0d0d12] lg:to-[#08080a] lg:space-y-6 text-left lg:overflow-hidden lg:min-h-[480px] flex flex-col justify-center lg:justify-between">
                             
                             {/* Landing Video Preview */}
-                            <div className="relative z-10 w-full h-full flex flex-col items-center justify-center">
-                                <div className="w-full max-w-3xl aspect-video rounded-xl overflow-hidden shadow-2xl border border-white/10 bg-black/50">
+                            <div className="relative z-10 w-full flex flex-col items-center justify-center">
+                                <div className="w-full lg:max-w-3xl aspect-video rounded-xl overflow-hidden shadow-2xl border border-white/10 bg-black">
                                     <iframe 
                                         className="w-full h-full"
                                         src="https://www.youtube.com/embed/jDr8mHAgus4?rel=0" 
@@ -1659,8 +1659,8 @@ export const SuccessStep: React.FC<{
                 <div className="w-[600px] h-[600px] rounded-full bg-[#FF5A1F]/10 blur-[140px] opacity-70"></div>
             </div>
 
-            {/* Top Stepper Breadcrumbs */}
-            <div className="flex items-center justify-center gap-3 sm:gap-6 text-xs sm:text-sm font-semibold">
+            {/* Top Stepper Breadcrumbs (solo PC) */}
+            <div className="hidden md:flex items-center justify-center gap-3 sm:gap-6 text-xs sm:text-sm font-semibold">
                 <div className="flex items-center gap-2 text-white">
                     <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-[#FF5A1F] text-black flex items-center justify-center shrink-0">
                         <Check className="w-3.5 h-3.5 stroke-[3] text-black" />

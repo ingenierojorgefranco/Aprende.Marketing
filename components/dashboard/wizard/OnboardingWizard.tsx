@@ -892,39 +892,40 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     }
   }, [isStandaloneDashboard]);
 
-  const scrollTo = (ref: React.RefObject<HTMLDivElement | null>) => {
-    setTimeout(() => {
-      if (ref.current) {
-        ref.current.scrollIntoView({
-          behavior: "smooth",
-          block: "center",
-        });
+  const scrollToTop = () => {
+    const resetAllScrolls = () => {
+      if (containerRef.current) {
+        containerRef.current.scrollTo({ top: 0, behavior: "auto" });
+        containerRef.current.scrollTop = 0;
       }
-    }, 400);
+      if (typeof document !== "undefined") {
+        const dashboardScroller = document.getElementById("dashboard-scroll-container");
+        if (dashboardScroller) {
+          dashboardScroller.scrollTop = 0;
+        }
+      }
+      if (typeof window !== "undefined") {
+        window.scrollTo({ top: 0, behavior: "auto" });
+      }
+    };
+
+    resetAllScrolls();
+    if (typeof window !== "undefined") {
+      window.requestAnimationFrame(() => {
+        resetAllScrolls();
+      });
+    }
   };
 
   useEffect(() => {
     if (selectedProject) {
-      scrollTo(unlockRef);
+      scrollToTop();
     }
   }, [selectedProject]);
 
   useEffect(() => {
-    if (step === "success" || step === "limit_reached") {
-      if (containerRef.current) {
-        containerRef.current.scrollTo({ top: 0, behavior: "smooth" });
-      }
-    }
-    if (step === "generating_strategy") scrollTo(strategyRef);
-    if (step === "strategy_ready") scrollTo(strategyReadyRef);
-    if (step === "show_avatars") scrollTo(avatarsRef);
-    if (step === "show_landing_prep") scrollTo(landingPrepRef);
-    if (step === "creating_web") scrollTo(creationRef);
-    if (step === "landing_success") scrollTo(landingSuccessRef);
-    if (step === "show_hooks") scrollTo(hooksRef);
-    if (step === "success") scrollTo(successRef);
-    if (step === "limit_reached") scrollTo(limitReachedRef);
-  }, [step]);
+    scrollToTop();
+  }, [step, location.pathname]);
 
   // Cargar artículos reales de la estrategia maestra/proyecto cuando se desbloquee (1 sola vez por ID de proyecto)
   useEffect(() => {
@@ -1618,7 +1619,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 bg-[#020202] overflow-y-auto overflow-x-hidden snap-y snap-mandatory z-[45] scroll-smooth selection:bg-[#FF5A1F] selection:text-white"
+      className="fixed inset-0 bg-[#020202] overflow-y-auto overflow-x-hidden z-[45] selection:bg-[#FF5A1F] selection:text-white"
     >
       {/* Header del Wizard */}
       <header
@@ -2295,7 +2296,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         ) : step === "welcome" ? (
           <div
             ref={welcomeRef}
-            className="w-full max-w-5xl mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-center items-center py-8 relative font-sans"
+            className="w-full max-w-5xl mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-start sm:justify-center items-center pt-20 sm:pt-24 pb-10 relative font-sans"
           >
             <WelcomeStep
               userData={user}
@@ -2308,7 +2309,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           </div>
         ) : step === "whatsapp_capture" ? (
           <div
-            className="w-full max-w-5xl mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-center items-center py-8 relative font-sans"
+            className="w-full max-w-5xl mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-start sm:justify-center items-center pt-20 sm:pt-24 pb-10 relative font-sans"
           >
             <WhatsAppOnboardingStep
               userName={user.name}
@@ -2330,7 +2331,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         ) : step === "selection" ? (
           <div
             ref={selectionRef}
-            className="w-full max-w-[1400px] mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-center py-8 relative font-sans"
+            className="w-full max-w-[1400px] mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-start sm:justify-center pt-20 sm:pt-24 pb-10 relative font-sans"
           >
             <ProjectSelectionStep
               projects={projects}
@@ -2345,7 +2346,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         ) : (step === "unlock" || step === "generating_strategy" || step === "creating_web") ? (
           <div
             ref={unlockRef}
-            className="w-full max-w-6xl mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-center py-8 relative font-sans overflow-hidden"
+            className="w-full max-w-6xl mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-start sm:justify-center pt-20 sm:pt-24 pb-10 relative font-sans overflow-hidden"
           >
             {step === "generating_strategy" || step === "creating_web" ? (
               <GenerationStep
@@ -2379,7 +2380,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         ) : step === "strategy_ready" ? (
           <div
             ref={strategyReadyRef}
-            className="w-full max-w-[1440px] mx-auto px-4 md:px-8 min-h-[calc(100vh-100px)] flex flex-col justify-center items-center py-6 relative font-sans"
+            className="w-full max-w-[1440px] mx-auto px-3 sm:px-4 md:px-8 min-h-[calc(100vh-100px)] flex flex-col justify-start lg:justify-center items-center pt-20 sm:pt-24 pb-10 relative font-sans"
           >
             <StrategyReadyStep
               userData={user}
@@ -2390,7 +2391,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         ) : step === "landing_success" ? (
           <div
             ref={landingSuccessRef}
-            className="w-full max-w-[1440px] mx-auto px-4 md:px-8 min-h-[calc(100vh-100px)] flex flex-col justify-center items-center py-6 relative font-sans"
+            className="w-full max-w-[1440px] mx-auto px-3 sm:px-4 md:px-8 min-h-[calc(100vh-100px)] flex flex-col justify-start lg:justify-center items-center pt-20 sm:pt-24 pb-10 relative font-sans"
           >
             <LandingSuccessStep
               userData={user}
@@ -2430,7 +2431,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         ) : step === "show_avatars" ? (
           <div
             ref={avatarsRef}
-            className="w-full max-w-6xl mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-center pt-24 pb-12 relative overflow-hidden"
+            className="w-full max-w-6xl mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-start sm:justify-center pt-24 pb-12 relative overflow-hidden"
           >
             <AvatarRevealStep
               userData={user}
@@ -2441,7 +2442,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         ) : step === "show_landing_prep" ? (
           <div
             ref={landingPrepRef}
-            className="w-full max-w-6xl mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-center pt-24 pb-12 relative overflow-hidden"
+            className="w-full max-w-6xl mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-start sm:justify-center pt-24 pb-12 relative overflow-hidden"
           >
             <LandingIntroStep
               userData={user}
@@ -2450,7 +2451,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
             />
           </div>
         ) : step === "generating_hooks" ? (
-          <div className="w-full max-w-6xl mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-center items-center py-8 relative font-sans overflow-hidden">
+          <div className="w-full max-w-6xl mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-start sm:justify-center items-center pt-20 sm:pt-24 pb-10 relative font-sans overflow-hidden">
             <GenerationStep
               progress={generationProgress}
               status={generationStatus}
@@ -2462,7 +2463,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         ) : (step === "show_hooks" || step === "success") ? (
           <div
             ref={successRef}
-            className="w-full max-w-[1440px] mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-center py-10 relative font-sans"
+            className="w-full max-w-[1440px] mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-start sm:justify-center pt-24 pb-12 relative font-sans"
           >
             <SuccessStep
               onFinish={handleFinishWizard}
