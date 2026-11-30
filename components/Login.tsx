@@ -18,9 +18,10 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<LoginMode>('db'); 
 
-  const isProduction = typeof window !== "undefined" && 
-    (window.location.hostname.includes("aprende.marketing") || 
-     window.location.hostname.includes("bajardepeso.online"));
+  const isLocalDev = typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" ||
+     window.location.hostname === "127.0.0.1");
+  const isProduction = !isLocalDev;
 
   const [logs, setLogs] = useState<string[]>([]);
   const navigate = useNavigate();

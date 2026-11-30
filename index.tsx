@@ -8,15 +8,17 @@ if (!rootElement) {
 throw new Error("Could not find root element to mount to");
 }
 
-// Detectar si estamos en producción real o en el dominio personalizado
-const isProductionDomain =
-  typeof window !== "undefined" &&
-  (window.location.hostname.includes("aprende.marketing") || 
-  window.location.hostname.includes("expertacejas.com") ||
-   window.location.hostname.includes("bajardepeso.online"));
+// Usar HashRouter únicamente en desarrollo local o entornos de preview; todos los dominios reales (incluyendo dominios personalizados) usan BrowserRouter
+const hostname = typeof window !== "undefined" ? window.location.hostname : "";
+const isLocalOrPreview =
+  !hostname ||
+  hostname === "localhost" ||
+  hostname === "127.0.0.1" ||
+  hostname.endsWith(".local") ||
+  hostname.includes("run.app");
 
 // Elegir Router dinámicamente
-const Router = isProductionDomain ? BrowserRouter : HashRouter;
+const Router = isLocalOrPreview ? HashRouter : BrowserRouter;
 
 const root = ReactDOM.createRoot(rootElement);
 root.render(

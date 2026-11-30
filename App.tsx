@@ -200,6 +200,7 @@ const App: React.FC = () => {
   const [isOffline, setIsOffline] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
   const [domainSlug, setDomainSlug] = useState<string | null>(null);
+  const [isCustomDomainHost, setIsCustomDomainHost] = useState(false);
   const [domainLoading, setDomainLoading] = useState(true);
 
   const navigate = useNavigate();
@@ -209,17 +210,25 @@ const App: React.FC = () => {
   useEffect(() => {
     const resolveDomain = async () => {
       const hostname = typeof window !== "undefined" ? window.location.hostname : "";
-      const systemDomains = ["localhost", "127.0.0.1", "aprende.marketing", "plataformadeventa.com", "generatorlanding.com"];
-      const isSystem = systemDomains.some(d => hostname.includes(d));
+      const systemDomains = [
+        "localhost",
+        "127.0.0.1",
+        "aprende.marketing",
+        "plataformadeventa.com",
+        "generatorlanding.com",
+        "run.app",
+      ];
+      const isSystem = !hostname || systemDomains.some(d => hostname.includes(d));
 
       if (!isSystem) {
+        setIsCustomDomainHost(true);
         try {
           const token = localStorage.getItem("plataformadeventacom_token");
           const headers: HeadersInit = {};
           if (token) {
             headers["Authorization"] = `Bearer ${token}`;
           }
-          const res = await fetch(`/api/public/pages/by-domain?domain=${hostname}&skipVisit=true`, {
+          const res = await fetch(`/api/public/pages/by-domain?domain=${encodeURIComponent(hostname)}&skipVisit=true`, {
             headers
           });
           if (res.ok) {
@@ -232,8 +241,12 @@ const App: React.FC = () => {
         } catch (e) {
           console.error("Error resolviendo dominio dinámico:", e);
         }
+        setDomainSlug(null);
+        setDomainLoading(false);
+        return;
       }
-      /* */ /* Actualización: Corrección de resolución de dominios personalizados: Se evita sobreescribir con null el slug detectado en base de datos. Solo se fuerza null si es un dominio del sistema o la detección falla. 27/05/2025 15:55 */
+
+      setIsCustomDomainHost(false);
       setDomainSlug(null);
       setDomainLoading(false);
     };
@@ -347,6 +360,25 @@ const App: React.FC = () => {
     return <>{children}</>;
   };
 
+  // AISLAMIENTO TOTAL DE DOMINIOS PERSONALIZADOS:
+  // En un dominio de cliente solo deben existir las rutas propias de su landing, nunca /login, /register, /dashboard ni rutas de Aprende.Marketing.
+  if (isCustomDomainHost) {
+    if (!domainSlug) {
+      return <NotFoundPage />;
+    }
+    return (
+      <Routes>
+        <Route path="/" element={<PublicLandingView forcedSlug={domainSlug} />} />
+        <Route path="/blog" element={<PublicLandingView forcedSlug={domainSlug} />} />
+        <Route path="/blog/*" element={<PublicLandingView forcedSlug={domainSlug} />} />
+        <Route path="/gracias" element={<PublicLandingView forcedSlug={domainSlug} />} />
+        <Route path="/privacidad" element={<PublicLandingView forcedSlug={domainSlug} />} />
+        <Route path="/terminos" element={<PublicLandingView forcedSlug={domainSlug} />} />
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    );
+  }
+
   return (
     <>
       <TrackingManager user={user} />
@@ -356,25 +388,9 @@ const App: React.FC = () => {
         <Route path="/admin/lp/:slug/*" element={<PublicLandingView />} />
         <Route path="/lp/:slug/*" element={<PublicLandingView />} />
 
-        {/* DOMINIOS PERSONALIZADOS DINÁMICOS */}
-        {domainSlug && (
-            <>
-              <Route path="/blog/*" element={<PublicLandingView forcedSlug={domainSlug} />} />
-              <Route path="/gracias" element={<PublicLandingView forcedSlug={domainSlug} />} />
-              <Route path="/privacidad" element={<PublicLandingView forcedSlug={domainSlug} />} />
-              <Route path="/terminos" element={<PublicLandingView forcedSlug={domainSlug} />} />
-            </>
-        )}
-
         <Route
           path="/"
-          element={
-            domainSlug ? (
-              <PublicLandingView forcedSlug={domainSlug} />
-            ) : (
-              <PublicHome user={user} onLogout={handleLogout} onUpdateUser={setUser} />
-            )
-          }
+          element={<PublicHome user={user} onLogout={handleLogout} onUpdateUser={setUser} />}
         />
 
         <Route path="/login" element={<RedirectIfAuthenticated><Login onLogin={handleLoginSubmit} /></RedirectIfAuthenticated>} />
