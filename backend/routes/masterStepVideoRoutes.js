@@ -55,7 +55,7 @@ router.get('/watched', async (req, res) => {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
         const userId = req.user?.id || null;
-        let query = 'SELECT video_id FROM user_watched_step_videos';
+        let query = 'SELECT DISTINCT video_id FROM user_watched_step_videos';
         let params = [];
         if (userId) {
             query += ' WHERE user_id = ?';
@@ -90,12 +90,25 @@ router.post('/watched', async (req, res) => {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
         const userId = req.user?.id || null;
-        await pool.query(
-            'INSERT IGNORE INTO user_watched_step_videos (user_id, video_id) VALUES (?, ?)',
-            [userId, videoId]
-        );
+        if (userId) {
+            await pool.query(
+                'INSERT IGNORE INTO user_watched_step_videos (user_id, video_id) VALUES (?, ?)',
+                [userId, videoId]
+            );
+        } else {
+            const [existing] = await pool.query(
+                'SELECT id FROM user_watched_step_videos WHERE user_id IS NULL AND video_id = ? LIMIT 1',
+                [videoId]
+            );
+            if (!existing || existing.length === 0) {
+                await pool.query(
+                    'INSERT INTO user_watched_step_videos (user_id, video_id) VALUES (NULL, ?)',
+                    [videoId]
+                );
+            }
+        }
 
-        let query = 'SELECT video_id FROM user_watched_step_videos';
+        let query = 'SELECT DISTINCT video_id FROM user_watched_step_videos';
         let params = [];
         if (userId) {
             query += ' WHERE user_id = ?';

@@ -489,11 +489,11 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
           )}
 
           <span className="bg-slate-800/90 text-slate-200 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border border-slate-700/80 shrink-0">
-            Video {activeVideoIndex >= 0 ? activeVideoIndex + 1 : 1}
+            {`Video ${activeVideoIndex >= 0 ? activeVideoIndex + 1 : 1}`}
           </span>
 
           <span className="text-white text-xs sm:text-sm font-semibold truncate max-w-[160px] sm:max-w-xs md:max-w-md">
-            {activeVideo?.title}
+            {activeVideo?.title || ''}
           </span>
         </div>
 
@@ -501,7 +501,7 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
         <div className="relative aspect-video w-full bg-black">
           <iframe 
             key={`iframe-${activeVideo?.id}-${activeVideo?.videoUrl || videoUrl}`}
-            className="w-full h-full border-0"
+            className="absolute inset-0 w-full h-full border-0 bg-black"
             src={getEmbedUrl(activeVideo?.videoUrl || videoUrl, isPlaying)} 
             title={activeVideo?.title || 'Video'} 
             referrerPolicy="strict-origin-when-cross-origin"
@@ -529,8 +529,8 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="text-xs font-medium">
-              <strong className="text-emerald-400 font-bold">{displayVideos.filter(v => watchedVideoIds.has(v.id)).length} de {displayVideos.length}</strong>{' '}
+            <span className="text-xs font-medium inline-flex items-center gap-1">
+              <strong className="text-emerald-400 font-bold">{`${displayVideos.filter(v => watchedVideoIds.has(v.id)).length} de ${displayVideos.length}`}</strong>
               <span className="text-slate-400">vistos</span>
             </span>
 
@@ -606,7 +606,7 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
                             ? 'bg-emerald-500'
                             : 'bg-slate-400'
                         }`} />
-                        <span>Video {idx + 1}</span>
+                        <span>{`Video ${idx + 1}`}</span>
                       </div>
 
                       {/* Insignia de Oculto para Administradores */}
@@ -681,17 +681,19 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
                 <div className="mt-4 pt-2 border-t border-slate-800/40 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     {isActive ? (
-                      <span className="inline-flex items-center gap-1.5 bg-[#FF5A1F] text-white text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md shadow-sm">
+                      <span key="status-active" className="inline-flex items-center gap-1.5 bg-[#FF5A1F] text-white text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md shadow-sm">
                         <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                        REPRODUCIENDO
+                        <span>REPRODUCIENDO</span>
                       </span>
                     ) : isWatched ? (
-                      <span className="inline-flex items-center gap-1 text-emerald-400 text-[11px] font-bold">
-                        <Check className="w-3.5 h-3.5 stroke-[2.5]" /> Visto
+                      <span key="status-watched" className="inline-flex items-center gap-1 text-emerald-400 text-[11px] font-bold">
+                        <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                        <span>Visto</span>
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-slate-400 text-[11px] font-medium">
-                        <Clock className="w-3.5 h-3.5" /> Pendiente
+                      <span key="status-pending" className="inline-flex items-center gap-1 text-slate-400 text-[11px] font-medium">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>Pendiente</span>
                       </span>
                     )}
                   </div>
