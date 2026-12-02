@@ -254,11 +254,11 @@ export const TrainingViewer: React.FC = () => {
     if (!url) return '';
     const cleanUrl = url.trim();
     
-    // YouTube (supports watch, youtu.be, embed, youtube-nocookie, /live/, /shorts/, /v/)
-    const ytRegex = /(?:youtu\.be\/|(?:youtube\.com|youtube-nocookie\.com)\/(?:embed\/|v\/|live\/|shorts\/|watch\?(?:.*&)?v=))([a-zA-Z0-9_-]{11})/i;
+    // YouTube (supports watch, youtu.be, embed, youtube-nocookie, studio, /live/, /shorts/, /v/)
+    const ytRegex = /(?:youtu\.be\/|(?:(?:www\.|m\.|studio\.)?(?:youtube\.com|youtube-nocookie\.com))\/(?:embed\/|v\/|live\/|shorts\/|video\/|watch\?(?:.*&)?v=))([a-zA-Z0-9_-]{11})/i;
     const ytMatch = cleanUrl.match(ytRegex);
     if (ytMatch && ytMatch[1]) {
-      return `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?rel=0&autoplay=0`;
+      return `https://www.youtube.com/embed/${ytMatch[1]}?rel=0&modestbranding=1&playsinline=1&autoplay=0`;
     }
     
     // Vimeo
@@ -387,11 +387,12 @@ export const TrainingViewer: React.FC = () => {
              
              {currentLesson ? (
                  <iframe 
-                   key={currentLesson.id} // Key forces reload on change
+                   key={`${currentLesson.id}-${currentLesson.video_url}`}
                    src={getEmbedUrl(currentLesson.video_url)} 
-                   className="absolute inset-0 w-full h-full z-10"
+                   className="absolute inset-0 w-full h-full z-10 border-0"
                    title={currentLesson.title}
-                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" 
+                   referrerPolicy="strict-origin-when-cross-origin"
+                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
                    allowFullScreen 
                  ></iframe>
              ) : (

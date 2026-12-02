@@ -149,15 +149,13 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
             if (requestedVideoNumber !== null) {
               const targetIdx = Math.min(requestedVideoNumber - 1, visibleList.length - 1);
               setActiveVideoId(visibleList[targetIdx].id);
-              setIsPlaying(true);
             } else {
               setActiveVideoId(visibleList[0].id);
-              setIsPlaying(false);
             }
           } else {
             setActiveVideoId('');
-            setIsPlaying(false);
           }
+          setIsPlaying(false);
 
           if (watchedList && Array.isArray(watchedList)) {
             setWatchedVideoIds(new Set(watchedList));
@@ -188,7 +186,7 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
     const targetVideo = displayVideos[targetIdx];
     if (targetVideo) {
       setActiveVideoId(targetVideo.id);
-      setIsPlaying(true);
+      setIsPlaying(false);
     }
   }, [requestedVideoNumber, displayVideos.length]);
 
@@ -238,7 +236,8 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
 
   const handleSelectVideo = async (video: VideoItem) => {
     setActiveVideoId(video.id);
-    setIsPlaying(true);
+    // Mantener autoplay=0 al cambiar de video evita bloqueos/pantallas en blanco en Safari, móviles y navegadores estrictos
+    setIsPlaying(false);
 
     // Actualización inmediata del estado local
     setWatchedVideoIds((prev) => new Set([...Array.from(prev), video.id]));
@@ -259,11 +258,11 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
     const cleanUrl = url.trim();
     const autoplayParam = autoPlay ? '1' : '0';
 
-    // Check if it's a YouTube URL (supports watch, youtu.be, embed, youtube-nocookie, /live/, /shorts/, /v/)
-    const ytRegex = /(?:youtu\.be\/|(?:youtube\.com|youtube-nocookie\.com)\/(?:embed\/|v\/|live\/|shorts\/|watch\?(?:.*&)?v=))([a-zA-Z0-9_-]{11})/i;
+    // Check if it's a YouTube URL (supports watch, youtu.be, embed, youtube-nocookie, studio, /live/, /shorts/, /v/)
+    const ytRegex = /(?:youtu\.be\/|(?:(?:www\.|m\.|studio\.)?(?:youtube\.com|youtube-nocookie\.com))\/(?:embed\/|v\/|live\/|shorts\/|video\/|watch\?(?:.*&)?v=))([a-zA-Z0-9_-]{11})/i;
     const ytMatch = cleanUrl.match(ytRegex);
     if (ytMatch && ytMatch[1]) {
-      return `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?rel=0&autoplay=${autoplayParam}`;
+      return `https://www.youtube.com/embed/${ytMatch[1]}?rel=0&modestbranding=1&playsinline=1&autoplay=${autoplayParam}`;
     }
     
     // Check if it's a Vimeo URL
@@ -499,13 +498,14 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
         </div>
 
         {/* Video Area */}
-        <div key={activeVideo?.id} className="relative aspect-video w-full bg-black">
+        <div className="relative aspect-video w-full bg-black">
           <iframe 
-            key={`iframe-${activeVideo?.id}`}
-            className="w-full h-full"
+            key={`iframe-${activeVideo?.id}-${activeVideo?.videoUrl || videoUrl}`}
+            className="w-full h-full border-0"
             src={getEmbedUrl(activeVideo?.videoUrl || videoUrl, isPlaying)} 
             title={activeVideo?.title || 'Video'} 
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" 
+            referrerPolicy="strict-origin-when-cross-origin"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
             allowFullScreen
           />
         </div>
