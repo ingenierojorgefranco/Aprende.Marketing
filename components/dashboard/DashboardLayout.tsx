@@ -601,25 +601,6 @@ export const DashboardLayout = ({
                     Únete a nuestra comunidad de emprendedores digitales y recibe estrategias, consejos y contenido exclusivo para hacer crecer tu negocio.
                   </p>
 
-                  <ul className="space-y-2 text-[11.5px] text-zinc-200">
-                    <li className="flex items-start gap-2">
-                      <CheckCircle className="w-3.5 h-3.5 text-[#22C55E] shrink-0 mt-0.5" />
-                      <span className="leading-snug">Estrategias de marketing digital</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <CheckCircle className="w-3.5 h-3.5 text-[#22C55E] shrink-0 mt-0.5" />
-                      <span className="leading-snug">Tutoriales y clases gratuitas</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <CheckCircle className="w-3.5 h-3.5 text-[#22C55E] shrink-0 mt-0.5" />
-                      <span className="leading-snug">Comunidad de emprendedores</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <CheckCircle className="w-3.5 h-3.5 text-[#22C55E] shrink-0 mt-0.5" />
-                      <span className="leading-snug">Novedades de Aprende.Marketing</span>
-                    </li>
-                  </ul>
-
                   <a
                     href={WHATSAPP_COMMUNITY_URL}
                     target="_blank"

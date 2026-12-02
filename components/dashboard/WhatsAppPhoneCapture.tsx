@@ -97,19 +97,24 @@ export const WhatsAppOnboardingStep: React.FC<WhatsAppOnboardingStepProps> = ({
   onSkip,
 }) => {
   const firstName = userName?.split(' ')[0] || '';
-  const [selectedCountry, setSelectedCountry] = useState<string>('CO');
+  const [selectedCountry, setSelectedCountry] = useState<string>('');
   const [phoneInput, setPhoneInput] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const activeCountry =
-    COUNTRY_DIAL_CODES.find((c) => c.code === selectedCountry) || COUNTRY_DIAL_CODES[0];
+    COUNTRY_DIAL_CODES.find((c) => c.code === selectedCountry) || null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    const { fullPhone, digitsCount } = buildNormalizedPhone(activeCountry.dial, phoneInput);
+    if (!activeCountry && !phoneInput.trim().startsWith('+')) {
+      setError('Por favor selecciona tu país antes de continuar.');
+      return;
+    }
+
+    const { fullPhone, digitsCount } = buildNormalizedPhone(activeCountry?.dial || '+', phoneInput);
     if (digitsCount < 7 || digitsCount > 15) {
       setError('Por favor ingresa un número de WhatsApp válido (entre 7 y 15 dígitos).');
       return;
@@ -167,8 +172,13 @@ export const WhatsAppOnboardingStep: React.FC<WhatsAppOnboardingStepProps> = ({
                 setSelectedCountry(e.target.value);
                 if (error) setError(null);
               }}
-              className="w-full h-14 bg-zinc-950/90 border border-white/15 focus:border-[#FF5A1F] rounded-2xl px-4 text-white text-sm font-semibold outline-none transition-all cursor-pointer"
+              className={`w-full h-14 bg-zinc-950/90 border border-white/15 focus:border-[#FF5A1F] rounded-2xl px-4 text-sm font-semibold outline-none transition-all cursor-pointer ${
+                selectedCountry ? 'text-white' : 'text-zinc-400'
+              }`}
             >
+              <option value="" disabled className="bg-zinc-950 text-zinc-400">
+                Seleccionar país
+              </option>
               {COUNTRY_DIAL_CODES.map((c) => (
                 <option key={c.code} value={c.code} className="bg-zinc-950 text-white">
                   {c.label} {c.dial}
@@ -187,7 +197,7 @@ export const WhatsAppOnboardingStep: React.FC<WhatsAppOnboardingStepProps> = ({
                 setPhoneInput(e.target.value);
                 if (error) setError(null);
               }}
-              placeholder={activeCountry.code === 'OTHER' ? '+Código y número...' : 'Ej: 300 123 4567'}
+              placeholder={activeCountry?.code === 'OTHER' ? '+Código y número...' : 'Tu número de WhatsApp'}
               className="w-full h-14 bg-zinc-950/90 border border-white/15 focus:border-[#FF5A1F] rounded-2xl px-5 text-white text-base md:text-lg font-medium placeholder:text-zinc-600 outline-none transition-all"
             />
           </div>
@@ -256,7 +266,7 @@ export const WhatsAppPromptModal: React.FC<WhatsAppPromptModalProps> = ({
   onDismiss,
 }) => {
   const firstName = userName?.split(' ')[0] || '';
-  const [selectedCountry, setSelectedCountry] = useState<string>('CO');
+  const [selectedCountry, setSelectedCountry] = useState<string>('');
   const [phoneInput, setPhoneInput] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -264,13 +274,18 @@ export const WhatsAppPromptModal: React.FC<WhatsAppPromptModalProps> = ({
   if (!isOpen) return null;
 
   const activeCountry =
-    COUNTRY_DIAL_CODES.find((c) => c.code === selectedCountry) || COUNTRY_DIAL_CODES[0];
+    COUNTRY_DIAL_CODES.find((c) => c.code === selectedCountry) || null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    const { fullPhone, digitsCount } = buildNormalizedPhone(activeCountry.dial, phoneInput);
+    if (!activeCountry && !phoneInput.trim().startsWith('+')) {
+      setError('Por favor selecciona tu país antes de continuar.');
+      return;
+    }
+
+    const { fullPhone, digitsCount } = buildNormalizedPhone(activeCountry?.dial || '+', phoneInput);
     if (digitsCount < 7 || digitsCount > 15) {
       setError('Por favor ingresa un número de WhatsApp válido (entre 7 y 15 dígitos).');
       return;
@@ -336,8 +351,13 @@ export const WhatsAppPromptModal: React.FC<WhatsAppPromptModalProps> = ({
                     setSelectedCountry(e.target.value);
                     if (error) setError(null);
                   }}
-                  className="w-full h-12 bg-black border border-white/15 focus:border-[#FF5A1F] rounded-xl px-3 text-white text-sm font-semibold outline-none transition-all cursor-pointer"
+                  className={`w-full h-12 bg-black border border-white/15 focus:border-[#FF5A1F] rounded-xl px-3 text-sm font-semibold outline-none transition-all cursor-pointer ${
+                    selectedCountry ? 'text-white' : 'text-zinc-400'
+                  }`}
                 >
+                  <option value="" disabled className="bg-zinc-950 text-zinc-400">
+                    Seleccionar país
+                  </option>
                   {COUNTRY_DIAL_CODES.map((c) => (
                     <option key={c.code} value={c.code} className="bg-zinc-950 text-white">
                       {c.label} {c.dial}
@@ -354,7 +374,7 @@ export const WhatsAppPromptModal: React.FC<WhatsAppPromptModalProps> = ({
                   setPhoneInput(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder={activeCountry.code === 'OTHER' ? '+Código y número...' : 'Ej: 300 123 4567'}
+                placeholder={activeCountry?.code === 'OTHER' ? '+Código y número...' : 'Tu número de WhatsApp'}
                 className="flex-1 h-12 bg-black border border-white/15 focus:border-[#FF5A1F] rounded-xl px-4 text-white text-base font-medium placeholder:text-zinc-600 outline-none transition-all"
               />
             </div>
