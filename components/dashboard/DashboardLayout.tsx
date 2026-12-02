@@ -582,25 +582,41 @@ export const DashboardLayout = ({
 
             {!isLaunchRestricted && !(user.role !== 'admin' && projectCount === 0) && (
               <div className="pt-1">
-                <div className="rounded-2xl bg-[#11151c] border border-emerald-500/20 p-3.5 space-y-3 shadow-lg">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-[#16A34A] flex items-center justify-center shrink-0 shadow-md shadow-emerald-950/50">
+                <div className="rounded-2xl bg-[#14171D] border border-white/10 hover:border-emerald-500/30 transition-colors p-4 space-y-3.5 shadow-lg">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-[#16A34A] flex items-center justify-center shrink-0 shadow-md shadow-emerald-950/50 mt-0.5">
                       <MessageCircle className="w-5 h-5 text-white" />
                     </div>
-                    <div className="min-w-0 leading-tight">
-                      <p className="text-[13px] font-bold text-white truncate">Comunidad WhatsApp</p>
-                      <p className="text-[11px] text-zinc-400 mt-0.5 truncate">Conecta, aprende y crece.</p>
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-bold text-white leading-snug">
+                        Comunidad Aprende.Marketing
+                      </p>
+                      <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
+                        Conecta, aprende y crece.
+                      </p>
                     </div>
                   </div>
 
-                  <ul className="space-y-1.5 text-[11.5px] text-zinc-300">
-                    <li className="flex items-center gap-2">
-                      <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      <span>Estrategias y clases gratis</span>
+                  <p className="text-[11.5px] leading-relaxed text-zinc-300">
+                    Únete a nuestra comunidad de emprendedores digitales y recibe estrategias, consejos y contenido exclusivo para hacer crecer tu negocio.
+                  </p>
+
+                  <ul className="space-y-2 text-[11.5px] text-zinc-200">
+                    <li className="flex items-start gap-2">
+                      <CheckCircle className="w-3.5 h-3.5 text-[#22C55E] shrink-0 mt-0.5" />
+                      <span className="leading-snug">Estrategias de marketing digital</span>
                     </li>
-                    <li className="flex items-center gap-2">
-                      <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      <span>Novedades de Aprende.Marketing</span>
+                    <li className="flex items-start gap-2">
+                      <CheckCircle className="w-3.5 h-3.5 text-[#22C55E] shrink-0 mt-0.5" />
+                      <span className="leading-snug">Tutoriales y clases gratuitas</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <CheckCircle className="w-3.5 h-3.5 text-[#22C55E] shrink-0 mt-0.5" />
+                      <span className="leading-snug">Comunidad de emprendedores</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <CheckCircle className="w-3.5 h-3.5 text-[#22C55E] shrink-0 mt-0.5" />
+                      <span className="leading-snug">Novedades de Aprende.Marketing</span>
                     </li>
                   </ul>
 
@@ -609,9 +625,9 @@ export const DashboardLayout = ({
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="block w-full py-2.5 px-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-bold text-xs text-center transition-colors shadow-md shadow-emerald-950/40"
+                    className="block w-full py-2.5 px-3 rounded-xl bg-[#15803D] hover:bg-[#16A34A] text-white font-bold text-[12px] leading-tight text-center transition-colors shadow-md shadow-emerald-950/40"
                   >
-                    Unirme a la comunidad
+                    Unirme a la comunidad de WhatsApp
                   </a>
                 </div>
               </div>
