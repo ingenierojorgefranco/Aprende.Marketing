@@ -13,11 +13,14 @@ export const SmartRedirect: React.FC = () => {
     useEffect(() => {
         const resolveRedirect = async () => {
             const rawDest = (destination || searchParams.get('to') || 'reels').toLowerCase().trim();
+            const rawVideoParam = searchParams.get('video')?.trim() || '';
+            const goQuerySuffix = rawVideoParam ? `?video=${encodeURIComponent(rawVideoParam)}` : '';
+            const strategyVideoSuffix = rawVideoParam ? `&video=${encodeURIComponent(rawVideoParam)}` : '';
             const currentUser = getCurrentUser();
 
             // 1. Si no hay usuario en sesión, guardar el destino y redirigir a Login
             if (!currentUser) {
-                const targetGoUrl = `/go/${rawDest}`;
+                const targetGoUrl = `/go/${rawDest}${goQuerySuffix}`;
                 if (typeof window !== 'undefined') {
                     localStorage.setItem('pre_login_redirect', targetGoUrl);
                 }
@@ -49,7 +52,7 @@ export const SmartRedirect: React.FC = () => {
                 // 2. Si el usuario no tiene proyectos creados todavía
                 if (!projects || projects.length === 0) {
                     if (typeof window !== 'undefined') {
-                        localStorage.setItem('post_onboarding_redirect', `/go/${rawDest}`);
+                        localStorage.setItem('post_onboarding_redirect', `/go/${rawDest}${goQuerySuffix}`);
                     }
                     setStatusMessage('Redirigiendo al asistente inicial...');
                     navigate('/welcome', { replace: true });
@@ -134,6 +137,13 @@ export const SmartRedirect: React.FC = () => {
                     case 'iman':
                         targetSection = 'leadmagnet';
                         break;
+                    case 'socials':
+                    case 'social':
+                    case 'redes':
+                    case 'redes-sociales':
+                    case 'redessociales':
+                        targetSection = 'socials';
+                        break;
                     case 'onboarding':
                     case 'bienvenida':
                     case 'introduccion':
@@ -146,7 +156,7 @@ export const SmartRedirect: React.FC = () => {
                         break;
                 }
 
-                const finalUrl = `/dashboard/projects/${projectId}/strategy?section=${targetSection}`;
+                const finalUrl = `/dashboard/projects/${projectId}/strategy?section=${targetSection}${strategyVideoSuffix}`;
                 setStatusMessage('Redirigiendo a tu herramienta...');
                 navigate(finalUrl, { replace: true });
             } catch (err) {

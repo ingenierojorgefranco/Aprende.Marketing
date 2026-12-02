@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Play, Check, Clock, Plus, ChevronLeft, ChevronRight, X, Video, Pencil, Trash2, Loader2, Eye, EyeOff } from 'lucide-react';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { MasterStepVideo, User } from '../../../types';
 import { api } from '../../../services/api';
 
@@ -105,6 +105,10 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
   const [formIsActive, setFormIsActive] = useState<boolean>(true);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const [searchParams] = useSearchParams();
+  const rawVideoParam = searchParams.get('video');
+  const parsedVideoParam = rawVideoParam ? parseInt(rawVideoParam, 10) : NaN;
+  const requestedVideoNumber = !isNaN(parsedVideoParam) && parsedVideoParam >= 1 ? parsedVideoParam : null;
 
   // Cargar videos desde la base de datos (master_step_videos) y sus estados de visto guardados
   useEffect(() => {
@@ -137,10 +141,22 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
             .sort((a, b) => (a.positionOrder || 0) - (b.positionOrder || 0));
 
           setVideoList(sortedList);
-          if (sortedList.length > 0) {
-            setActiveVideoId(sortedList[0].id);
+          const visibleList = isUserAdmin
+            ? sortedList
+            : sortedList.filter((v) => v.isActive !== false && (v as any).is_active !== false);
+
+          if (visibleList.length > 0) {
+            if (requestedVideoNumber !== null) {
+              const targetIdx = Math.min(requestedVideoNumber - 1, visibleList.length - 1);
+              setActiveVideoId(visibleList[targetIdx].id);
+              setIsPlaying(true);
+            } else {
+              setActiveVideoId(visibleList[0].id);
+              setIsPlaying(false);
+            }
           } else {
             setActiveVideoId('');
+            setIsPlaying(false);
           }
 
           if (watchedList && Array.isArray(watchedList)) {
@@ -148,7 +164,6 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
           } else {
             setWatchedVideoIds(new Set());
           }
-          setIsPlaying(false);
         }
       } catch (err) {
         console.error("Error al obtener master_step_videos o videos vistos:", err);
@@ -165,6 +180,17 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
   const displayVideos = isUserAdmin
     ? videoList
     : videoList.filter((v) => v.isActive !== false && (v as any).is_active !== false);
+
+  // Responder dinámicamente si cambia el parámetro ?video=N mientras el componente ya está montado
+  useEffect(() => {
+    if (requestedVideoNumber === null || displayVideos.length === 0) return;
+    const targetIdx = Math.min(requestedVideoNumber - 1, displayVideos.length - 1);
+    const targetVideo = displayVideos[targetIdx];
+    if (targetVideo) {
+      setActiveVideoId(targetVideo.id);
+      setIsPlaying(true);
+    }
+  }, [requestedVideoNumber, displayVideos.length]);
 
   const activeVideoIndex = displayVideos.findIndex((v) => v.id === activeVideoId);
   const activeVideo = displayVideos[activeVideoIndex >= 0 ? activeVideoIndex : 0] || displayVideos[0];
