@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
 import { User, Plan } from '../../types';
 ////////// Adición de iconos HelpCircle, Send y CheckCircle para el sistema de ayuda - 05/06/2025 10:00 //////////
-import { LayoutDashboard, PlusCircle, MessageSquare, Mail, LogOut, FileText, Menu, X, ChevronDown, ChevronRight, ChevronLeft, PenTool, Wrench, BookOpen, List, Briefcase, Plus, Database, Shield, GraduationCap, PlayCircle, Bot, Video, Users, Sparkles, Crown, CreditCard, Settings, Loader2, Activity, Wifi, WifiOff, Eye, ShoppingCart, HelpCircle, Send, CheckCircle, Newspaper, Layers, Rocket, Smartphone, Zap, Bell, ChevronsUpDown, RefreshCw, User as UserIcon } from 'lucide-react';
+import { LayoutDashboard, PlusCircle, MessageSquare, MessageCircle, Mail, LogOut, FileText, Menu, X, ChevronDown, ChevronRight, ChevronLeft, PenTool, Wrench, BookOpen, List, Briefcase, Plus, Database, Shield, GraduationCap, PlayCircle, Bot, Video, Users, Sparkles, Crown, CreditCard, Settings, Loader2, Activity, Wifi, WifiOff, Eye, ShoppingCart, HelpCircle, Send, CheckCircle, Newspaper, Layers, Rocket, Smartphone, Zap, Bell, ChevronsUpDown, RefreshCw, User as UserIcon } from 'lucide-react';
 import { Link, useLocation, useNavigate, Outlet, useSearchParams } from 'react-router-dom';
 import { api } from '../../services/api';
 import { UpgradeModal } from './UpgradeModal';
@@ -15,6 +15,8 @@ import { WhatsAppPromptModal } from './WhatsAppPhoneCapture';
 const UserProfileModal = React.lazy(() => import('./UserProfileModal'));
 
 import { OnboardingWizard } from './wizard/OnboardingWizard';
+
+const WHATSAPP_COMMUNITY_URL = "https://chat.whatsapp.com/Kbi49MLX7Nt5nrcnhGUia1?s=cl&p=a&mlu=4&ilr=4";
 
 interface DashboardLayoutProps {
   user: User;
@@ -338,9 +340,6 @@ export const DashboardLayout = ({
         { id: 'projects', label: 'Proyectos', icon: Briefcase, path: '/dashboard/projects' },
         { id: 'training', label: 'Academia', icon: GraduationCap, path: '/dashboard/training' },
         { id: 'crm', label: 'Leads Capturados', icon: Users, path: '/dashboard/crm' },
-        { id: 'whatsapp-community', label: 'Comunidad WhatsApp', icon: Smartphone, onClick: () => {
-            window.open("https://chat.whatsapp.com/Kbi49MLX7Nt5nrcnhGUia1?s=cl&p=a&mlu=4&ilr=4", "_blank");
-        } },
         ...(SHOW_TU_SISTEMA_MENU ? [{ id: 'sistema', label: 'Tu Sistema', icon: Layers, subItems: [
             { label: 'Mis Proyectos', path: '/dashboard/projects', icon: Briefcase },
             { label: 'Hooks de Atracción', path: '/dashboard/hooks', icon: Zap },
@@ -576,7 +575,48 @@ export const DashboardLayout = ({
             </div>
             <button onClick={() => setMobileMenuOpen(false)} className="md:hidden text-[#B0B0B0]"><X className="w-5 h-5" /></button>
           </div>
-          <nav className="flex-1 px-4 py-4 space-y-4 overflow-y-auto custom-scrollbar">{menuStructure.map(item => <NavItemRender key={item.id} item={item} />)}</nav>
+          <nav className="flex-1 px-4 py-4 space-y-4 overflow-y-auto custom-scrollbar">
+            <div>
+              {menuStructure.map(item => <NavItemRender key={item.id} item={item} />)}
+            </div>
+
+            {!isLaunchRestricted && !(user.role !== 'admin' && projectCount === 0) && (
+              <div className="pt-1">
+                <div className="rounded-2xl bg-[#11151c] border border-emerald-500/20 p-3.5 space-y-3 shadow-lg">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-[#16A34A] flex items-center justify-center shrink-0 shadow-md shadow-emerald-950/50">
+                      <MessageCircle className="w-5 h-5 text-white" />
+                    </div>
+                    <div className="min-w-0 leading-tight">
+                      <p className="text-[13px] font-bold text-white truncate">Comunidad WhatsApp</p>
+                      <p className="text-[11px] text-zinc-400 mt-0.5 truncate">Conecta, aprende y crece.</p>
+                    </div>
+                  </div>
+
+                  <ul className="space-y-1.5 text-[11.5px] text-zinc-300">
+                    <li className="flex items-center gap-2">
+                      <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>Estrategias y clases gratis</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>Novedades de Aprende.Marketing</span>
+                    </li>
+                  </ul>
+
+                  <a
+                    href={WHATSAPP_COMMUNITY_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="block w-full py-2.5 px-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-bold text-xs text-center transition-colors shadow-md shadow-emerald-950/40"
+                  >
+                    Unirme a la comunidad
+                  </a>
+                </div>
+              </div>
+            )}
+          </nav>
           
           {user.role === 'admin' && (
               <div className="mt-auto px-6 py-2">
@@ -742,6 +782,25 @@ export const DashboardLayout = ({
                                  </div>
                              )}
                          </div>
+                     )}
+
+                     {/* Botón Comunidad de WhatsApp (entre usuario y ACTUALIZA A PRO) */}
+                     {!isLaunchRestricted && !(user.role !== 'admin' && projectCount === 0) && (
+                         <a
+                             href={WHATSAPP_COMMUNITY_URL}
+                             target="_blank"
+                             rel="noopener noreferrer"
+                             className="flex items-center gap-1.5 sm:gap-2 py-1.5 px-2.5 sm:px-3.5 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/60 hover:border-emerald-400 text-emerald-200 hover:text-white transition-all duration-200 group cursor-pointer shadow-[0_0_15px_rgba(16,185,129,0.12)] hover:shadow-[0_0_22px_rgba(16,185,129,0.25)] active:scale-[0.98] whitespace-nowrap shrink-0"
+                             title="Unirme a la Comunidad de WhatsApp"
+                         >
+                             <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-[#16A34A] flex items-center justify-center shadow-md shadow-emerald-950/40 shrink-0 group-hover:scale-105 transition-transform">
+                                 <MessageCircle className="w-3.5 h-3.5 text-white" />
+                             </div>
+                             <span className="text-[11px] sm:text-xs font-extrabold tracking-wide text-emerald-200 group-hover:text-white">
+                                 <span className="md:hidden">WhatsApp</span>
+                                 <span className="hidden md:inline">Comunidad de WhatsApp</span>
+                             </span>
+                         </a>
                      )}
 
                      {/* Botón ACTUALIZA A PRO (Optimizado y compacto en móviles) */}

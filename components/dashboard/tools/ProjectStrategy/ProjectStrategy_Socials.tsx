@@ -97,20 +97,20 @@ export const ProjectStrategy_Socials: React.FC<ProjectStrategy_SocialsProps> = (
       {
         id: 'logo_youtube_image',
         tag: 'LOGOTIPO / FOTO DE PERFIL CON IA',
-        title: '1. Generador de Logotipo y Foto de Perfil para Canal de YouTube y Redes',
-        description: 'Copia y pega este prompt en cualquier IA de generación de imágenes (ChatGPT, Midjourney, DALL-E 3, Leonardo.ai) para crear el logotipo profesional de tu canal y perfiles de redes sociales.',
-        promptText: `Diseña un logotipo único, profesional, moderno y visualmente impactante para un canal de YouTube y perfiles de redes sociales sobre 
+        title: '1. Generador de Logotipo y Foto de Perfil para Canal de YouTube',
+        description: 'Copia y pega este prompt en cualquier IA de generación de imágenes (ChatGPT, Midjourney, DALL-E 3, Leonardo.ai) para crear el logotipo profesional de tu canal de YouTube.',
+        promptText: `Diseña un logotipo único, profesional, moderno y visualmente impactante para un canal de YouTube sobre
 
 ${productName}
 
-Crea una identidad visual original, con tipografía grande y llamativa, colores armoniosos y elementos gráficos relacionados con la temática. Elige libremente el estilo, la composición y los colores para obtener un diseño diferente y creativo en cada generación. Formato cuadrado 1:1, optimizado para la foto de perfil circular de YouTube, Instagram y TikTok, con excelente legibilidad y calidad profesional.`
+Crea una identidad visual original, con tipografía grande y llamativa, colores armoniosos y elementos gráficos relacionados con la temática. Elige libremente el estilo, la composición y los colores para obtener un diseño diferente y creativo en cada generación. Formato cuadrado 1:1, optimizado para la foto de perfil circular de YouTube, con excelente legibilidad y calidad profesional.`
       },
       {
         id: 'banner_youtube_image',
         tag: 'PORTADA / BANNER DE YOUTUBE Y REDES (2560x1440)',
         title: '2. Generador de Portada / Banner para Canal de YouTube',
         description: 'Copia y pega este prompt en cualquier IA de generación de imágenes para crear la portada oficial optimizada para móviles, PC y TV.',
-        promptText: `Crea una portada premium para YouTube y redes sociales sobre 
+        promptText: `Crea una portada premium para YouTube y redes sociales sobre
 
 ${productName}
 
@@ -121,7 +121,7 @@ con fotografías hiperrealistas, iluminación cinematográfica y estética elega
         tag: 'DESCRIPCIÓN Y BIOGRAFÍA DE REDES SOCIALES (SEO)',
         title: '3. Generador de Biografía y Descripción SEO para tus Redes Sociales',
         description: 'Copia y pega este prompt en ChatGPT o Gemini para redactar la descripción y biografía optimizada de tu canal de YouTube, Instagram y TikTok.',
-        promptText: `Actúa como un experto en SEO y redes sociales. Genera biografías y descripciones atractivas y optimizadas para cuentas de YouTube, Instagram y TikTok sobre 
+        promptText: `Actúa como un experto en SEO y redes sociales. Genera biografías y descripciones atractivas y optimizadas para cuentas de YouTube, Instagram y TikTok sobre
 
 ${productName}
 
@@ -131,63 +131,110 @@ incorporando de forma natural palabras clave relevantes y búsquedas frecuentes.
     instagram: [
       {
         id: 'logo_instagram_image',
-        tag: 'FOTO DE PERFIL DE INSTAGRAM (1:1)',
-        title: '1. Generador de Foto de Perfil / Logo para Instagram',
-        description: 'Copia y pega este prompt en tu IA de imágenes favorita (ChatGPT, Midjourney, DALL-E 3) para crear la foto de perfil ideal optimizada para Instagram.',
-        promptText: `Diseña un avatar / logotipo profesional, vibrante y de alta calidad para un perfil de Instagram sobre ${productName}. Formato cuadrado 1:1, centrado en el círculo de foto de perfil de Instagram, con contraste alto, tipografía limpia e iconos representativos del nicho. Colores atractivos y estética moderna para destacar de inmediato en el feed e historias.`
+        tag: 'LOGOTIPO / FOTO DE PERFIL DE INSTAGRAM (1:1)',
+        title: '1. Generador de Logotipo y Foto de Perfil para Instagram',
+        description: 'Copia y pega este prompt en tu IA de imágenes favorita (ChatGPT, Midjourney, DALL-E 3, Leonardo.ai) para crear el logotipo y foto de perfil ideal optimizada para Instagram.',
+        promptText: `Diseña un logotipo único, profesional, moderno y visualmente impactante para un perfil de Instagram sobre
+
+${productName}
+
+Crea una identidad visual original, con tipografía grande y llamativa, colores armoniosos y elementos gráficos relacionados con la temática. Elige libremente el estilo, la composición y los colores para obtener un diseño diferente y creativo en cada generación. Formato cuadrado 1:1, optimizado para la foto de perfil circular de Instagram, con excelente legibilidad y calidad profesional.`
       },
       {
         id: 'bio_instagram',
         tag: 'BIOGRAFÍA Y LINK EN BIO (INSTAGRAM)',
         title: '2. Generador de Biografía Persuasiva para Instagram',
         description: 'Copia y pega este prompt en ChatGPT o Gemini para generar una biografía optimizada de alta conversión con llamado a la acción.',
-        promptText: `Actúa como un estratega experto en Instagram. Redacta 3 opciones de biografía persuasiva (máximo 150 caracteres cada una) para una cuenta de Instagram sobre ${productName}.\n\nEstructura requerida:\n- Línea 1: Propuesta de valor clara (a quién ayudas y qué van a lograr).\n- Línea 2: Beneficio principal o diferencial clave.\n- Línea 3: Llamada a la acción (CTA) directa hacia el enlace de la bio.\n- Incluye emojis estratégicos de alto impacto sin saturar.\n- Agrega sugerencias para el texto del enlace en la biografía (Link / Página de Captura).`
+        promptText: `Actúa como un estratega experto en Instagram. Redacta 3 opciones de biografía persuasiva (máximo 150 caracteres cada una) para una cuenta de Instagram sobre
+
+${productName}
+
+Estructura requerida:
+- Línea 1: Propuesta de valor clara (a quién ayudas y qué van a lograr).
+- Línea 2: Beneficio principal o diferencial clave.
+- Línea 3: Llamada a la acción (CTA) directa hacia el enlace de la bio.
+- Incluye emojis estratégicos de alto impacto sin saturar.
+- Agrega sugerencias para el texto del enlace en la biografía (Link / Página de Captura).`
       },
       {
         id: 'stories_highlights_instagram',
         tag: 'PORTADAS PARA HISTORIAS DESTACADAS (HIGHLIGHTS)',
         title: '3. Generador de Portadas e Iconos para Historias Destacadas',
         description: 'Copia y pega este prompt para crear los iconos y portadas oficiales de tus Historias Destacadas de Instagram.',
-        promptText: `Crea un conjunto de 5 portadas e iconos minimalistas y elegantes para las Historias Destacadas de un perfil de Instagram sobre ${productName}.\n\nTemas a cubrir:\n1. «Empezar Aquí»\n2. «Testimonios»\n3. «Clase Gratis»\n4. «Preguntas Frecuentes»\n5. «Contacto»\n\nEstilo visual: Fondo oscuro o de contraste premium, iconos vectoriales minimalistas y limpios centrados en formato 1:1 con paleta de colores uniforme y estética profesional.`
+        promptText: `Crea un conjunto de 5 portadas e iconos minimalistas y elegantes para las Historias Destacadas de un perfil de Instagram sobre
+
+${productName}
+
+Temas a cubrir:
+1. «Empezar Aquí»
+2. «Testimonios»
+3. «Clase Gratis»
+4. «Preguntas Frecuentes»
+5. «Contacto»
+
+Estilo visual: Fondo oscuro o de contraste premium, iconos vectoriales minimalistas y limpios centrados en formato 1:1 con paleta de colores uniforme y estética profesional.`
       }
     ],
     tiktok: [
       {
         id: 'logo_tiktok_image',
-        tag: 'FOTO DE PERFIL TIKTOK (1:1)',
-        title: '1. Generador de Foto de Perfil / Avatar para TikTok',
-        description: 'Copia y pega este prompt para generar la foto de perfil oficial para tu cuenta de TikTok con alto contraste visual.',
-        promptText: `Diseña una foto de perfil / avatar llamativa, dinámica y de alto impacto para una cuenta de TikTok enfocada en ${productName}. Formato cuadrado 1:1 optimizado para el círculo de TikTok. Estilo moderno, colores vibrantes con alto contraste visual que capture la atención de inmediato mientras los usuarios navegan en la pestaña Para Ti (FYP).`
+        tag: 'LOGOTIPO / FOTO DE PERFIL TIKTOK (1:1)',
+        title: '1. Generador de Logotipo y Foto de Perfil para TikTok',
+        description: 'Copia y pega este prompt en tu IA de imágenes favorita (ChatGPT, Midjourney, DALL-E 3, Leonardo.ai) para crear el logotipo y foto de perfil oficial para tu cuenta de TikTok.',
+        promptText: `Diseña un logotipo único, profesional, moderno y visualmente impactante para una cuenta de TikTok sobre
+
+${productName}
+
+Crea una identidad visual original, con tipografía grande y llamativa, colores armoniosos y elementos gráficos relacionados con la temática. Elige libremente el estilo, la composición y los colores para obtener un diseño diferente y creativo en cada generación. Formato cuadrado 1:1, optimizado para la foto de perfil circular de TikTok, con excelente legibilidad y calidad profesional.`
       },
       {
         id: 'bio_tiktok',
         tag: 'BIOGRAFÍA DE ALTA CONVERSIÓN (TIKTOK)',
         title: '2. Generador de Biografía Corta para TikTok (máx 80 caracteres)',
         description: 'Copia y pega este prompt en ChatGPT o Gemini para redactar tu biografía ultracorta de TikTok orientada a clics.',
-        promptText: `Actúa como creador experto en TikTok. Escribe 3 opciones de biografía ultracortas y directas (máximo 80 caracteres cada una) para una cuenta de TikTok sobre ${productName}.\n\nRequisitos: Deben generar curiosidad inmediata y terminar con una llamada a la acción (CTA) para tocar el enlace del perfil o visitar el canal de YouTube. Usa máximo 2 emojis de alto impacto.`
+        promptText: `Actúa como creador experto en TikTok. Escribe 3 opciones de biografía ultracortas y directas (máximo 80 caracteres cada una) para una cuenta de TikTok sobre
+
+${productName}
+
+Requisitos: Deben generar curiosidad inmediata y terminar con una llamada a la acción (CTA) para tocar el enlace del perfil o visitar el canal de YouTube. Usa máximo 2 emojis de alto impacto.`
       }
     ],
     facebook: [
       {
         id: 'logo_facebook_image',
-        tag: 'FOTO DE PERFIL / LOGO FANPAGE FACEBOOK',
-        title: '1. Generador de Logo / Foto de Perfil para Página de Facebook',
-        description: 'Copia y pega este prompt en tu IA favorita de imágenes para crear la foto de perfil o logo corporativo de tu Fanpage de Facebook.',
-        promptText: `Diseña un logotipo / avatar corporativo y profesional para una Página de Facebook (Fanpage) dedicada a ${productName}. Formato cuadrado 1:1, centrado, estético y confiable, con excelente legibilidad tanto en versión pequeña en comentarios como en la vista completa de la página.`
+        tag: 'LOGOTIPO / FOTO DE PERFIL FANPAGE FACEBOOK (1:1)',
+        title: '1. Generador de Logotipo y Foto de Perfil para Página de Facebook',
+        description: 'Copia y pega este prompt en tu IA favorita de imágenes (ChatGPT, Midjourney, DALL-E 3, Leonardo.ai) para crear el logotipo y foto de perfil de tu Fanpage de Facebook.',
+        promptText: `Diseña un logotipo único, profesional, moderno y visualmente impactante para una Página de Facebook (Fanpage) sobre
+
+${productName}
+
+Crea una identidad visual original, con tipografía grande y llamativa, colores armoniosos y elementos gráficos relacionados con la temática. Elige libremente el estilo, la composición y los colores para obtener un diseño diferente y creativo en cada generación. Formato cuadrado 1:1, optimizado para la foto de perfil circular de Facebook, con excelente legibilidad y calidad profesional.`
       },
       {
         id: 'banner_facebook_image',
         tag: 'PORTADA / BANNER FANPAGE FACEBOOK (820x312)',
         title: '2. Generador de Portada / Banner para Página de Facebook',
         description: 'Copia y pega este prompt para generar la imagen de portada optimizada para la cabecera de tu Fanpage de Facebook.',
-        promptText: `Crea una portada profesional y atractiva para una Página de Facebook (Fanpage) sobre ${productName}.\n\nDimensiones de referencia: 820 x 312 px (optimizado para escritorio y móvil). Incluye el título «${productName}» destacado en el centro, subtítulo «Aprende paso a paso y transforma tus resultados», fotografías profesionales relacionadas con la temática, iluminación cinemática y colores alineados a la marca.`
+        promptText: `Crea una portada profesional y atractiva para una Página de Facebook (Fanpage) sobre
+
+${productName}
+
+Dimensiones de referencia: 820 x 312 px (optimizado para escritorio y móvil). Incluye el título «${productName}» destacado en el centro, subtítulo «Aprende paso a paso y transforma tus resultados», fotografías profesionales relacionadas con la temática, iluminación cinemática y colores alineados a la marca.`
       },
       {
         id: 'description_facebook_page',
         tag: 'INFORMACIÓN Y DESCRIPCIÓN SEO DE FANPAGE',
         title: '3. Generador de Descripción y Presentación para Página de Facebook',
         description: 'Copia y pega este prompt en ChatGPT o Gemini para redactar la sección de información completa y presentación de tu Fanpage.',
-        promptText: `Actúa como un Copywriter profesional para Facebook. Genera la sección de información completa para una Página de Facebook (Fanpage) sobre ${productName}.\n\nIncluye:\n1. Descripción corta de la página (máx 255 caracteres).\n2. Presentación detallada con beneficios clave de seguir la página.\n3. Horarios / Disponibilidad y llamado a la acción para enviar un mensaje por Messenger o WhatsApp.`
+        promptText: `Actúa como un Copywriter profesional para Facebook. Genera la sección de información completa para una Página de Facebook (Fanpage) sobre
+
+${productName}
+
+Incluye:
+1. Descripción corta de la página (máx 255 caracteres).
+2. Presentación detallada con beneficios clave de seguir la página.
+3. Horarios / Disponibilidad y llamado a la acción para enviar un mensaje por Messenger o WhatsApp.`
       }
     ]
   };
