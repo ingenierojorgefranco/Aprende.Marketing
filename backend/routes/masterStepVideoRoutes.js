@@ -1,5 +1,6 @@
 import express from 'express';
 import pool from '../db.js';
+import { authMiddleware } from '../authMiddleware.js';
 
 const router = express.Router();
 
@@ -42,9 +43,9 @@ router.get('/', async (req, res) => {
 });
 
 /**
- * Obtener lista de IDs de videos vistos por el usuario
+ * Obtener lista de IDs de videos vistos por el usuario autenticado
  */
-router.get('/watched', async (req, res) => {
+router.get('/watched', authMiddleware, async (req, res) => {
     try {
         await pool.query(`CREATE TABLE IF NOT EXISTS user_watched_step_videos (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -54,15 +55,15 @@ router.get('/watched', async (req, res) => {
             UNIQUE KEY uq_user_video (user_id, video_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
-        const userId = req.user?.id || null;
-        let query = 'SELECT DISTINCT video_id FROM user_watched_step_videos';
-        let params = [];
-        if (userId) {
-            query += ' WHERE user_id = ?';
-            params.push(userId);
+        const userId = req.user?.id;
+        if (!userId) {
+            return res.json({ watchedVideoIds: [] });
         }
 
-        const [rows] = await pool.query(query, params);
+        const [rows] = await pool.query(
+            'SELECT DISTINCT video_id FROM user_watched_step_videos WHERE user_id = ?',
+            [userId]
+        );
         const watchedVideoIds = rows.map(r => String(r.video_id));
         res.json({ watchedVideoIds });
     } catch (error) {
@@ -72,9 +73,9 @@ router.get('/watched', async (req, res) => {
 });
 
 /**
- * Marcar video como visto
+ * Marcar video como visto para el usuario autenticado
  */
-router.post('/watched', async (req, res) => {
+router.post('/watched', authMiddleware, async (req, res) => {
     try {
         const { videoId } = req.body;
         if (!videoId) {
@@ -89,33 +90,20 @@ router.post('/watched', async (req, res) => {
             UNIQUE KEY uq_user_video (user_id, video_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
-        const userId = req.user?.id || null;
-        if (userId) {
-            await pool.query(
-                'INSERT IGNORE INTO user_watched_step_videos (user_id, video_id) VALUES (?, ?)',
-                [userId, videoId]
-            );
-        } else {
-            const [existing] = await pool.query(
-                'SELECT id FROM user_watched_step_videos WHERE user_id IS NULL AND video_id = ? LIMIT 1',
-                [videoId]
-            );
-            if (!existing || existing.length === 0) {
-                await pool.query(
-                    'INSERT INTO user_watched_step_videos (user_id, video_id) VALUES (NULL, ?)',
-                    [videoId]
-                );
-            }
+        const userId = req.user?.id;
+        if (!userId) {
+            return res.status(401).json({ error: 'Usuario no autenticado' });
         }
 
-        let query = 'SELECT DISTINCT video_id FROM user_watched_step_videos';
-        let params = [];
-        if (userId) {
-            query += ' WHERE user_id = ?';
-            params.push(userId);
-        }
+        await pool.query(
+            'INSERT IGNORE INTO user_watched_step_videos (user_id, video_id) VALUES (?, ?)',
+            [userId, videoId]
+        );
 
-        const [rows] = await pool.query(query, params);
+        const [rows] = await pool.query(
+            'SELECT DISTINCT video_id FROM user_watched_step_videos WHERE user_id = ?',
+            [userId]
+        );
         const watchedVideoIds = rows.map(r => String(r.video_id));
         res.json({ success: true, watchedVideoIds });
     } catch (error) {

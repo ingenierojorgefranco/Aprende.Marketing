@@ -3153,12 +3153,33 @@ export const api = {
     },
 
     getWatchedStepVideos: async (stepNumber?: number): Promise<string[]> => {
+        const getPerUserStorageKey = (): string | null => {
+            try {
+                const token = localStorage.getItem('plataformadeventacom_token');
+                if (!token) return null;
+                const parts = token.split('.');
+                if (parts.length < 2) return null;
+                const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+                const payload = JSON.parse(atob(base64));
+                if (payload?.id !== undefined && payload?.id !== null) {
+                    return `watched_step_video_ids_v2_${payload.id}`;
+                }
+            } catch {}
+            return null;
+        };
+
+        const storageKey = getPerUserStorageKey();
         let localWatched: string[] = [];
-        try {
-            const stored = localStorage.getItem('watched_step_video_ids');
-            if (stored) localWatched = JSON.parse(stored);
-        } catch (e) {
-            console.warn('Error al leer watched_step_video_ids de localStorage:', e);
+        if (storageKey) {
+            try {
+                const stored = localStorage.getItem(storageKey);
+                if (stored) {
+                    const parsed = JSON.parse(stored);
+                    if (Array.isArray(parsed)) localWatched = parsed;
+                }
+            } catch (e) {
+                console.warn('Error al leer videos vistos de localStorage:', e);
+            }
         }
 
         if (isMockMode) return localWatched;
@@ -3166,29 +3187,54 @@ export const api = {
         try {
             const url = stepNumber !== undefined ? `/master-step-videos/watched?step=${stepNumber}` : '/master-step-videos/watched';
             const res = await fetchWithFallback(url, { headers: getAuthHeaders() });
-            const remoteWatched: string[] = Array.isArray(res) ? res : (res?.watchedVideoIds || localWatched);
-            const merged = Array.from(new Set([...localWatched, ...remoteWatched]));
-            try {
-                localStorage.setItem('watched_step_video_ids', JSON.stringify(merged));
-            } catch (e) {}
-            return merged;
+            const remoteWatched: string[] = Array.isArray(res)
+                ? res
+                : (Array.isArray(res?.watchedVideoIds) ? res.watchedVideoIds : []);
+            const uniqueRemote = Array.from(new Set(remoteWatched.map(String)));
+            if (storageKey) {
+                try {
+                    localStorage.setItem(storageKey, JSON.stringify(uniqueRemote));
+                } catch {}
+            }
+            return uniqueRemote;
         } catch (e) {
             return localWatched;
         }
     },
 
     markStepVideoWatched: async (videoId: string): Promise<string[]> => {
-        let localWatched: string[] = [];
-        try {
-            const stored = localStorage.getItem('watched_step_video_ids');
-            if (stored) localWatched = JSON.parse(stored);
-        } catch (e) {}
-
-        if (!localWatched.includes(videoId)) {
-            localWatched.push(videoId);
+        const getPerUserStorageKey = (): string | null => {
             try {
-                localStorage.setItem('watched_step_video_ids', JSON.stringify(localWatched));
-            } catch (e) {}
+                const token = localStorage.getItem('plataformadeventacom_token');
+                if (!token) return null;
+                const parts = token.split('.');
+                if (parts.length < 2) return null;
+                const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+                const payload = JSON.parse(atob(base64));
+                if (payload?.id !== undefined && payload?.id !== null) {
+                    return `watched_step_video_ids_v2_${payload.id}`;
+                }
+            } catch {}
+            return null;
+        };
+
+        const storageKey = getPerUserStorageKey();
+        let localWatched: string[] = [];
+        if (storageKey) {
+            try {
+                const stored = localStorage.getItem(storageKey);
+                if (stored) {
+                    const parsed = JSON.parse(stored);
+                    if (Array.isArray(parsed)) localWatched = parsed;
+                }
+            } catch {}
+
+            if (!localWatched.includes(videoId)) {
+                localWatched.push(videoId);
+                try {
+                    localStorage.setItem(storageKey, JSON.stringify(localWatched));
+                } catch {}
+            }
         }
 
         if (isMockMode) return localWatched;
@@ -3200,10 +3246,13 @@ export const api = {
                 body: JSON.stringify({ videoId })
             });
             if (res?.watchedVideoIds && Array.isArray(res.watchedVideoIds)) {
-                try {
-                    localStorage.setItem('watched_step_video_ids', JSON.stringify(res.watchedVideoIds));
-                } catch (e) {}
-                return res.watchedVideoIds;
+                const uniqueRemote: string[] = Array.from(new Set<string>(res.watchedVideoIds.map(String)));
+                if (storageKey) {
+                    try {
+                        localStorage.setItem(storageKey, JSON.stringify(uniqueRemote));
+                    } catch {}
+                }
+                return uniqueRemote;
             }
         } catch (e) {
             console.warn('Falló guardado de watched video en servidor, mantenido localmente:', e);

@@ -71,7 +71,6 @@ import {
 } from "./WizardSteps";
 import { Image1Dashboard } from "./Image1Dashboard";
 import { ImplementationGuide } from "./ImplementationGuide";
-import { WhatsAppOnboardingStep } from "../WhatsAppPhoneCapture";
 
 const UserProfileModal = React.lazy(() => import("../UserProfileModal"));
 
@@ -86,7 +85,6 @@ interface OnboardingWizardProps {
 
 type WizardStep =
   | "welcome"
-  | "whatsapp_capture"
   | "selection"
   | "unlock"
   | "generating_strategy"
@@ -286,7 +284,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     const validStep1Substeps: WizardStep[] = ["welcome"];
     const validStep2Substeps: WizardStep[] = ["selection", "generating_strategy"];
     const validStep3Substeps: WizardStep[] = ["strategy_ready", "creating_web", "landing_success", "show_avatars", "show_landing_prep", "unlock"];
-    const validStep4Substeps: WizardStep[] = ["generating_hooks", "show_hooks", "success", "whatsapp_capture"];
+    const validStep4Substeps: WizardStep[] = ["generating_hooks", "show_hooks", "success"];
 
     const prefix = location.pathname.startsWith('/onboarding') ? '/onboarding' : '/wizard';
 
@@ -1603,16 +1601,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   };
 
   const handleFinishWizard = () => {
-    const hasPhone = !!(user.phone && user.phone.trim() !== "");
-    const dismissedThisSession =
-      typeof window !== "undefined" &&
-      sessionStorage.getItem(`whatsapp_prompt_dismissed_${user.id}`) === "true";
-
-    if (!hasPhone && user.role !== "admin" && !dismissedThisSession) {
-      setStep("whatsapp_capture");
-      return;
-    }
-
+    // Ir directamente al proyecto; la modal de WhatsApp se encargará de solicitar el número sobre el proyecto si aún falta
     completeWizardNavigation();
   };
 
@@ -2305,27 +2294,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               }}
               onGoToStep={(s) => goToStep(s)}
               disabled={!!strategyData}
-            />
-          </div>
-        ) : step === "whatsapp_capture" ? (
-          <div
-            className="w-full max-w-5xl mx-auto px-4 md:px-6 min-h-[calc(100vh-100px)] flex flex-col justify-start sm:justify-center items-center pt-20 sm:pt-24 pb-10 relative font-sans"
-          >
-            <WhatsAppOnboardingStep
-              userName={user.name}
-              ctaLabel="CONTINUAR A MI PROYECTO DIGITAL"
-              onSaved={(savedPhone) => {
-                if (onUpdateUser) {
-                  onUpdateUser({ ...user, phone: savedPhone });
-                }
-                completeWizardNavigation();
-              }}
-              onSkip={() => {
-                if (typeof window !== "undefined") {
-                  sessionStorage.setItem(`whatsapp_prompt_dismissed_${user.id}`, "true");
-                }
-                completeWizardNavigation();
-              }}
             />
           </div>
         ) : step === "selection" ? (

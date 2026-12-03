@@ -417,20 +417,18 @@ export const WhatsAppPromptModal: React.FC<WhatsAppPromptModalProps> = ({
               )}
             </button>
 
-            <div className="flex items-center justify-center gap-1.5 text-[11px] text-zinc-500">
+            <button
+              type="button"
+              onClick={onDismiss}
+              disabled={saving}
+              className="w-full py-3 px-6 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-white/15 hover:border-white/25 text-zinc-300 hover:text-white font-semibold text-sm transition-all cursor-pointer disabled:opacity-50"
+            >
+              En otra ocasión
+            </button>
+
+            <div className="flex items-center justify-center gap-1.5 text-[11px] text-zinc-500 pt-1">
               <Lock className="w-3 h-3 text-zinc-500" />
               <span>Tus datos están seguros. Cero spam.</span>
-            </div>
-
-            <div className="pt-1">
-              <button
-                type="button"
-                onClick={onDismiss}
-                disabled={saving}
-                className="text-xs text-zinc-400 hover:text-white underline underline-offset-4 transition-colors cursor-pointer disabled:opacity-50"
-              >
-                En otra ocasión
-              </button>
             </div>
           </form>
         </div>

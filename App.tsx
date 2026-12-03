@@ -296,10 +296,16 @@ const App: React.FC = () => {
   }, [user, location.pathname]);
 
   const handleLoginSubmit = (loggedInUser: User) => {
+    if (typeof window !== "undefined" && loggedInUser?.id) {
+      sessionStorage.removeItem(`whatsapp_prompt_dismissed_${loggedInUser.id}`);
+    }
     setUser(loggedInUser);
   };
 
   const handleLogout = async () => {
+    if (typeof window !== "undefined" && user?.id) {
+      sessionStorage.removeItem(`whatsapp_prompt_dismissed_${user.id}`);
+    }
     try { await api.logout(); } catch (e) {}
     logout();
     setUser(null);
