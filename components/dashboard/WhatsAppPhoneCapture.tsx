@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { MessageCircle, ChevronRight, Lock, Loader2, AlertCircle, X } from 'lucide-react';
 import { api } from '../../services/api';
@@ -234,18 +234,16 @@ export const WhatsAppOnboardingStep: React.FC<WhatsAppOnboardingStepProps> = ({
             <span>Tus datos están seguros. Cero spam.</span>
           </div>
 
-          {/* Opción oculta temporalmente para requerir el registro de WhatsApp
           <div className="pt-1">
             <button
               type="button"
               onClick={onSkip}
               disabled={saving}
-              className="text-xs text-zinc-500 hover:text-zinc-300 underline underline-offset-4 transition-colors cursor-pointer disabled:opacity-50"
+              className="text-xs text-zinc-400 hover:text-white underline underline-offset-4 transition-colors cursor-pointer disabled:opacity-50"
             >
-              Lo haré más tarde
+              En otra ocasión
             </button>
           </div>
-          */}
         </div>
       </form>
     </motion.div>
@@ -270,6 +268,17 @@ export const WhatsAppPromptModal: React.FC<WhatsAppPromptModalProps> = ({
   const [phoneInput, setPhoneInput] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) {
+        onDismiss();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, saving, onDismiss]);
 
   if (!isOpen) return null;
 
@@ -303,25 +312,29 @@ export const WhatsAppPromptModal: React.FC<WhatsAppPromptModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-300 font-sans">
+    <div
+      onClick={() => {
+        if (!saving) onDismiss();
+      }}
+      className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-300 font-sans cursor-pointer"
+    >
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="relative w-full max-w-xl bg-[#09090b] border border-white/10 rounded-[2rem] p-7 sm:p-10 shadow-2xl text-center overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-xl bg-[#09090b] border border-white/10 rounded-[2rem] p-7 sm:p-10 shadow-2xl text-center overflow-hidden cursor-default"
       >
         <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-72 h-72 bg-[#FF5A1F]/15 blur-3xl rounded-full pointer-events-none" />
 
-        {/* Botón de cerrar oculto temporalmente para requerir el registro de WhatsApp
         <button
           type="button"
           onClick={onDismiss}
           disabled={saving}
           aria-label="Cerrar"
-          className="absolute top-5 right-5 text-zinc-500 hover:text-zinc-300 p-2 rounded-full hover:bg-white/5 transition-colors cursor-pointer"
+          className="absolute top-5 right-5 z-10 text-zinc-400 hover:text-white p-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
         >
           <X className="w-5 h-5" />
         </button>
-        */}
 
         <div className="relative space-y-6">
           <div className="w-14 h-14 bg-[#FF5A1F] rounded-2xl flex items-center justify-center mx-auto border border-white/15 shadow-xl shadow-[#FF5A1F]/25">
@@ -409,18 +422,16 @@ export const WhatsAppPromptModal: React.FC<WhatsAppPromptModalProps> = ({
               <span>Tus datos están seguros. Cero spam.</span>
             </div>
 
-            {/* Opción oculta temporalmente para requerir el registro de WhatsApp
-            <div>
+            <div className="pt-1">
               <button
                 type="button"
                 onClick={onDismiss}
                 disabled={saving}
-                className="text-xs text-zinc-500 hover:text-zinc-300 underline underline-offset-4 transition-colors cursor-pointer disabled:opacity-50"
+                className="text-xs text-zinc-400 hover:text-white underline underline-offset-4 transition-colors cursor-pointer disabled:opacity-50"
               >
-                Lo haré más tarde
+                En otra ocasión
               </button>
             </div>
-            */}
           </form>
         </div>
       </motion.div>
