@@ -252,6 +252,7 @@ Por favor, revisa el dominio y los registros DNS en el servidor de Google Cloud 
                 userId={currentUser?.id}
                 currentPlan={currentPlan}
                 projectId={projectId}
+                reason="Conecta tu propio dominio (.com) para profesionalizar tu negocio. Con nuestro convenio DreamHost obtienes dominio + 2 años de hosting + 1 año de Plan PRO por ~$87."
             />
         );
     }

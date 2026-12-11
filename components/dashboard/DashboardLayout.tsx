@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
 import { User, Plan } from '../../types';
 ////////// Adición de iconos HelpCircle, Send y CheckCircle para el sistema de ayuda - 05/06/2025 10:00 //////////
-import { LayoutDashboard, PlusCircle, MessageSquare, MessageCircle, Mail, LogOut, FileText, Menu, X, ChevronDown, ChevronRight, ChevronLeft, PenTool, Wrench, BookOpen, List, Briefcase, Plus, Database, Shield, GraduationCap, PlayCircle, Bot, Video, Users, Sparkles, Crown, CreditCard, Settings, Loader2, Activity, Wifi, WifiOff, Eye, ShoppingCart, HelpCircle, Send, CheckCircle, Newspaper, Layers, Rocket, Smartphone, Zap, Bell, ChevronsUpDown, RefreshCw, User as UserIcon } from 'lucide-react';
+import { LayoutDashboard, PlusCircle, MessageSquare, MessageCircle, Mail, LogOut, FileText, Menu, X, ChevronDown, ChevronRight, ChevronLeft, PenTool, Wrench, BookOpen, List, Briefcase, Plus, Database, Shield, GraduationCap, PlayCircle, Bot, Video, Users, Sparkles, Crown, CreditCard, Settings, Loader2, Activity, Wifi, WifiOff, Eye, ShoppingCart, HelpCircle, Send, CheckCircle, Newspaper, Layers, Rocket, Smartphone, Zap, Bell, ChevronsUpDown, RefreshCw, User as UserIcon, Gift, ArrowRight } from 'lucide-react';
 import { Link, useLocation, useNavigate, Outlet, useSearchParams } from 'react-router-dom';
 import { api } from '../../services/api';
 import { UpgradeModal } from './UpgradeModal';
@@ -119,6 +119,22 @@ export const DashboardLayout = ({
     if (typeof window === 'undefined') return false;
     return sessionStorage.getItem(`whatsapp_prompt_dismissed_${user.id}`) === 'true';
   });
+  const [hostingBannerDismissed, setHostingBannerDismissed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return sessionStorage.getItem(`hosting_banner_dismissed_${user.id}`) === 'true';
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setHostingBannerDismissed(sessionStorage.getItem(`hosting_banner_dismissed_${user.id}`) === 'true');
+  }, [user.id]);
+
+  const handleDismissHostingBanner = () => {
+    setHostingBannerDismissed(true);
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem(`hosting_banner_dismissed_${user.id}`, 'true');
+    }
+  };
 
   const [upgradeInitialPeriod, setUpgradeInitialPeriod] = useState<'monthly' | 'yearly'>('monthly');
 
@@ -876,18 +892,55 @@ export const DashboardLayout = ({
                         onUpdateUser={onUpdateUser}
                     />
                 ) : (
-                    <Outlet context={{ 
-                        user: effectiveUser, 
-                        projectCount, 
-                        pageCount, 
-                        articleCount, 
-                        hookCount,
-                        carouselCount,
-                        isSimulating: !!simulatedPlanSlug,
-                        setShowProfileModal,
-                        setShowUpgradeModal,
-                        onUpdateUser
-                    }} />
+                    <>
+                        {!isLaunchRestricted && showUpgradeOption && !(user.role !== 'admin' && projectCount === 0) && !hostingBannerDismissed && (
+                            <div className="mb-5 rounded-2xl bg-gradient-to-r from-[#0c1a14] via-[#11151a] to-[#1a110c] border border-[#00DF8F]/30 px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
+                                <div className="flex items-start sm:items-center gap-3 min-w-0">
+                                    <div className="w-8 h-8 rounded-xl bg-[#00DF8F]/15 border border-[#00DF8F]/35 text-[#00DF8F] flex items-center justify-center shrink-0 mt-0.5 sm:mt-0">
+                                        <Gift className="w-4 h-4" />
+                                    </div>
+                                    <p className="text-xs sm:text-sm text-zinc-200 leading-snug">
+                                        <span className="font-extrabold text-[#00DF8F]">Beneficio exclusivo:</span>{' '}
+                                        Consigue <strong className="text-white">1 año de Plan PRO ($297)</strong> +{' '}
+                                        <strong className="text-white">1 sesión 1-a-1</strong> + 2 años de hosting y dominio propio por solo{' '}
+                                        <strong className="text-[#00DF8F]">~$87</strong>.
+                                    </p>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                                    <button
+                                        type="button"
+                                        onClick={() => navigate('/hosting')}
+                                        className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl bg-[#00DF8F] hover:bg-[#19f0a3] text-black font-extrabold text-xs transition-all cursor-pointer active:scale-[0.98] whitespace-nowrap shadow-md shadow-[#00DF8F]/20"
+                                    >
+                                        <span>Ver beneficio</span>
+                                        <ArrowRight className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleDismissHostingBanner}
+                                        aria-label="Cerrar aviso"
+                                        title="Ocultar por esta sesión"
+                                        className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                                    >
+                                        <X className="w-4 h-4" />
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                        <Outlet context={{ 
+                            user: effectiveUser, 
+                            projectCount, 
+                            pageCount, 
+                            articleCount, 
+                            hookCount,
+                            carouselCount,
+                            isSimulating: !!simulatedPlanSlug,
+                            setShowProfileModal,
+                            setShowUpgradeModal,
+                            onUpdateUser
+                        }} />
+                    </>
                 )}
             </div>
         </div>

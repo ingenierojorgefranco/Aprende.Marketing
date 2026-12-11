@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   X, Check, Crown, ShieldCheck, Loader2, Star, Sparkles, Zap, Rocket, Shield, ArrowRight,
   ArrowLeft, ChevronDown, Lock, Mail, Video, Layers, HelpCircle, ChevronUp, BookOpen, CreditCard,
-  Box, FileText, GraduationCap, RotateCcw, Headphones, Globe, Folder
+  Box, FileText, GraduationCap, RotateCcw, Headphones, Globe, Folder, Gift, CalendarCheck
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { Plan, User } from '../../types';
@@ -29,6 +30,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   projectId,
   initialBillingPeriod = 'monthly'
 }) => {
+  const navigate = useNavigate();
   const [plans, setPlans] = useState<Plan[]>([]);
   const [loading, setLoading] = useState(true);
   const [activePaymentMethod, setActivePaymentMethod] = useState<'stripe' | 'hotmart'>('stripe');
@@ -36,6 +38,11 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   const [project, setProject] = useState<any>(null);
   const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'yearly'>(initialBillingPeriod);
   const [openFaq, setOpenFaq] = useState<number | null>(null);
+
+  const handleGoToHostingOffer = () => {
+    onClose?.();
+    navigate('/hosting');
+  };
 
   const isUserFreePlan = (() => {
     const rawPlan = (currentPlan || user?.planLimits?.planName || (user as any)?.plan || 'starter').toLowerCase();
@@ -241,6 +248,13 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                   Ideas, herramientas y acompañamiento para que pases de la idea a resultados reales.
                 </p>
 
+                {reason && (
+                  <div className="mt-3 inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#FF5A1F]/10 border border-[#FF5A1F]/35 text-sm text-orange-100 max-w-2xl mx-auto text-left">
+                    <Sparkles className="w-4 h-4 text-[#FF5A1F] shrink-0" />
+                    <span>{reason}</span>
+                  </div>
+                )}
+
                 {/* Switch Mensual vs Anual */}
                 <div className="pt-2 flex items-center justify-center">
                   <div className="p-1.5 bg-zinc-900/95 border border-zinc-800 rounded-full inline-flex items-center shadow-inner gap-1">
@@ -269,6 +283,86 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                         AHORRA 2 MESES
                       </span>
                     </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Opción Destacada: Convenio Oficial DreamHost ($87 por 2 años + 1 Año Plan PRO + Sesión 1-a-1) */}
+              <div className="w-full max-w-[1440px] mx-auto">
+                <div className="relative overflow-hidden rounded-3xl border-2 border-[#00DF8F]/65 bg-gradient-to-br from-[#071912] via-[#0c1014] to-[#170e09] p-6 sm:p-8 lg:p-9 shadow-[0_0_55px_rgba(0,223,143,0.16)]">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-[#00DF8F]/15 blur-3xl"
+                  />
+                  <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-7">
+                    <div className="space-y-3.5 max-w-3xl">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#00DF8F] text-black text-[11px] font-black uppercase tracking-wider">
+                          <Gift className="w-3.5 h-3.5" />
+                          OPCIÓN MÁS INTELIGENTE · CONVENIO DREAMHOST
+                        </span>
+                        <span className="inline-flex items-center px-3 py-1 rounded-full bg-white/5 border border-[#00DF8F]/35 text-[#00DF8F] text-[11px] font-bold uppercase tracking-wider">
+                          AHORRAS $210 USD VS. PLAN ANUAL
+                        </span>
+                      </div>
+
+                      <h3 className="text-2xl sm:text-3xl font-black text-white tracking-tight leading-snug">
+                        Llévate 1 Año de Plan PRO ($297) + 2 Años de Hosting y Dominio + Sesión 1-a-1 por solo{' '}
+                        <span className="text-[#00DF8F]">~$87 USD</span>
+                      </h3>
+
+                      <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
+                        <strong className="text-white">¿Cómo es posible?</strong> DreamHost nos paga una comisión por recomendarte su hosting. En lugar de cobrarte $39/mes o $297/año, dejamos que ellos nos paguen y te regalamos 12 meses completos de Plan PRO + una sesión personalizada para lanzar tu proyecto.
+                      </p>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs sm:text-sm font-semibold text-zinc-100">
+                        <div className="flex items-center gap-2 bg-white/[0.04] border border-white/10 rounded-xl px-3.5 py-2.5">
+                          <Globe className="w-4 h-4 text-[#00DF8F] shrink-0" />
+                          <span>2 años de Hosting + Dominio (.com)</span>
+                        </div>
+                        <div className="flex items-center gap-2 bg-white/[0.04] border border-white/10 rounded-xl px-3.5 py-2.5">
+                          <Crown className="w-4 h-4 text-[#FF5A1F] shrink-0" />
+                          <span>12 meses de Plan PRO ($297 valor)</span>
+                        </div>
+                        <div className="flex items-center gap-2 bg-white/[0.04] border border-white/10 rounded-xl px-3.5 py-2.5">
+                          <CalendarCheck className="w-4 h-4 text-[#00DF8F] shrink-0" />
+                          <span>1 sesión 1-a-1 personalizada</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="lg:w-72 shrink-0 flex flex-col items-stretch lg:items-center lg:text-center bg-black/45 border border-white/10 rounded-2xl p-5 space-y-3.5">
+                      <div>
+                        <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 block">
+                          Pago único por 2 años
+                        </span>
+                        <div className="flex items-baseline lg:justify-center gap-2.5 mt-1">
+                          <span className="text-xl font-black text-zinc-500 line-through decoration-red-500 decoration-2">
+                            $297
+                          </span>
+                          <span className="text-4xl font-black text-[#00DF8F] tracking-tight">
+                            ~$87
+                          </span>
+                          <span className="text-xs font-bold text-zinc-300">USD</span>
+                        </div>
+                        <p className="text-xs text-zinc-400 mt-1">
+                          Solo ~$3.63/mes · Sin cargos extra por 12 meses
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleGoToHostingOffer}
+                        className="w-full py-3.5 px-5 rounded-xl bg-[#00DF8F] hover:bg-[#19f0a3] text-black font-black text-sm sm:text-base transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 shadow-lg shadow-[#00DF8F]/25 active:scale-[0.98]"
+                      >
+                        <span>Ver beneficio de $87</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+
+                      <p className="text-[11px] text-zinc-400 leading-snug">
+                        O elige suscripción directa abajo si ya cuentas con tu propio hosting.
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -995,6 +1089,10 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {[
+                    {
+                      q: "¿Cómo puedo obtener 1 año de Plan PRO + sesión 1-a-1 por ~$87 USD?",
+                      a: "Gracias a nuestro convenio oficial con DreamHost, cuando adquieres tu hosting y dominio por 2 años (~$87 USD pago único) con nuestro enlace, DreamHost nos paga una comisión. En lugar de cobrarte $297/año por Aprende.Marketing, dejamos que ellos nos paguen y te activamos 12 meses de Plan PRO + una sesión personalizada 1-a-1 sin costo adicional."
+                    },
                     { 
                       q: "¿Cuál es la diferencia entre el Plan Mensual y el Plan Anual?", 
                       a: "El Plan Mensual ($39/mes en oferta) te permite gestionar hasta 3 proyectos o nichos activos con 30 reels con IA al mes para tus proyectos, 3 dominios propios y hasta 8 artículos de blog al mes. El Plan Anual ($297/año, equivalente a sólo $24.75/mes) te da acceso a 3 proyectos activos, 360 reels con IA al año, 3 dominios propios con SSL, hasta 8 artículos de blog al mes (96 al año) y un ahorro masivo de $651 al año (68% OFF)." 

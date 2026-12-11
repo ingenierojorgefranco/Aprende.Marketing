@@ -8,6 +8,8 @@ import {
   X,
   ExternalLink,
   ShieldCheck,
+  MessageCircle,
+  HelpCircle,
 } from 'lucide-react';
 import { User } from '../types';
 
@@ -17,6 +19,8 @@ interface HostingOfferPageProps {
 
 const DREAMHOST_BASE_URL =
   'https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting';
+
+const SUPPORT_WHATSAPP_NUMBER = '34641941902';
 
 const MAIN_VIDEO_EMBED_URL =
   'https://www.youtube.com/embed/BLsUomgV88c?rel=0&modestbranding=1';
@@ -57,6 +61,19 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
     if (!affiliateEmail) return DREAMHOST_BASE_URL;
     const encodedEmail = encodeURIComponent(affiliateEmail).replace(/%40/g, '@');
     return `${DREAMHOST_BASE_URL}&aff_sub=${encodedEmail}`;
+  }, [affiliateEmail]);
+
+  const helpWhatsappUrl = useMemo(() => {
+    const userLabel = firstName || 'miembro de Aprende.Marketing';
+    const emailPart = affiliateEmail ? ` (${affiliateEmail})` : '';
+    const text = `Hola, soy ${userLabel}${emailPart}. Estoy viendo el beneficio de DreamHost para obtener mis 12 meses de Plan PRO + sesión 1-a-1 y tengo una duda para completar la compra. ¿Me ayudas?`;
+    return `https://wa.me/${SUPPORT_WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
+  }, [firstName, affiliateEmail]);
+
+  const activateWhatsappUrl = useMemo(() => {
+    const emailPart = affiliateEmail || '(escribe aquí tu correo de cuenta)';
+    const text = `¡Hola! Ya compré mi plan de hosting en DreamHost con el enlace oficial de Aprende.Marketing. Mi correo de cuenta es: ${emailPart}. Te envío mi comprobante para activar mis 12 meses de Plan PRO y agendar nuestra sesión 1-a-1.`;
+    return `https://wa.me/${SUPPORT_WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
   }, [affiliateEmail]);
 
   useEffect(() => {
@@ -158,6 +175,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                 src={MAIN_VIDEO_EMBED_URL}
                 title="¡Hagamos realidad tu negocio digital! - Aprende.Marketing"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                referrerPolicy="strict-origin-when-cross-origin"
                 allowFullScreen
                 className="w-full h-full border-0"
               />
@@ -176,14 +194,26 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
               <ArrowRight className="w-5 h-5 transition-transform duration-200 group-hover:translate-x-1" />
             </a>
 
-            <button
-              type="button"
-              onClick={() => setIsHowToBuyOpen(true)}
-              className="inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-lg text-sm font-semibold text-zinc-300 hover:text-white border border-white/10 hover:border-white/25 bg-white/[0.02] hover:bg-white/[0.05] transition-colors cursor-pointer"
-            >
-              <PlayCircle className="w-4 h-4 text-[#FF5A1F]" />
-              <span>Cómo comprar</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 w-full">
+              <button
+                type="button"
+                onClick={() => setIsHowToBuyOpen(true)}
+                className="inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-lg text-sm font-semibold text-zinc-300 hover:text-white border border-white/10 hover:border-white/25 bg-white/[0.02] hover:bg-white/[0.05] transition-colors cursor-pointer"
+              >
+                <PlayCircle className="w-4 h-4 text-[#FF5A1F]" />
+                <span>Cómo comprar</span>
+              </button>
+
+              <a
+                href={helpWhatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold text-emerald-300 hover:text-white border border-emerald-500/35 hover:border-emerald-400 bg-emerald-500/[0.07] hover:bg-emerald-500/15 transition-colors"
+              >
+                <MessageCircle className="w-4 h-4 text-[#25D366] shrink-0" />
+                <span>¿Dudas al pagar? Escríbeme</span>
+              </a>
+            </div>
           </div>
         </section>
 
@@ -272,15 +302,17 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
             <div className="grid sm:grid-cols-2 gap-4 tabular-nums">
               <div className="rounded-xl bg-[#121318] border border-white/[0.08] p-5 sm:p-6">
                 <p className="text-xs font-bold uppercase tracking-[0.14em] text-zinc-400 mb-2">
-                  Precio habitual de Aprende.Marketing
+                  Plan PRO directo en Aprende.Marketing
                 </p>
                 <div className="flex items-baseline gap-2">
                   <span className="text-2xl sm:text-3xl font-extrabold text-zinc-400 line-through decoration-zinc-500">
-                    $79 USD
+                    $297 USD
                   </span>
-                  <span className="text-sm text-zinc-500">/ mes</span>
+                  <span className="text-sm text-zinc-500">/ año</span>
                 </div>
-                <p className="text-sm text-zinc-400 mt-1.5">Equivale a $948 dólares al año</p>
+                <p className="text-sm text-zinc-400 mt-1.5">
+                  O $39/mes · Valor regular $79/mes ($948/año)
+                </p>
               </div>
 
               <div className="rounded-xl bg-[#FF5A1F]/[0.07] border border-[#FF5A1F]/40 p-5 sm:p-6">
@@ -295,6 +327,20 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                   Solo $3,63/mes + 12 meses Plan PRO 100% Gratis
                 </p>
               </div>
+            </div>
+
+            {/* Transparency Block: Why it's ~$87 instead of $297/year */}
+            <div className="rounded-2xl bg-[#0D1612] border border-emerald-500/30 p-5 sm:p-6 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] text-[#00DF8F]">
+                <HelpCircle className="w-4 h-4 shrink-0" />
+                <span>Transparencia total: ¿por qué solo ~$87 si el Plan PRO cuesta $297/año?</span>
+              </div>
+              <p className="text-sm sm:text-base text-zinc-200 leading-relaxed">
+                Muy sencillo: <strong className="text-white">DreamHost nos paga una comisión oficial</strong> cada vez que un miembro contrata su hosting con nuestro enlace. En lugar de cobrarte $297 al año a ti, dejamos que ellos nos paguen esa comisión y nosotros te entregamos <strong className="text-white">12 meses de Plan PRO + tu sesión 1-a-1 sin costo adicional</strong>.
+              </p>
+              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                Todos ganamos: tú te quedas con tu propio hosting y dominio durante 2 años (y ahorras $210 USD), y nosotros podemos acompañarte personalmente para que lances tu proyecto.
+              </p>
             </div>
 
             <div className="space-y-5 text-base sm:text-[1.125rem] leading-[1.8] text-zinc-300 tabular-nums">
@@ -362,20 +408,64 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                 <ArrowRight className="w-5 h-5 transition-transform duration-200 group-hover:translate-x-1" />
               </a>
 
-              <button
-                type="button"
-                onClick={() => setIsHowToBuyOpen(true)}
-                className="inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-lg text-sm font-semibold text-zinc-300 hover:text-white border border-white/10 hover:border-white/25 bg-white/[0.02] hover:bg-white/[0.05] transition-colors cursor-pointer"
-              >
-                <PlayCircle className="w-4 h-4 text-[#FF5A1F]" />
-                <span>Cómo comprar</span>
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 w-full">
+                <button
+                  type="button"
+                  onClick={() => setIsHowToBuyOpen(true)}
+                  className="inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-lg text-sm font-semibold text-zinc-300 hover:text-white border border-white/10 hover:border-white/25 bg-white/[0.02] hover:bg-white/[0.05] transition-colors cursor-pointer"
+                >
+                  <PlayCircle className="w-4 h-4 text-[#FF5A1F]" />
+                  <span>Cómo comprar</span>
+                </button>
+
+                <a
+                  href={helpWhatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold text-emerald-300 hover:text-white border border-emerald-500/35 hover:border-emerald-400 bg-emerald-500/[0.07] hover:bg-emerald-500/15 transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4 text-[#25D366] shrink-0" />
+                  <span>¿Dudas? Lo hacemos juntos</span>
+                </a>
+              </div>
             </div>
 
             <div className="mt-6 flex items-center justify-center gap-2 text-xs text-zinc-400">
               <ShieldCheck className="w-4 h-4 text-[#FF5A1F] shrink-0" />
               <span>Enlace oficial de la alianza Aprende.Marketing &amp; DreamHost</span>
             </div>
+          </section>
+
+          {/* Section 5: Post-Purchase Activation Block */}
+          <section className="rounded-2xl bg-gradient-to-br from-[#0c1a14] to-[#111417] border border-emerald-500/35 p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+            <div className="space-y-2 max-w-xl">
+              <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-[#00DF8F]">
+                Paso final · Activación inmediata
+              </p>
+              <h3 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
+                ¿Ya compraste tu hosting en DreamHost?
+              </h3>
+              <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
+                Envíame una captura de tu comprobante por WhatsApp para activar hoy mismo tus{' '}
+                <strong className="text-white">12 meses de Plan PRO</strong>
+                {affiliateEmail ? (
+                  <>
+                    {' '}en tu cuenta (<span className="text-emerald-300 font-medium">{affiliateEmail}</span>)
+                  </>
+                ) : null}{' '}
+                y agendar nuestra sesión personalizada 1-a-1.
+              </p>
+            </div>
+
+            <a
+              href={activateWhatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="shrink-0 inline-flex items-center justify-center gap-2.5 py-3.5 px-6 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-bold text-sm sm:text-base shadow-lg shadow-emerald-950/50 transition-all active:scale-[0.98]"
+            >
+              <MessageCircle className="w-5 h-5 shrink-0" />
+              <span>Activar mi Plan PRO</span>
+            </a>
           </section>
         </article>
       </main>
@@ -455,6 +545,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                 src={HOW_TO_BUY_VIDEO_EMBED_URL}
                 title="Cómo comprar tu Hosting en DreamHost"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                referrerPolicy="strict-origin-when-cross-origin"
                 allowFullScreen
                 className="w-full h-full border-0"
               />
