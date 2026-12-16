@@ -212,7 +212,10 @@ router.post('/articles/unlock-article', authMiddleware, async (req, res) => {
             const cycleStartDate = effectiveLimits.cycleStartDate || '1970-01-01 00:00:00';
             const [countRows] = await pool.query('SELECT COUNT(*) as total FROM articles WHERE user_id = ? AND created_at >= ?', [req.user.id, cycleStartDate]);
             if (countRows[0].total >= limit) {
-                return res.status(403).json({ error: `Has alcanzado el límite mensual de ${limit} artículos de tu plan para este ciclo.` });
+                const msg = effectiveLimits.isRenewable === false
+                    ? `Has alcanzado el límite de ${limit} artículos de tu plan.`
+                    : `Has alcanzado el límite mensual de ${limit} artículos de tu plan para este ciclo.`;
+                return res.status(403).json({ error: msg });
             }
         }
 
@@ -289,7 +292,10 @@ router.post('/articles', authMiddleware, async (req, res) => {
         const cycleStartDate = effectiveLimits.cycleStartDate || '1970-01-01 00:00:00';
         const [countRows] = await pool.query('SELECT COUNT(*) as total FROM articles WHERE user_id = ? AND created_at >= ?', [req.user.id, cycleStartDate]);
         if (countRows[0].total >= limit) {
-            return res.status(403).json({ error: `Has alcanzado el límite mensual de ${limit} artículos de tu plan para este ciclo.` });
+            const msg = effectiveLimits.isRenewable === false
+                ? `Has alcanzado el límite de ${limit} artículos de tu plan.`
+                : `Has alcanzado el límite mensual de ${limit} artículos de tu plan para este ciclo.`;
+            return res.status(403).json({ error: msg });
         }
     }
 

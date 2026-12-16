@@ -255,16 +255,27 @@ export const ProjectStrategy_Content: React.FC<ProjectStrategy_ContentProps> = (
             }
             if (summary?.renewalDate) {
                 setRenewalDateStr(summary.renewalDate);
+            } else {
+                setRenewalDateStr(null);
             }
             if (typeof summary?.daysUntilRenewal === 'number') {
                 setDaysUntilRenewal(summary.daysUntilRenewal);
+            } else {
+                setDaysUntilRenewal(null);
             }
         } catch (e) {
             console.error("Error fetching global article count:", e);
         }
     };
 
+    const isFreePlan = useMemo(() => {
+        if (isRealAdmin) return false;
+        const rawPlan = String(planLimits?.planName || user?.planLimits?.planName || 'starter').toLowerCase().trim();
+        return ['starter', 'gratuito', 'free', 'gratis', 'basico', 'básico', 'plan free', 'plan starter'].includes(rawPlan);
+    }, [isRealAdmin, planLimits?.planName, user?.planLimits?.planName]);
+
     const formattedRenewalDate = useMemo(() => {
+        if (isFreePlan) return null;
         const raw = renewalDateStr || planLimits?.renewalDate || user?.planLimits?.renewalDate;
         if (!raw) return null;
         try {
@@ -274,7 +285,7 @@ export const ProjectStrategy_Content: React.FC<ProjectStrategy_ContentProps> = (
         } catch {
             return null;
         }
-    }, [renewalDateStr, planLimits?.renewalDate, user?.planLimits?.renewalDate]);
+    }, [isFreePlan, renewalDateStr, planLimits?.renewalDate, user?.planLimits?.renewalDate]);
 
     const loadLocalData = async (targetTitle?: string) => {
         if (!projectId) return;

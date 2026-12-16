@@ -76,6 +76,10 @@ const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, onClose, onUp
         return name;
     };
 
+    const isFreePlan = user.role !== 'admin' && ['starter', 'gratuito', 'free', 'gratis', 'basico', 'básico', 'plan free', 'plan starter'].includes(
+        String(user.planLimits?.planName || 'starter').toLowerCase().trim()
+    );
+
     const memberDays = user.createdAt 
         ? Math.floor((new Date().getTime() - new Date(user.createdAt).getTime()) / (1000 * 3600 * 24))
         : 0;
@@ -449,7 +453,7 @@ const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, onClose, onUp
                                                 >
                                                     <div className="flex items-center gap-3">
                                                         <Zap className="w-5 h-5 text-orange-400" />
-                                                        <span className="text-sm font-bold text-white">Ganchos Magnéticos ({Math.max(0, (user.planLimits?.maxHooks || 10) - (usageStats?.hooks ?? resources.hooks.length))} / {user.planLimits?.maxHooks || 10} reels disponibles este mes)</span>
+                                                        <span className="text-sm font-bold text-white">Ganchos Magnéticos ({Math.max(0, (user.planLimits?.maxHooks || 10) - (usageStats?.hooks ?? resources.hooks.length))} / {user.planLimits?.maxHooks || 10} {isFreePlan ? 'reels disponibles' : 'reels disponibles este mes'})</span>
                                                     </div>
                                                     {expandedResource === 'hooks' ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
                                                 </button>
@@ -504,7 +508,7 @@ const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, onClose, onUp
                                                 >
                                                     <div className="flex items-center gap-3">
                                                         <BookOpen className="w-5 h-5 text-purple-400" />
-                                                        <span className="text-sm font-bold text-white">Artículos SEO ({usageStats?.articles ?? resources.articles.length} / {user.planLimits?.maxArticles || 2} usados este mes)</span>
+                                                        <span className="text-sm font-bold text-white">Artículos SEO ({usageStats?.articles ?? resources.articles.length} / {user.planLimits?.maxArticles || 2} {isFreePlan ? 'usados' : 'usados este mes'})</span>
                                                     </div>
                                                     {expandedResource === 'articles' ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
                                                 </button>
@@ -575,11 +579,13 @@ const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, onClose, onUp
                                             </div>
                                         </div>
                                         
-                                        <div className="mt-8 pt-8 border-t border-white/5 text-center">
-                                            <p className="text-xs text-gray-500 font-medium italic">
-                                                Los límites se reinician automáticamente cada mes en tu fecha de facturación.
-                                            </p>
-                                        </div>
+                                        {!isFreePlan && (
+                                            <div className="mt-8 pt-8 border-t border-white/5 text-center">
+                                                <p className="text-xs text-gray-500 font-medium italic">
+                                                    Los límites se reinician automáticamente cada mes en tu fecha de facturación.
+                                                </p>
+                                            </div>
+                                        )}
                                     </div>
                                 ) : (
                                     <div className="text-center py-20 text-gray-500 italic font-medium">Error al cargar estadísticas. Reintenta.</div>

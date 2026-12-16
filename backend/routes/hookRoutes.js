@@ -262,7 +262,10 @@ router.post('/unlock-single', async (req, res) => {
             `, [req.user.id, cycleStartDate]);
             
             if (countRows[0].total >= maxAllowed) {
-                return res.status(403).json({ error: `Has alcanzado el límite mensual de ${maxAllowed} ganchos de tu plan para este ciclo.` });
+                const msg = effectiveLimits.isRenewable === false
+                    ? `Has alcanzado el límite de ${maxAllowed} ganchos de tu plan.`
+                    : `Has alcanzado el límite mensual de ${maxAllowed} ganchos de tu plan para este ciclo.`;
+                return res.status(403).json({ error: msg });
             }
         }
 
@@ -323,7 +326,10 @@ router.post('/unlock-multiple', async (req, res) => {
             `, [req.user.id, cycleStartDate]);
             
             if (countRows[0].total + countToUnlock > maxAllowed) {
-                return res.status(403).json({ error: `Esta acción superaría tu límite mensual de ${maxAllowed} ganchos para este ciclo.` });
+                const msg = effectiveLimits.isRenewable === false
+                    ? `Esta acción superaría el límite de ${maxAllowed} ganchos de tu plan.`
+                    : `Esta acción superaría tu límite mensual de ${maxAllowed} ganchos para este ciclo.`;
+                return res.status(403).json({ error: msg });
             }
         }
 
@@ -447,7 +453,10 @@ router.post('/unlock-more/:projectId', async (req, res) => {
             const remaining = maxAllowed - countRows[0].total;
             
             if (remaining <= 0) {
-                return res.status(403).json({ error: `Has alcanzado el límite mensual de ${maxAllowed} ganchos de tu plan para este ciclo.` });
+                const msg = effectiveLimits.isRenewable === false
+                    ? `Has alcanzado el límite de ${maxAllowed} ganchos de tu plan.`
+                    : `Has alcanzado el límite mensual de ${maxAllowed} ganchos de tu plan para este ciclo.`;
+                return res.status(403).json({ error: msg });
             }
             maxToLoad = Math.min(10, remaining);
         }
@@ -583,7 +592,10 @@ router.post('/', async (req, res) => {
             `, [req.user.id, cycleStartDate]);
             
             if (countRows[0].total >= maxAllowed) {
-                return res.status(403).json({ error: `Has alcanzado el límite mensual de ${maxAllowed} ganchos de tu plan para este ciclo.` });
+                const msg = effectiveLimits.isRenewable === false
+                    ? `Has alcanzado el límite de ${maxAllowed} ganchos de tu plan.`
+                    : `Has alcanzado el límite mensual de ${maxAllowed} ganchos de tu plan para este ciclo.`;
+                return res.status(403).json({ error: msg });
             }
         }
 

@@ -28,7 +28,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   reason, 
   userId, 
   projectId,
-  initialBillingPeriod = 'monthly'
+  initialBillingPeriod = 'yearly'
 }) => {
   const navigate = useNavigate();
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -36,7 +36,9 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   const [activePaymentMethod, setActivePaymentMethod] = useState<'stripe' | 'hotmart'>('stripe');
   const [processing, setProcessing] = useState<string | null>(null);
   const [project, setProject] = useState<any>(null);
-  const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'yearly'>(initialBillingPeriod);
+  // Plan mensual deshabilitado temporalmente: se mantiene solo Plan Anual + Convenio DreamHost
+  // const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'yearly'>(initialBillingPeriod);
+  const [billingPeriod] = useState<'monthly' | 'yearly'>('yearly');
   const [openFaq, setOpenFaq] = useState<number | null>(null);
 
   const handleGoToHostingOffer = () => {
@@ -53,9 +55,10 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      if (initialBillingPeriod) {
-        setBillingPeriod(initialBillingPeriod);
-      }
+      // if (initialBillingPeriod) {
+      //   setBillingPeriod(initialBillingPeriod);
+      // }
+      void initialBillingPeriod;
       // console.log("UpgradeModal - Parámetros recibidos:", { currentPlan, reason, userId, projectId });
       setLoading(true);
       
@@ -255,7 +258,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                   </div>
                 )}
 
-                {/* Switch Mensual vs Anual */}
+                {/* Switch Mensual vs Anual (comentado temporalmente para mostrar solo Plan Anual + Convenio DreamHost)
                 <div className="pt-2 flex items-center justify-center">
                   <div className="p-1.5 bg-zinc-900/95 border border-zinc-800 rounded-full inline-flex items-center shadow-inner gap-1">
                     <button
@@ -285,6 +288,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                     </button>
                   </div>
                 </div>
+                */}
               </div>
 
               {/* Opción Destacada: Convenio Oficial DreamHost ($87 por 2 años + 1 Año Plan PRO + Sesión 1-a-1) */}
@@ -307,12 +311,15 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                       </div>
 
                       <h3 className="text-2xl sm:text-3xl font-black text-white tracking-tight leading-snug">
-                        Llévate 1 Año de Plan PRO ($297) + 2 Años de Hosting y Dominio + Sesión 1-a-1 por solo{' '}
+                        Llévate 1 Año de Plan PRO (
+                        <span className="text-zinc-400 line-through decoration-red-500 decoration-2">$297</span>
+                        ) + 2 Años de Hosting y Dominio + Sesión 1-a-1 por solo{' '}
                         <span className="text-[#00DF8F]">~$87 USD</span>
                       </h3>
 
                       <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
-                        <strong className="text-white">¿Cómo es posible?</strong> DreamHost nos paga una comisión por recomendarte su hosting. En lugar de cobrarte $39/mes o $297/año, dejamos que ellos nos paguen y te regalamos 12 meses completos de Plan PRO + una sesión personalizada para lanzar tu proyecto.
+                        {/* Copy anterior con plan mensual: En lugar de cobrarte $39/mes o $297/año, dejamos que ellos nos paguen... */}
+                        <strong className="text-white">¿Cómo es posible?</strong> DreamHost nos paga una comisión por recomendarte su hosting. En lugar de cobrarte $297/año, dejamos que ellos nos paguen y te regalamos 12 meses completos de Plan PRO + una sesión personalizada para lanzar tu proyecto.
                       </p>
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs sm:text-sm font-semibold text-zinc-100">
@@ -322,7 +329,11 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                         </div>
                         <div className="flex items-center gap-2 bg-white/[0.04] border border-white/10 rounded-xl px-3.5 py-2.5">
                           <Crown className="w-4 h-4 text-[#FF5A1F] shrink-0" />
-                          <span>12 meses de Plan PRO ($297 valor)</span>
+                          <span>
+                            12 meses de Plan PRO (
+                            <span className="text-zinc-400 line-through decoration-red-500">$297</span>
+                            )
+                          </span>
                         </div>
                         <div className="flex items-center gap-2 bg-white/[0.04] border border-white/10 rounded-xl px-3.5 py-2.5">
                           <CalendarCheck className="w-4 h-4 text-[#00DF8F] shrink-0" />
@@ -375,9 +386,9 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                   className="grid grid-cols-1 lg:grid-cols-12 gap-8 xl:gap-10 items-stretch w-full"
                 >
                   
-                  {/* 1. PLAN BÁSICO - GRATIS (Se oculta animadamente en plan Anual) */}
+                  {/* 1. PLAN BÁSICO - GRATIS (Visible junto al Plan PRO Anual) */}
+                  {/* Condición anterior cuando existía switch mensual: {billingPeriod === 'monthly' && ( */}
                   <AnimatePresence mode="popLayout" initial={false}>
-                    {billingPeriod === 'monthly' && (
                       <motion.div 
                         key="plan-gratis"
                         layout
@@ -395,7 +406,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                               <h3 className="text-4xl sm:text-5xl font-black text-white mt-1.5">GRATIS</h3>
                               <div className="flex items-baseline gap-1 mt-3">
                                 <span className="text-5xl sm:text-6xl font-black text-white">$0</span>
-                                <span className="text-lg sm:text-xl font-medium text-gray-400">/mes</span>
+                                {/* <span className="text-lg sm:text-xl font-medium text-gray-400">/mes</span> */}
                               </div>
                             </div>
                             <span className="border border-[#00DF8F]/40 bg-[#00DF8F]/10 text-[#00DF8F] text-xs sm:text-sm font-bold px-3.5 py-1.5 rounded-full whitespace-nowrap">
@@ -444,7 +455,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                                 <FileText className="w-5 h-5" />
                               </div>
                               <div>
-                                <h5 className="text-base sm:text-lg font-bold text-white leading-snug">1 artículo de blog al mes</h5>
+                                <h5 className="text-base sm:text-lg font-bold text-white leading-snug">1 artículo de blog</h5>
                                 <p className="text-sm text-gray-400 mt-0.5 leading-relaxed">Contenido optimizado con IA.</p>
                               </div>
                             </div>
@@ -486,25 +497,21 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                           </p>
                         </div>
                       </motion.div>
-                    )}
+                    {/* )} */}
                   </AnimatePresence>
 
-                  {/* 2. PLAN PRO (Se expande animadamente a 12 columnas cuando es Anual) */}
+                  {/* 2. PLAN PRO ANUAL (Lado a lado con Plan Gratis; antes se expandía a lg:col-span-12 al alternar switch) */}
                   <motion.div 
                     key="plan-pro"
                     layout
                     transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                    className={`${
-                      billingPeriod === 'yearly' 
-                        ? 'lg:col-span-12 p-8 sm:p-10 xl:p-12' 
-                        : 'lg:col-span-7 p-7 sm:p-9 xl:p-10'
-                    } bg-[#0b0c10] border-2 border-[#FF5A1F] rounded-3xl flex flex-col justify-between shadow-[0_0_50px_rgba(255,90,31,0.22)] relative`}
+                    className="lg:col-span-7 p-7 sm:p-9 xl:p-10 bg-[#0b0c10] border-2 border-[#FF5A1F] rounded-3xl flex flex-col justify-between shadow-[0_0_50px_rgba(255,90,31,0.22)] relative"
                   >
                   {/* Badge Superior */}
                   {billingPeriod === 'yearly' ? (
-                    <div className="absolute -top-4 left-1/2 -translate-x-1/2 z-20">
+                    <div className="absolute -top-4 left-7 sm:left-10 z-20">
                       <span className="bg-gradient-to-r from-[#FF5A1F] to-[#FF4500] text-white text-xs sm:text-sm font-black px-6 py-2 rounded-full uppercase tracking-wider shadow-lg flex items-center gap-2 font-mono whitespace-nowrap shadow-[#FF5A1F]/40">
-                        <Star className="w-4 h-4 fill-white text-white" /> MEJOR VALOR
+                        <Star className="w-4 h-4 fill-white text-white" /> PLAN ANUAL DIRECTO
                       </span>
                     </div>
                   ) : (
@@ -527,22 +534,22 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                       
                       {billingPeriod === 'yearly' ? (
                         <div>
-                          <div className="flex flex-wrap items-center justify-between gap-5 mt-3">
+                          <div className="flex flex-wrap items-center justify-between gap-4 mt-3">
                             <div>
                               <div className="flex items-baseline gap-3">
                                 {/* Precio Regular Anual Tachado */}
-                                <span className="text-3xl sm:text-4xl lg:text-5xl font-black text-gray-500 line-through decoration-red-500 decoration-[4px] opacity-80">
+                                <span className="text-2xl sm:text-3xl xl:text-4xl font-black text-gray-500 line-through decoration-red-500 decoration-[3px] opacity-80">
                                   $948
                                 </span>
                                 {/* Precio Promocional Anual */}
                                 <div className="flex items-baseline gap-1">
-                                  <span className="text-6xl sm:text-7xl lg:text-8xl font-black text-[#00DF8F] tracking-tight drop-shadow-[0_0_25px_rgba(0,223,143,0.3)]">
+                                  <span className="text-5xl sm:text-6xl xl:text-7xl font-black text-[#00DF8F] tracking-tight drop-shadow-[0_0_25px_rgba(0,223,143,0.3)]">
                                     $297
                                   </span>
-                                  <span className="text-2xl sm:text-3xl font-extrabold text-gray-300">/año</span>
+                                  <span className="text-xl sm:text-2xl font-extrabold text-gray-300">/año</span>
                                 </div>
                               </div>
-                              <p className="text-[#00DF8F] text-xl sm:text-2xl lg:text-3xl font-black mt-2.5 tracking-tight flex items-center gap-2 flex-wrap">
+                              <p className="text-[#00DF8F] text-base sm:text-lg xl:text-xl font-black mt-2.5 tracking-tight flex items-center gap-2 flex-wrap">
                                 <span>Equivale a $24.75/mes</span>
                                 <span className="text-[#00DF8F]/50">•</span>
                                 <span className="text-yellow-300">¡Sólo $0.81 al día!</span>
@@ -550,16 +557,16 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                             </div>
 
                             {/* Badge verde de Ahorro Masivo */}
-                            <div className="border-2 border-[#00DF8F] bg-[#00DF8F]/10 rounded-2xl px-6 py-3.5 flex items-center gap-4 shadow-[0_0_30px_rgba(0,223,143,0.18)]">
-                              <div className="w-11 h-11 rounded-xl bg-[#00DF8F] flex items-center justify-center text-black shrink-0 -rotate-12 shadow-sm">
-                                <svg className="w-6 h-6" viewBox="0 0 24 24" fill="currentColor">
+                            <div className="border-2 border-[#00DF8F] bg-[#00DF8F]/10 rounded-2xl px-4 py-3 flex items-center gap-3 shadow-[0_0_30px_rgba(0,223,143,0.18)]">
+                              <div className="w-10 h-10 rounded-xl bg-[#00DF8F] flex items-center justify-center text-black shrink-0 -rotate-12 shadow-sm">
+                                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
                                   <path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8 8a2 2 0 0 0 2.828 0l7.172-7.172a2 2 0 0 0 0-2.828l-8-8zM7 8a2 2 0 1 1 0-4 2 2 0 0 1 0 4z"/>
                                 </svg>
                               </div>
                               <div className="text-left font-mono">
-                                <span className="text-xs font-black text-[#00DF8F] uppercase tracking-wider block">AHORRAS</span>
-                                <span className="text-2xl sm:text-3xl font-black text-white block leading-none my-0.5">$651</span>
-                                <span className="text-[11px] font-black text-[#00DF8F] uppercase tracking-wider block">AL AÑO (68% OFF)</span>
+                                <span className="text-[11px] font-black text-[#00DF8F] uppercase tracking-wider block">AHORRAS</span>
+                                <span className="text-xl sm:text-2xl font-black text-white block leading-none my-0.5">$651</span>
+                                <span className="text-[10px] font-black text-[#00DF8F] uppercase tracking-wider block">AL AÑO (68% OFF)</span>
                               </div>
                             </div>
                           </div>
@@ -824,17 +831,19 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                 <div className="space-y-2">
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wider uppercase font-mono bg-white/5 border border-white/10 text-zinc-300">
                     <Sparkles className="w-3.5 h-3.5 text-[#FF5A1F]" />
-                    <span>{billingPeriod === 'yearly' ? 'COMPARATIVA PRO MENSUAL VS. PRO ANUAL' : 'COMPARATIVA DETALLADA'}</span>
+                    {/* Anterior con switch mensual: {billingPeriod === 'yearly' ? 'COMPARATIVA PRO MENSUAL VS. PRO ANUAL' : 'COMPARATIVA DETALLADA'} */}
+                    <span>COMPARATIVA DETALLADA</span>
                   </div>
                   <h3 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white tracking-tight">
+                    {/* Anterior con plan mensual:
                     {billingPeriod === 'yearly'
                       ? 'Plan Pro Mensual vs. Plan Pro Anual'
                       : 'Plan Gratuito vs. Plan Pro Mensual ($39/mes - Oferta de Lanzamiento)'}
+                    */}
+                    Plan Gratuito vs. Plan Pro Anual ($297/año)
                   </h3>
                   <p className="text-sm sm:text-base text-zinc-400 font-normal leading-relaxed max-w-3xl">
-                    {billingPeriod === 'yearly'
-                      ? 'Aprovecha tus 3 proyectos activos, 360 reels con IA al año y 3 dominios propios con la suscripción Anual, ahorrando $651 al año (equivalente a $24.75/mes).'
-                      : 'Descubre todo lo que desbloqueas al dar el salto al Plan Pro Mensual para lanzar tus proyectos digitales.'}
+                    Aprovecha tus 3 proyectos activos, 360 reels con IA al año y 3 dominios propios con el Plan Pro Anual (o consíguelo gratis por 12 meses con el Convenio DreamHost de ~$87).
                   </p>
                 </div>
 
@@ -848,110 +857,48 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                         <th className="pb-4 pt-2 px-4 text-center w-[29%]">
                           <div className="space-y-0.5">
                             <span className="text-xs font-bold uppercase tracking-wider text-zinc-300 block">
-                              {billingPeriod === 'yearly' ? 'Plan Pro Mensual' : 'Plan Gratuito'}
+                              {/* Anterior: {billingPeriod === 'yearly' ? 'Plan Pro Mensual' : 'Plan Gratuito'} */}
+                              Plan Gratuito
                             </span>
                             <span className="text-[11px] font-mono text-zinc-500 font-medium block">
-                              {billingPeriod === 'yearly' ? '$79 USD / mes' : '$0 USD / mes'}
+                              {/* Anterior: {billingPeriod === 'yearly' ? '$79 USD / mes' : '$0 USD / mes'} */}
+                              $0 USD
                             </span>
                           </div>
                         </th>
                         <th className="pb-4 pt-2 px-4 text-center w-[29%]">
                           <div className="space-y-1 bg-white/[0.03] border-t border-x border-white/10 rounded-t-2xl py-3 px-3">
-                            {billingPeriod === 'yearly' ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
-                                AHORRAS $651 AL AÑO (68% OFF)
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#FF5A1F]/15 border border-[#FF5A1F]/30 text-[#FF8552]">
-                                RECOMENDADO
-                              </span>
-                            )}
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
+                              AHORRAS $651 AL AÑO (68% OFF)
+                            </span>
                             <span className="text-xs font-bold uppercase tracking-wider text-white block">
-                              {billingPeriod === 'yearly' ? 'Plan Pro Anual' : 'Plan Pro Mensual'}
+                              Plan Pro Anual
                             </span>
                             <span className="text-[11px] font-mono text-zinc-300 font-medium block">
-                              {billingPeriod === 'yearly' ? '$24.75 USD / mes eq. ($297/año)' : '$39 USD / mes'}
+                              $24.75 USD / mes eq. ($297/año)
                             </span>
                           </div>
                         </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/[0.06] text-sm sm:text-[15px]">
-                      {(billingPeriod === 'yearly' ? [
-                        { 
-                          feature: "Proyectos y negocios activos", 
-                          col2: "3 proyectos activos", 
-                          col3: "3 proyectos activos",
-                          highlightCol3: true
-                        },
-                        { 
-                          feature: "Reels con IA generados", 
-                          col2: "30 reels al mes", 
-                          col3: "360 reels con IA al año",
-                          highlightCol3: true
-                        },
-                        { 
-                          feature: "Dominios propios con SSL incluidos", 
-                          col2: "3 dominios propios", 
-                          col3: "3 dominios propios con SSL",
-                          highlightCol3: true
-                        },
-                        { 
-                          feature: "Artículos de blog para SEO con IA", 
-                          col2: "Hasta 8 artículos al mes", 
-                          col3: "Hasta 8 artículos al mes (96 al año)",
-                          highlightCol3: true
-                        },
-                        { 
-                          feature: "Hooks y guiones persuasivos con IA", 
-                          col2: "Hasta 30 hooks al mes", 
-                          col3: "Hasta 360 hooks y guiones al año",
-                          highlightCol3: true
-                        },
-                        { 
-                          feature: "Páginas de captación y embudos de venta", 
-                          col2: "Embudos completos para 3 proyectos", 
-                          col3: "Embudos completos para 3 proyectos",
-                          highlightCol3: false
-                        },
-                        { 
-                          feature: "Precio y facturación", 
-                          col2: "$39 USD / mes ($468 al año)", 
-                          col3: "$24.75 USD / mes eq. ($297 al año — Ahorras $651)",
-                          highlightCol3: true,
-                          badge: "Ahorras 68%"
-                        },
-                        { 
-                          feature: "Mentorías grupales y formación en vivo", 
-                          col2: "Grabaciones y masterclasses", 
-                          col3: "En vivo todas las semanas + grabaciones",
-                          highlightCol3: false
-                        },
-                        { 
-                          feature: "Catálogo y nuevos lanzamientos", 
-                          col2: "Acceso mes a mes a tu selección", 
-                          col3: "Pase anual continuo a todos los nichos nuevos",
-                          highlightCol3: false
-                        },
-                        { 
-                          feature: "Marca Blanca (Sin marca de agua)", 
-                          col2: "100% Marca Blanca (3 proyectos)", 
-                          col3: "100% Marca Blanca (3 proyectos)",
-                          highlightCol3: false
-                        },
-                        { 
-                          feature: "Integración Systeme.io y Webhooks", 
-                          col2: "Incluida para 3 proyectos", 
-                          col3: "Totalmente incluida para 3 proyectos",
-                          highlightCol3: false
-                        },
-                        { 
-                          feature: "Soporte técnico y acompañamiento", 
-                          col2: "Prioritario por chat", 
-                          col3: "VIP Prioritario 1 a 1 de máxima prioridad",
-                          highlightCol3: false
-                        }
-                      ] : [
+                      {/* Comparativa anterior Pro Mensual vs. Pro Anual comentada para respaldo:
+                      [
+                        { feature: "Proyectos y negocios activos", col2: "3 proyectos activos", col3: "3 proyectos activos", highlightCol3: true },
+                        { feature: "Reels con IA generados", col2: "30 reels al mes", col3: "360 reels con IA al año", highlightCol3: true },
+                        { feature: "Dominios propios con SSL incluidos", col2: "3 dominios propios", col3: "3 dominios propios con SSL", highlightCol3: true },
+                        { feature: "Artículos de blog para SEO con IA", col2: "Hasta 8 artículos al mes", col3: "Hasta 8 artículos al mes (96 al año)", highlightCol3: true },
+                        { feature: "Hooks y guiones persuasivos con IA", col2: "Hasta 30 hooks al mes", col3: "Hasta 360 hooks y guiones al año", highlightCol3: true },
+                        { feature: "Páginas de captación y embudos de venta", col2: "Embudos completos para 3 proyectos", col3: "Embudos completos para 3 proyectos", highlightCol3: false },
+                        { feature: "Precio y facturación", col2: "$39 USD / mes ($468 al año)", col3: "$24.75 USD / mes eq. ($297 al año — Ahorras $651)", highlightCol3: true, badge: "Ahorras 68%" },
+                        { feature: "Mentorías grupales y formación en vivo", col2: "Grabaciones y masterclasses", col3: "En vivo todas las semanas + grabaciones", highlightCol3: false },
+                        { feature: "Catálogo y nuevos lanzamientos", col2: "Acceso mes a mes a tu selección", col3: "Pase anual continuo a todos los nichos nuevos", highlightCol3: false },
+                        { feature: "Marca Blanca (Sin marca de agua)", col2: "100% Marca Blanca (3 proyectos)", col3: "100% Marca Blanca (3 proyectos)", highlightCol3: false },
+                        { feature: "Integración Systeme.io y Webhooks", col2: "Incluida para 3 proyectos", col3: "Totalmente incluida para 3 proyectos", highlightCol3: false },
+                        { feature: "Soporte técnico y acompañamiento", col2: "Prioritario por chat", col3: "VIP Prioritario 1 a 1 de máxima prioridad", highlightCol3: false }
+                      ]
+                      */}
+                      {[
                         { 
                           feature: "Proyectos y negocios activos", 
                           col2: "1 proyecto de prueba", 
@@ -959,9 +906,9 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                           highlightCol3: true
                         },
                         { 
-                          feature: "Reels con IA generados al mes", 
+                          feature: "Reels con IA generados", 
                           col2: "3 de prueba", 
-                          col3: "30 reels al mes",
+                          col3: "360 reels con IA al año (30/mes)",
                           highlightCol3: true
                         },
                         { 
@@ -978,14 +925,14 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                         },
                         { 
                           feature: "Artículos de blog para SEO con IA", 
-                          col2: "1 al mes", 
-                          col3: "Hasta 8 artículos de blog al mes",
+                          col2: "1 artículo", 
+                          col3: "Hasta 8 artículos de blog al mes (96 al año)",
                           highlightCol3: true
                         },
                         { 
                           feature: "Hooks y guiones persuasivos", 
                           col2: "Básicos de prueba", 
-                          col3: "Hasta 30 hooks y guiones al mes",
+                          col3: "Hasta 360 hooks y guiones al año",
                           highlightCol3: true
                         },
                         { 
@@ -1009,7 +956,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                         { 
                           feature: "Mentorías grupales y formación en vivo", 
                           col2: "—", 
-                          col3: "Acceso a grabaciones y masterclasses",
+                          col3: "En vivo todas las semanas + grabaciones",
                           highlightCol3: false
                         },
                         { 
@@ -1030,7 +977,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                           col3: "Soporte VIP Prioritario 1 a 1",
                           highlightCol3: false
                         }
-                      ]).map((row, idx, arr) => {
+                      ].map((row, idx, arr) => {
                         const isLast = idx === arr.length - 1;
                         return (
                           <tr key={idx} className="hover:bg-white/[0.02] transition-colors">
@@ -1093,6 +1040,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                       q: "¿Cómo puedo obtener 1 año de Plan PRO + sesión 1-a-1 por ~$87 USD?",
                       a: "Gracias a nuestro convenio oficial con DreamHost, cuando adquieres tu hosting y dominio por 2 años (~$87 USD pago único) con nuestro enlace, DreamHost nos paga una comisión. En lugar de cobrarte $297/año por Aprende.Marketing, dejamos que ellos nos paguen y te activamos 12 meses de Plan PRO + una sesión personalizada 1-a-1 sin costo adicional."
                     },
+                    /* FAQs anteriores con Plan Mensual comentadas para respaldo:
                     { 
                       q: "¿Cuál es la diferencia entre el Plan Mensual y el Plan Anual?", 
                       a: "El Plan Mensual ($39/mes en oferta) te permite gestionar hasta 3 proyectos o nichos activos con 30 reels con IA al mes para tus proyectos, 3 dominios propios y hasta 8 artículos de blog al mes. El Plan Anual ($297/año, equivalente a sólo $24.75/mes) te da acceso a 3 proyectos activos, 360 reels con IA al año, 3 dominios propios con SSL, hasta 8 artículos de blog al mes (96 al año) y un ahorro masivo de $651 al año (68% OFF)." 
@@ -1101,9 +1049,14 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                       q: "¿Puedo desbloquear más de un proyecto en el Plan Mensual?", 
                       a: "¡Sí! Tanto el Plan Mensual como el Anual te permiten gestionar hasta 3 negocios digitales activos simultáneamente con sus propios dominios y embudos. El Plan Anual te otorga 360 reels con IA al año con el máximo descuento." 
                     },
+                    */
+                    {
+                      q: "¿Cuántos proyectos puedo desbloquear en el Plan PRO Anual?",
+                      a: "El Plan PRO Anual ($297/año, o incluido por 12 meses con el Convenio DreamHost de ~$87) te permite gestionar hasta 3 negocios digitales activos simultáneamente con 3 dominios propios con SSL, 360 reels con IA al año y hasta 8 artículos de blog al mes."
+                    },
                     { 
                       q: "¿Puedo cancelar cuando quiera?", 
-                      a: "Sí, totalmente sin permanencias forzadas. Si cancelas el plan mensual, mantendrás todas las funciones Pro de tus proyectos hasta finalizar el ciclo que ya hayas abonado." 
+                      a: "Sí, totalmente sin permanencias forzadas. Mantendrás todas las funciones Pro de tus proyectos hasta finalizar el periodo anual que ya hayas abonado." 
                     },
                     { 
                       q: "¿Necesito conocimientos técnicos para publicar?", 

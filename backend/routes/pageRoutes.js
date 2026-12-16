@@ -538,7 +538,8 @@ router.get('/analytics/summary', authMiddleware, async (req, res) => {
         allTimeArticles: allArticlesRes[0].c || 0,
         allTimeHooks: allHooksRes[0].c || 0,
         allTimeCarousels: allCarouselsRes[0].c || 0,
-        // Información del ciclo mensual:
+        // Información del ciclo:
+        isRenewable: effectiveLimits.isRenewable !== false,
         cycleStartDate: effectiveLimits.cycleStartDate,
         renewalDate: effectiveLimits.renewalDate,
         daysUntilRenewal: effectiveLimits.daysUntilRenewal

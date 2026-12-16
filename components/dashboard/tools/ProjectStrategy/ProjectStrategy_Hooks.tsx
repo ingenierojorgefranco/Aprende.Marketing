@@ -115,16 +115,27 @@ export const ProjectStrategy_Hooks: React.FC<ProjectStrategy_HooksProps> = ({
       }
       if (summary?.renewalDate) {
         setRenewalDateStr(summary.renewalDate);
+      } else {
+        setRenewalDateStr(null);
       }
       if (typeof summary?.daysUntilRenewal === 'number') {
         setDaysUntilRenewal(summary.daysUntilRenewal);
+      } else {
+        setDaysUntilRenewal(null);
       }
     } catch (e) {
       console.error("Error fetching global hook count:", e);
     }
   };
 
+  const isFreePlan = useMemo(() => {
+    if (isRealAdmin) return false;
+    const rawPlan = String(planLimits?.planName || user?.planLimits?.planName || 'starter').toLowerCase().trim();
+    return ['starter', 'gratuito', 'free', 'gratis', 'basico', 'básico', 'plan free', 'plan starter'].includes(rawPlan);
+  }, [isRealAdmin, planLimits?.planName, user?.planLimits?.planName]);
+
   const formattedRenewalDate = useMemo(() => {
+    if (isFreePlan) return null;
     const raw = renewalDateStr || planLimits?.renewalDate || user?.planLimits?.renewalDate;
     if (!raw) return null;
     try {
@@ -134,7 +145,7 @@ export const ProjectStrategy_Hooks: React.FC<ProjectStrategy_HooksProps> = ({
     } catch {
       return null;
     }
-  }, [renewalDateStr, planLimits?.renewalDate, user?.planLimits?.renewalDate]);
+  }, [isFreePlan, renewalDateStr, planLimits?.renewalDate, user?.planLimits?.renewalDate]);
   
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [loadingStep, setLoadingStep] = useState(0);
@@ -2152,7 +2163,9 @@ export const ProjectStrategy_Hooks: React.FC<ProjectStrategy_HooksProps> = ({
                           ? (formattedRenewalDate 
                               ? `Has alcanzado el límite de reels de tu plan para este ciclo. Se renovará el ${formattedRenewalDate}.`
                               : "Has alcanzado el límite de reels de tu plan actual. Actualiza tu plan para continuar.")
-                          : `Al desbloquear este Video Hook consumirás 1 crédito mensual de tu plan (${totalUsedHooks + 1} de ${maxHooks} este mes).`}
+                          : (formattedRenewalDate
+                              ? `Al desbloquear este Video Hook consumirás 1 crédito mensual de tu plan (${totalUsedHooks + 1} de ${maxHooks} este mes).`
+                              : `Al desbloquear este Video Hook consumirás 1 crédito de tu plan (${totalUsedHooks + 1} de ${maxHooks}).`)}
                       </p>
                       {!isRealAdmin && totalUsedHooks < maxHooks && formattedRenewalDate && (
                         <p className="text-xs text-orange-400/90 font-medium">

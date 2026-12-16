@@ -311,7 +311,8 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                   <span className="text-sm text-zinc-500">/ año</span>
                 </div>
                 <p className="text-sm text-zinc-400 mt-1.5">
-                  O $39/mes · Valor regular $79/mes ($948/año)
+                  {/* Anterior con plan mensual: O $39/mes · Valor regular $79/mes ($948/año) */}
+                  Valor regular $948 USD al año
                 </p>
               </div>
 

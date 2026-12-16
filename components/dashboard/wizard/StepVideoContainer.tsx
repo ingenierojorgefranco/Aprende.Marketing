@@ -467,47 +467,46 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
   return (
     <div className="w-full max-w-5xl mx-auto space-y-6 text-left relative">
       {/* Reproductor Principal */}
-      <div className="relative bg-[#060a12] rounded-2xl sm:rounded-3xl overflow-hidden border border-slate-800 shadow-2xl w-full">
-        
-        {/* Top Overlay Bar (oculto en móvil para dar protagonismo al video) */}
-        <div className="hidden md:flex absolute top-4 left-4 z-20 flex-wrap items-center gap-2 bg-black/70 backdrop-blur-md border border-white/10 px-3 py-1.5 rounded-xl max-w-[calc(100%-2rem)]">
-          <span className="bg-[#FF5A1F] text-white text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md shadow-sm flex items-center gap-1 shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-            REPRODUCIENDO
-          </span>
+      <div className="space-y-2.5 w-full">
+        {/* Etiqueta compacta fuera y encima del video (sin tapar el reproductor) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1.5 bg-[#FF5A1F]/15 text-[#FF5A1F] border border-[#FF5A1F]/30 text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-lg shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#FF5A1F] animate-pulse" />
+              <span>{`Video ${activeVideoIndex >= 0 ? activeVideoIndex + 1 : 1}`}</span>
+            </span>
 
-          {/* Botón Editar junto a Reproduciendo para Administrador */}
+            <span className="text-slate-100 text-xs sm:text-sm font-semibold truncate max-w-[230px] sm:max-w-md md:max-w-xl">
+              {activeVideo?.title || ''}
+            </span>
+          </div>
+
+          {/* Botón Editar para Administrador */}
           {isUserAdmin && activeVideo && (
             <button
               onClick={(e) => handleOpenEditModal(activeVideo, e)}
-              className="bg-slate-800/90 hover:bg-[#FF5A1F] text-slate-200 hover:text-white text-[10px] font-bold px-2 py-0.5 rounded-md border border-slate-700/80 hover:border-[#FF5A1F] flex items-center gap-1 transition-all shrink-0 cursor-pointer"
+              className="bg-slate-800/90 hover:bg-[#FF5A1F] text-slate-200 hover:text-white text-[11px] font-bold px-2.5 py-1 rounded-lg border border-slate-700/80 hover:border-[#FF5A1F] flex items-center gap-1.5 transition-all shrink-0 cursor-pointer"
               title="Editar este video"
             >
               <Pencil className="w-3 h-3" />
               <span>Editar</span>
             </button>
           )}
-
-          <span className="bg-slate-800/90 text-slate-200 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border border-slate-700/80 shrink-0">
-            {`Video ${activeVideoIndex >= 0 ? activeVideoIndex + 1 : 1}`}
-          </span>
-
-          <span className="text-white text-xs sm:text-sm font-semibold truncate max-w-[160px] sm:max-w-xs md:max-w-md">
-            {activeVideo?.title || ''}
-          </span>
         </div>
 
-        {/* Video Area */}
-        <div className="relative aspect-video w-full bg-black">
-          <iframe 
-            key={`iframe-${activeVideo?.id}-${activeVideo?.videoUrl || videoUrl}`}
-            className="absolute inset-0 w-full h-full border-0 bg-black"
-            src={getEmbedUrl(activeVideo?.videoUrl || videoUrl, isPlaying)} 
-            title={activeVideo?.title || 'Video'} 
-            referrerPolicy="strict-origin-when-cross-origin"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
-            allowFullScreen
-          />
+        <div className="relative bg-[#060a12] rounded-2xl sm:rounded-3xl overflow-hidden border border-slate-800 shadow-2xl w-full">
+          {/* Video Area */}
+          <div className="relative aspect-video w-full bg-black">
+            <iframe 
+              key={`iframe-${activeVideo?.id}-${activeVideo?.videoUrl || videoUrl}`}
+              className="absolute inset-0 w-full h-full border-0 bg-black"
+              src={getEmbedUrl(activeVideo?.videoUrl || videoUrl, isPlaying)} 
+              title={activeVideo?.title || 'Video'} 
+              referrerPolicy="strict-origin-when-cross-origin"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
+              allowFullScreen
+            />
+          </div>
         </div>
       </div>
 

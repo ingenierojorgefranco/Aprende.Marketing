@@ -901,7 +901,9 @@ export const DashboardLayout = ({
                                     </div>
                                     <p className="text-xs sm:text-sm text-zinc-200 leading-snug">
                                         <span className="font-extrabold text-[#00DF8F]">Beneficio exclusivo:</span>{' '}
-                                        Consigue <strong className="text-white">1 año de Plan PRO ($297)</strong> +{' '}
+                                        Consigue <strong className="text-white">1 año de Plan PRO</strong> (
+                                        <span className="text-zinc-400 line-through decoration-red-500">$297</span>
+                                        ) +{' '}
                                         <strong className="text-white">1 sesión 1-a-1</strong> + 2 años de hosting y dominio propio por solo{' '}
                                         <strong className="text-[#00DF8F]">~$87</strong>.
                                     </p>

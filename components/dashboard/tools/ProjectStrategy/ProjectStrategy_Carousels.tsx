@@ -92,14 +92,25 @@ export const ProjectStrategy_Carousels: React.FC<ProjectStrategy_CarouselsProps>
             }
             if (summary?.renewalDate) {
                 setRenewalDateStr(summary.renewalDate);
+            } else {
+                setRenewalDateStr(null);
             }
             if (typeof summary?.daysUntilRenewal === 'number') {
                 setDaysUntilRenewal(summary.daysUntilRenewal);
+            } else {
+                setDaysUntilRenewal(null);
             }
         } catch (e) {}
     };
 
+    const isFreePlan = useMemo(() => {
+        if (isRealAdmin) return false;
+        const rawPlan = String(planLimits?.planName || user?.planLimits?.planName || 'starter').toLowerCase().trim();
+        return ['starter', 'gratuito', 'free', 'gratis', 'basico', 'básico', 'plan free', 'plan starter'].includes(rawPlan);
+    }, [isRealAdmin, planLimits?.planName, user?.planLimits?.planName]);
+
     const formattedRenewalDate = useMemo(() => {
+        if (isFreePlan) return null;
         const raw = renewalDateStr || planLimits?.renewalDate || user?.planLimits?.renewalDate;
         if (!raw) return null;
         try {
@@ -109,7 +120,7 @@ export const ProjectStrategy_Carousels: React.FC<ProjectStrategy_CarouselsProps>
         } catch {
             return null;
         }
-    }, [renewalDateStr, planLimits?.renewalDate, user?.planLimits?.renewalDate]);
+    }, [isFreePlan, renewalDateStr, planLimits?.renewalDate, user?.planLimits?.renewalDate]);
 
     const [carousels, setCarousels] = useState<ProjectCarousel[]>([]);
     const [availablePool, setAvailablePool] = useState<any[]>([]);
@@ -1393,7 +1404,9 @@ export const ProjectStrategy_Carousels: React.FC<ProjectStrategy_CarouselsProps>
                                         "Como Administrador tienes acceso ilimitado para diseñar todos los carruseles que desees."
                                     ) : (
                                         <>
-                                            Al diseñar este carrusel consumirás 1 crédito mensual de tu plan ({totalUsedCarousels + 1} de {maxCarousels} este mes).
+                                            {formattedRenewalDate
+                                                ? `Al diseñar este carrusel consumirás 1 crédito mensual de tu plan (${totalUsedCarousels + 1} de ${maxCarousels} este mes).`
+                                                : `Al diseñar este carrusel consumirás 1 crédito de tu plan (${totalUsedCarousels + 1} de ${maxCarousels}).`}
                                             {formattedRenewalDate && (
                                                 <span className="block mt-2 text-sm text-orange-400 font-normal">
                                                     Tus créditos se renuevan el {formattedRenewalDate}.

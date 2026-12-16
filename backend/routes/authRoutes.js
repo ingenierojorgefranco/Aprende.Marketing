@@ -451,21 +451,34 @@ export const getEffectiveLimits = async (userId, bypassCache = false) => {
             result.maxCarousels = customLimitsObj.maxCarousels;
         }
 
-        const baseDate = primarySub?.start_date || userCreatedAt || new Date();
-        const monthlyCycle = calculateMonthlyCycle(baseDate);
+        const normalizedEffectivePlan = String(result.planName || bestPlanSlug || 'starter').toLowerCase().trim();
+        const isFreeStarterPlan = !primarySub && ['starter', 'free', 'gratuito', 'gratis', 'basico', 'básico', 'plan free', 'plan starter'].includes(normalizedEffectivePlan);
 
-        result.cycleStartDate = monthlyCycle.cycleStartDateSql;
-        result.cycleEndDate = monthlyCycle.cycleEndDateSql;
-        result.renewalDate = (primarySub?.renewal_date || primarySub?.expires_at) 
-            ? (primarySub.renewal_date || primarySub.expires_at) 
-            : monthlyCycle.renewalDate.toISOString();
-        result.daysUntilRenewal = monthlyCycle.daysLeft;
-        result.monthlyCycle = {
-            cycleStart: monthlyCycle.cycleStart.toISOString(),
-            cycleEnd: monthlyCycle.cycleEnd.toISOString(),
-            renewalDate: result.renewalDate,
-            daysLeft: monthlyCycle.daysLeft
-        };
+        if (isFreeStarterPlan) {
+            result.isRenewable = false;
+            result.cycleStartDate = '1970-01-01 00:00:00';
+            result.cycleEndDate = null;
+            result.renewalDate = null;
+            result.daysUntilRenewal = null;
+            result.monthlyCycle = null;
+        } else {
+            const baseDate = primarySub?.start_date || userCreatedAt || new Date();
+            const monthlyCycle = calculateMonthlyCycle(baseDate);
+
+            result.isRenewable = true;
+            result.cycleStartDate = monthlyCycle.cycleStartDateSql;
+            result.cycleEndDate = monthlyCycle.cycleEndDateSql;
+            result.renewalDate = (primarySub?.renewal_date || primarySub?.expires_at) 
+                ? (primarySub.renewal_date || primarySub.expires_at) 
+                : monthlyCycle.renewalDate.toISOString();
+            result.daysUntilRenewal = monthlyCycle.daysLeft;
+            result.monthlyCycle = {
+                cycleStart: monthlyCycle.cycleStart.toISOString(),
+                cycleEnd: monthlyCycle.cycleEnd.toISOString(),
+                renewalDate: result.renewalDate,
+                daysLeft: monthlyCycle.daysLeft
+            };
+        }
 
         limitsCache.set(cacheKey, { data: result, timestamp: Date.now() });
         return { ...result, fromCache: false };

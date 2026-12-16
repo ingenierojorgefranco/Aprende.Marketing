@@ -841,7 +841,7 @@ export const Image1Dashboard: React.FC<Image1DashboardProps> = ({
                         style={{ fontSize: "1em" }}
                         className="text-white font-light text-lg md:text-xl md:leading-relaxed animate-fade-in-up"
                       >
-                        3/3 reels utilizados este mes
+                        3/3 reels utilizados
                       </span>
                     </div>
                   </div>
@@ -854,7 +854,7 @@ export const Image1Dashboard: React.FC<Image1DashboardProps> = ({
                       style={{ fontSize: "1em" }}
                       className="text-white font-light text-lg md:text-xl md:leading-relaxed animate-fade-in-up"
                     >
-                      1 artículo disponible este mes
+                      1 artículo disponible
                     </span>
                   </div>
                 </div>
