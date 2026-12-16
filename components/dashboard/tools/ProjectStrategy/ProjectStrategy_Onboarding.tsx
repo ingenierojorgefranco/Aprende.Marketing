@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   CheckCircle2, 
   Circle, 
@@ -14,9 +14,15 @@ import {
   DollarSign, 
   Zap, 
   ChevronDown, 
-  ChevronUp 
+  ChevronUp,
+  X
 } from 'lucide-react';
 import { StepVideoContainer } from '../../wizard/StepVideoContainer';
+import {
+  WHATSAPP_GROUP_URL,
+  hasJoinedWhatsAppGroup,
+  markWhatsAppGroupJoined
+} from '../../WhatsAppPhoneCapture';
 
 interface ProjectStrategy_OnboardingProps {
   user?: any;
@@ -45,6 +51,50 @@ export const ProjectStrategy_Onboarding: React.FC<ProjectStrategy_OnboardingProp
   // Estado para modal del glosario
   const [showGlosarioModal, setShowGlosarioModal] = useState(false);
 
+  const dismissStorageKey = `onboarding_whatsapp_banner_dismissed_${user?.id || 'guest'}`;
+  const [groupJoined, setGroupJoined] = useState<boolean>(() => hasJoinedWhatsAppGroup(user?.id));
+  const [bannerDismissed, setBannerDismissed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return sessionStorage.getItem(dismissStorageKey) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    setGroupJoined(hasJoinedWhatsAppGroup(user?.id));
+    try {
+      setBannerDismissed(sessionStorage.getItem(dismissStorageKey) === 'true');
+    } catch {
+      setBannerDismissed(false);
+    }
+
+    const syncJoined = () => setGroupJoined(hasJoinedWhatsAppGroup(user?.id));
+    window.addEventListener('whatsapp-group-joined', syncJoined);
+    return () => window.removeEventListener('whatsapp-group-joined', syncJoined);
+  }, [user?.id, dismissStorageKey]);
+
+  const handleJoinWhatsAppGroup = () => {
+    markWhatsAppGroupJoined(user?.id);
+    setGroupJoined(true);
+    setCheckedItems(prev => {
+      if (prev.item_2) return prev;
+      const next = { ...prev, item_2: true };
+      try {
+        localStorage.setItem('am_onboarding_checklist', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const handleDismissBanner = () => {
+    setBannerDismissed(true);
+    try {
+      sessionStorage.setItem(dismissStorageKey, 'true');
+    } catch {}
+  };
+
   const toggleCheck = (id: string) => {
     setCheckedItems(prev => {
       const next = { ...prev, [id]: !prev[id] };
@@ -57,7 +107,7 @@ export const ProjectStrategy_Onboarding: React.FC<ProjectStrategy_OnboardingProp
 
   const checklistItems = [
     { id: 'item_1', label: 'Crear o verificar tu cuenta gratuita en Hotmart', sub: 'Necesaria para afiliarte a los productos y recibir comisiones bancarias.' },
-    { id: 'item_2', label: 'Unirte al canal/grupo privado de WhatsApp o Telegram', sub: 'Donde compartimos actualizaciones, tips de ventas y soporte directo.' },
+    { id: 'item_2', label: 'Unirte al grupo privado de WhatsApp', sub: 'Donde enviamos los enlaces de sesiones en vivo, resolvemos dudas de tu proyecto y compartimos estrategias semanales.' },
     { id: 'item_3', label: 'Guardar Aprende.Marketing en los marcadores de tu navegador', sub: 'Acceso rápido a tu panel de control desde tu computadora o celular.' },
     { id: 'item_4', label: 'Ver los videos de bienvenida completos', sub: 'Te explicarán cómo funciona el sistema automático antes de lanzar tu primer producto.' }
   ];
@@ -94,7 +144,53 @@ export const ProjectStrategy_Onboarding: React.FC<ProjectStrategy_OnboardingProp
 
   return (
     <div className="space-y-6 text-left">
-      
+
+      {/* 0. Paso previo recomendado: Grupo privado de WhatsApp (se oculta al unirse o cerrar) */}
+      {!groupJoined && !bannerDismissed && (
+        <div className="relative rounded-2xl bg-gradient-to-r from-[#071c12] via-[#0B1715] to-[#0B1120] border border-emerald-500/35 p-4 sm:p-5 shadow-xl">
+          <button
+            type="button"
+            onClick={handleDismissBanner}
+            aria-label="Cerrar aviso del grupo de WhatsApp"
+            title="Ocultar por esta sesión"
+            className="absolute top-3 right-3 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pr-7 md:pr-8">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-11 h-11 rounded-xl bg-[#16A34A] flex items-center justify-center shrink-0 shadow-lg shadow-emerald-950/60 mt-0.5">
+                <MessageCircle className="w-5 h-5 text-white" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-emerald-400">
+                  Antes de empezar · Canal directo
+                </p>
+                <h3 className="text-base sm:text-lg font-extrabold text-white leading-snug">
+                  Únete al grupo privado de WhatsApp de Aprende.Marketing
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-2xl">
+                  Ahí compartimos los avisos de <strong className="text-white">sesiones en vivo</strong>, resolvemos dudas de tu proyecto y enviamos <strong className="text-white">estrategias semanales</strong> para ayudarte a vender.
+                </p>
+              </div>
+            </div>
+
+            <a
+              href={WHATSAPP_GROUP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handleJoinWhatsAppGroup}
+              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-extrabold text-xs sm:text-sm tracking-wide shadow-lg shadow-emerald-950/50 transition-all shrink-0 whitespace-nowrap active:scale-[0.98]"
+            >
+              <MessageCircle className="w-4 h-4 shrink-0" />
+              <span>Unirme al grupo de WhatsApp</span>
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+            </a>
+          </div>
+        </div>
+      )}
+
       {/* 1. Módulo de Videos Introductorios */}
       <div className="bg-[#0B1120] border border-slate-800/90 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl">
         <StepVideoContainer 
@@ -132,24 +228,25 @@ export const ProjectStrategy_Onboarding: React.FC<ProjectStrategy_OnboardingProp
           </a>
         </div>
 
-        {/* Tarjeta 2: Comunidad Privada */}
+        {/* Tarjeta 2: Grupo Privado de WhatsApp */}
         <div className="bg-[#0B1120] border border-slate-800 p-6 rounded-2xl flex flex-col justify-between space-y-4 hover:border-emerald-500/30 transition-all shadow-lg">
           <div className="space-y-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
               <MessageCircle className="w-5 h-5" />
             </div>
-            <h4 className="text-base font-extrabold text-white">Comunidad VIP</h4>
+            <h4 className="text-base font-extrabold text-white">Grupo Privado de WhatsApp</h4>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Únete a nuestro grupo exclusivo de alumnos para recibir asesoría, actualizaciones y estrategias semanales.
+              Recibe avisos de sesiones en vivo, soporte directo para tu proyecto y estrategias semanales con el equipo.
             </p>
           </div>
           <a 
-            href="https://chat.whatsapp.com/Kbi49MLX7Nt5nrcnhGUia1?s=cl&p=a&mlu=4&ilr=4"
+            href={WHATSAPP_GROUP_URL}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={handleJoinWhatsAppGroup}
             className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 text-xs font-extrabold uppercase tracking-wider transition-all cursor-pointer"
           >
-            <span>Unirme a la Comunidad</span>
+            <span>Unirme al Grupo</span>
             <MessageCircle className="w-3.5 h-3.5" />
           </a>
         </div>

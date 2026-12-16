@@ -9,14 +9,12 @@ import { SubscriptionSuccessModal } from './SubscriptionSuccessModal';
 import { NewsHistoryModal } from './NewsHistoryModal';
 import { getCurrentUser } from '../../services/auth';
 import { WaitlistView } from './WaitlistView';
-import { WhatsAppPromptModal } from './WhatsAppPhoneCapture';
+import { WhatsAppPromptModal, WHATSAPP_GROUP_URL, markWhatsAppGroupJoined } from './WhatsAppPhoneCapture';
 
 // Lazy Load User Profile Modal
 const UserProfileModal = React.lazy(() => import('./UserProfileModal'));
 
 import { OnboardingWizard } from './wizard/OnboardingWizard';
-
-const WHATSAPP_COMMUNITY_URL = "https://chat.whatsapp.com/Kbi49MLX7Nt5nrcnhGUia1?s=cl&p=a&mlu=4&ilr=4";
 
 interface DashboardLayoutProps {
   user: User;
@@ -605,26 +603,29 @@ export const DashboardLayout = ({
                     </div>
                     <div className="min-w-0">
                       <p className="text-[13px] font-bold text-white leading-snug">
-                        Comunidad Aprende.Marketing
+                        Grupo Privado de WhatsApp
                       </p>
-                      <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
-                        Conecta, aprende y crece.
+                      <p className="text-[11px] text-emerald-400 mt-0.5 leading-snug font-medium">
+                        Sesiones en vivo y soporte
                       </p>
                     </div>
                   </div>
 
                   <p className="text-[11.5px] leading-relaxed text-zinc-300">
-                    Únete a nuestra comunidad de emprendedores digitales y recibe estrategias, consejos y contenido exclusivo para hacer crecer tu negocio.
+                    Recibe avisos de sesiones en vivo, resuelve dudas de tu proyecto y accede a estrategias semanales con el equipo.
                   </p>
 
                   <a
-                    href={WHATSAPP_COMMUNITY_URL}
+                    href={WHATSAPP_GROUP_URL}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => setMobileMenuOpen(false)}
+                    onClick={() => {
+                      markWhatsAppGroupJoined(effectiveUser.id);
+                      setMobileMenuOpen(false);
+                    }}
                     className="block w-full py-2.5 px-3 rounded-xl bg-[#15803D] hover:bg-[#16A34A] text-white font-bold text-[12px] leading-tight text-center transition-colors shadow-md shadow-emerald-950/40"
                   >
-                    Unirme a la comunidad de WhatsApp
+                    Unirme al grupo de WhatsApp
                   </a>
                 </div>
               </div>
@@ -763,14 +764,17 @@ export const DashboardLayout = ({
                                          <span>Cuenta</span>
                                      </button>
                                      <a
-                                         href="https://chat.whatsapp.com/Kbi49MLX7Nt5nrcnhGUia1?s=cl&p=a&mlu=4&ilr=4"
+                                         href={WHATSAPP_GROUP_URL}
                                          target="_blank"
                                          rel="noopener noreferrer"
-                                         onClick={() => setHeaderUserMenuOpen(false)}
+                                         onClick={() => {
+                                             markWhatsAppGroupJoined(effectiveUser.id);
+                                             setHeaderUserMenuOpen(false);
+                                         }}
                                          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold text-zinc-300 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer group"
                                      >
                                          <Users className="w-4 h-4 text-[#FF5A1F] transition-colors shrink-0" />
-                                         <span>Comunidad WhatsApp</span>
+                                         <span>Grupo de WhatsApp</span>
                                      </a>
                                      <button
                                          onClick={() => {
@@ -800,18 +804,19 @@ export const DashboardLayout = ({
                      {/* Botón Comunidad de WhatsApp (entre usuario y ACTUALIZA A PRO) */}
                      {!isLaunchRestricted && !(user.role !== 'admin' && projectCount === 0) && (
                          <a
-                             href={WHATSAPP_COMMUNITY_URL}
+                             href={WHATSAPP_GROUP_URL}
                              target="_blank"
                              rel="noopener noreferrer"
+                             onClick={() => markWhatsAppGroupJoined(effectiveUser.id)}
                              className="flex items-center gap-1.5 sm:gap-2 py-1.5 px-2.5 sm:px-3.5 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/60 hover:border-emerald-400 text-emerald-200 hover:text-white transition-all duration-200 group cursor-pointer shadow-[0_0_15px_rgba(16,185,129,0.12)] hover:shadow-[0_0_22px_rgba(16,185,129,0.25)] active:scale-[0.98] whitespace-nowrap shrink-0"
-                             title="Unirme a la Comunidad de WhatsApp"
+                             title="Recibe sesiones en vivo, soporte y estrategias semanales en el grupo de WhatsApp"
                          >
                              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-[#16A34A] flex items-center justify-center shadow-md shadow-emerald-950/40 shrink-0 group-hover:scale-105 transition-transform">
                                  <MessageCircle className="w-3.5 h-3.5 text-white" />
                              </div>
                              <span className="text-[11px] sm:text-xs font-extrabold tracking-wide text-emerald-200 group-hover:text-white">
                                  <span className="md:hidden">WhatsApp</span>
-                                 <span className="hidden md:inline">Comunidad de WhatsApp</span>
+                                 <span className="hidden md:inline">Grupo de WhatsApp</span>
                              </span>
                          </a>
                      )}
@@ -1065,6 +1070,7 @@ export const DashboardLayout = ({
           (!user.phone || user.phone.trim() === '') &&
           !whatsappPromptDismissed
         }
+        userId={user.id}
         userName={user.name}
         onSaved={(savedPhone) => {
           setWhatsappPromptDismissed(true);
