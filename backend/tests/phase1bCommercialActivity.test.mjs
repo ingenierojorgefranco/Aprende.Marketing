@@ -365,8 +365,8 @@ pool.query = async (sql, params = []) => {
   }
 
   // Projects query for getUserCommercialActivity
-  if (/FROM projects p LEFT JOIN projects m ON p\.master_parent_id = m\.id WHERE p\.user_id = \? AND p\.is_master = 0/i.test(normalized)) {
-    const rows = mockDb.projects.filter((p) => String(p.user_id) === String(params[0]) && p.is_master === 0);
+  if (/FROM projects p LEFT JOIN projects m ON p\.master_parent_id = m\.id WHERE p\.user_id = \?/i.test(normalized)) {
+    const rows = mockDb.projects.filter((p) => String(p.user_id) === String(params[0]) && !p.is_master);
     return [rows];
   }
 
@@ -381,30 +381,42 @@ pool.query = async (sql, params = []) => {
     }]];
   }
 
-  // Hooks aggregate (only is_generated = 1 & p.is_master = 0)
-  if (/FROM project_hooks h JOIN projects p ON h\.project_id = p\.id WHERE p\.user_id = \? AND p\.is_master = 0 AND h\.is_generated = 1/i.test(normalized)) {
+  // Hooks aggregate (schema real de project_hooks NO tiene columna updated_at)
+  if (/FROM project_hooks h JOIN projects p ON h\.project_id = p\.id WHERE p\.user_id = \?/i.test(normalized)) {
+    if (/updated_at/i.test(normalized)) {
+      const err = new Error("Unknown column 'h.updated_at' in 'field list'");
+      err.code = 'ER_BAD_FIELD_ERROR';
+      err.errno = 1054;
+      throw err;
+    }
     const userProjIds = new Set(
-      mockDb.projects.filter((p) => String(p.user_id) === String(params[0]) && p.is_master === 0).map((p) => p.id)
+      mockDb.projects.filter((p) => String(p.user_id) === String(params[0]) && !p.is_master).map((p) => p.id)
     );
     const rows = mockDb.hooks.filter((h) => userProjIds.has(h.project_id) && h.is_generated === 1);
-    const sorted = [...rows].sort((a, b) => new Date(a.updated_at || a.created_at) - new Date(b.updated_at || b.created_at));
+    const sorted = [...rows].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
     return [[{
-      first_at: sorted[0]?.updated_at || sorted[0]?.created_at || null,
-      last_at: sorted[sorted.length - 1]?.updated_at || sorted[sorted.length - 1]?.created_at || null,
+      first_at: sorted[0]?.created_at || null,
+      last_at: sorted[sorted.length - 1]?.created_at || null,
       total: rows.length
     }]];
   }
 
-  // Carousels aggregate (only is_generated = 1 & p.is_master = 0)
-  if (/FROM project_carousels c JOIN projects p ON c\.project_id = p\.id WHERE p\.user_id = \? AND p\.is_master = 0 AND c\.is_generated = 1/i.test(normalized)) {
+  // Carousels aggregate (schema real de project_carousels NO tiene columna updated_at)
+  if (/FROM project_carousels c JOIN projects p ON c\.project_id = p\.id WHERE p\.user_id = \?/i.test(normalized)) {
+    if (/updated_at/i.test(normalized)) {
+      const err = new Error("Unknown column 'c.updated_at' in 'field list'");
+      err.code = 'ER_BAD_FIELD_ERROR';
+      err.errno = 1054;
+      throw err;
+    }
     const userProjIds = new Set(
-      mockDb.projects.filter((p) => String(p.user_id) === String(params[0]) && p.is_master === 0).map((p) => p.id)
+      mockDb.projects.filter((p) => String(p.user_id) === String(params[0]) && !p.is_master).map((p) => p.id)
     );
     const rows = mockDb.carousels.filter((c) => userProjIds.has(c.project_id) && c.is_generated === 1);
-    const sorted = [...rows].sort((a, b) => new Date(a.updated_at || a.created_at) - new Date(b.updated_at || b.created_at));
+    const sorted = [...rows].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
     return [[{
-      first_at: sorted[0]?.updated_at || sorted[0]?.created_at || null,
-      last_at: sorted[sorted.length - 1]?.updated_at || sorted[sorted.length - 1]?.created_at || null,
+      first_at: sorted[0]?.created_at || null,
+      last_at: sorted[sorted.length - 1]?.created_at || null,
       total: rows.length
     }]];
   }

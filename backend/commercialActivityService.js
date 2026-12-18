@@ -634,12 +634,16 @@ export const recordFreePlanLimitIfApplicable = async (userId, effectiveLimits, r
   });
 };
 
-const safeQueryRows = async (sql, params, fallback = []) => {
+const safeQueryRows = async (sql, params, fallback = [], { optional = false, label = 'query' } = {}) => {
   try {
     const [rows] = await pool.query(sql, params);
     return Array.isArray(rows) ? rows : fallback;
   } catch (err) {
     if (err?.code === 'ER_NO_SUCH_TABLE') {
+      return fallback;
+    }
+    if (optional && (err?.code === 'ER_BAD_FIELD_ERROR' || err?.errno === 1054)) {
+      console.warn(`[CommercialActivity] Auxiliary query skipped (${label}): code=${err.code}`);
       return fallback;
     }
     throw err;
@@ -855,7 +859,9 @@ export const getUserCommercialActivity = async (userId) => {
   ] = await Promise.all([
     safeQueryRows(
       'SELECT * FROM user_commercial_activity WHERE user_id = ? LIMIT 1',
-      [uid]
+      [uid],
+      [],
+      { optional: true, label: 'user_commercial_activity' }
     ),
     safeQueryRows(
       `SELECT p.id, p.master_parent_id, p.created_at, p.updated_at,
@@ -863,38 +869,46 @@ export const getUserCommercialActivity = async (userId) => {
               CASE
                 WHEN p.master_parent_id IS NULL THEN 1
                 WHEN m.strategy_json IS NULL THEN 1
-                WHEN CAST(p.strategy_json AS CHAR) <> CAST(m.strategy_json AS CHAR) THEN 1
+                WHEN COALESCE(p.strategy_json, '') <> COALESCE(m.strategy_json, '') THEN 1
                 ELSE 0
               END AS strategy_differs_from_master
        FROM projects p
        LEFT JOIN projects m ON p.master_parent_id = m.id
-       WHERE p.user_id = ? AND p.is_master = 0
+       WHERE p.user_id = ? AND COALESCE(p.is_master, 0) = 0
        ORDER BY p.created_at ASC`,
-      [uid]
+      [uid],
+      [],
+      { optional: true, label: 'projects' }
     ),
     safeQueryRows(
       `SELECT MIN(created_at) AS first_at, MAX(created_at) AS last_at, COUNT(*) AS total
        FROM landing_pages
        WHERE user_id = ?`,
-      [uid]
+      [uid],
+      [],
+      { optional: true, label: 'landing_pages' }
     ),
     safeQueryRows(
-      `SELECT MIN(COALESCE(h.updated_at, h.created_at)) AS first_at,
-              MAX(COALESCE(h.updated_at, h.created_at)) AS last_at,
+      `SELECT MIN(h.created_at) AS first_at,
+              MAX(h.created_at) AS last_at,
               COUNT(*) AS total
        FROM project_hooks h
        JOIN projects p ON h.project_id = p.id
-       WHERE p.user_id = ? AND p.is_master = 0 AND h.is_generated = 1`,
-      [uid]
+       WHERE p.user_id = ? AND COALESCE(p.is_master, 0) = 0 AND h.is_generated = 1`,
+      [uid],
+      [],
+      { optional: true, label: 'project_hooks' }
     ),
     safeQueryRows(
-      `SELECT MIN(COALESCE(c.updated_at, c.created_at)) AS first_at,
-              MAX(COALESCE(c.updated_at, c.created_at)) AS last_at,
+      `SELECT MIN(c.created_at) AS first_at,
+              MAX(c.created_at) AS last_at,
               COUNT(*) AS total
        FROM project_carousels c
        JOIN projects p ON c.project_id = p.id
-       WHERE p.user_id = ? AND p.is_master = 0 AND c.is_generated = 1`,
-      [uid]
+       WHERE p.user_id = ? AND COALESCE(p.is_master, 0) = 0 AND c.is_generated = 1`,
+      [uid],
+      [],
+      { optional: true, label: 'project_carousels' }
     ),
     safeQueryRows(
       `SELECT MIN(COALESCE(a.published_at, a.created_at)) AS first_at,
@@ -902,15 +916,19 @@ export const getUserCommercialActivity = async (userId) => {
               COUNT(*) AS total
        FROM articles a
        LEFT JOIN projects p ON a.project_id = p.id
-       WHERE a.user_id = ? AND a.is_generated = 1 AND (p.id IS NULL OR p.is_master = 0)`,
-      [uid]
+       WHERE a.user_id = ? AND a.is_generated = 1 AND (p.id IS NULL OR COALESCE(p.is_master, 0) = 0)`,
+      [uid],
+      [],
+      { optional: true, label: 'articles' }
     ),
     safeQueryRows(
       `SELECT id, plan_slug, plan_name, periodicity, status, start_date, created_at, hotmart_purchase_id, tracking_parameters
        FROM user_subscriptions
        WHERE user_id = ?
        ORDER BY COALESCE(start_date, created_at) ASC`,
-      [uid]
+      [uid],
+      [],
+      { optional: true, label: 'user_subscriptions' }
     ),
     safeQueryRows(
       `SELECT action_type, entity_id, details, created_at
@@ -918,7 +936,9 @@ export const getUserCommercialActivity = async (userId) => {
        WHERE user_id = ?
          AND action_type IN ('UNLOCK_MASTER_STRATEGY_GEN', 'UNLOCK_MASTER_STRATEGY_FALLBACK', 'PURCHASE_PLAN', 'PURCHASE_PLAN_HOTMART', 'ADMIN_ASSIGN_PLAN')
        ORDER BY created_at ASC`,
-      [uid]
+      [uid],
+      [],
+      { optional: true, label: 'system_activity_logs' }
     )
   ]);
 

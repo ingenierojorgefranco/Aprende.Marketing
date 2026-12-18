@@ -222,7 +222,7 @@ const initDb = async () => {
 
         // 2C. User Commercial Activity (Fase 1B: hitos comerciales y activación sin duplicidades)
         await connection.query(`CREATE TABLE IF NOT EXISTS user_commercial_activity (
-            user_id INT NOT NULL PRIMARY KEY,
+            user_id ${userIdType} NOT NULL PRIMARY KEY,
             registered_at DATETIME NULL,
             survey_completed_at DATETIME NULL,
             first_project_at DATETIME NULL,

@@ -1031,7 +1031,7 @@ export const AdminPanel: React.FC = () => {
                         </div>
 
                         {/* Navigation Tabs */}
-                        <div className="flex overflow-x-auto border-b border-gray-800 bg-gray-900">
+                        <div className="flex overflow-x-auto border-b border-gray-800 bg-gray-900 shrink-0">
                             <button onClick={() => handleTabChange('profile')} className={`flex-1 min-w-[76px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'profile' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Perfil</button>
                             <button onClick={() => handleTabChange('plan')} className={`flex-1 min-w-[68px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'plan' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Plan</button>
                             <button onClick={() => handleTabChange('usage')} className={`flex-1 min-w-[84px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'usage' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Consumo</button>
@@ -1040,7 +1040,7 @@ export const AdminPanel: React.FC = () => {
                             <button onClick={() => handleTabChange('commercial')} className={`flex-1 min-w-[132px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition whitespace-nowrap ${activeTab === 'commercial' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Actividad comercial</button>
                         </div>
                         
-                        <div className="p-6 space-y-6 overflow-y-auto flex-1 min-h-[400px]">
+                        <div className="p-6 space-y-6 overflow-y-auto flex-1 min-h-0">
                             
                             {/* TAB: PROFILE */}
                             {activeTab === 'profile' && (
