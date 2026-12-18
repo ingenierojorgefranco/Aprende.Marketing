@@ -364,6 +364,119 @@ export interface AdminUserCommercialActivityResponse {
   commercialActivity: UserCommercialActivity | null;
 }
 
+export type DreamhostVerificationStatus = 'unverified' | 'verified' | 'rejected';
+export type DreamhostCommissionStatus = 'pending' | 'approved' | 'paid' | 'cancelled';
+
+export interface DreamhostOperation {
+  id: number;
+  userId: string;
+  referralCode: string;
+  reportedPurchaseDate: string | null;
+  externalTransactionId: string | null;
+  estimatedCommission: number | null;
+  actualCommission: number | null;
+  currency: string;
+  purchaseVerificationStatus: DreamhostVerificationStatus;
+  purchaseVerificationLabel: string;
+  commissionStatus: DreamhostCommissionStatus;
+  commissionStatusLabel: string;
+  approvedAt: string | null;
+  paidAt: string | null;
+  proActivationLinked: boolean;
+  proSubscriptionId: number | null;
+  proActivationNote: string | null;
+  notes: string | null;
+  isCountedAsCollectedRevenue: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface DreamhostOperationPayload {
+  referralCode?: string;
+  reportedPurchaseDate?: string | null;
+  externalTransactionId?: string | null;
+  estimatedCommission?: number | string | null;
+  actualCommission?: number | string | null;
+  currency?: string;
+  purchaseVerificationStatus?: DreamhostVerificationStatus;
+  commissionStatus?: DreamhostCommissionStatus;
+  approvedAt?: string | null;
+  paidAt?: string | null;
+  proActivationLinked?: boolean;
+  proSubscriptionId?: number | string | null;
+  proActivationNote?: string | null;
+  notes?: string | null;
+}
+
+export interface UserCommercialTracking {
+  userId: string;
+  profile: {
+    whatsappExternalId: string | null;
+    whatsappLinkedAt: string | null;
+    referralCode: string | null;
+    referralCreatedAt: string | null;
+    affiliateLink: string | null;
+    affiliateBaseUrl: string;
+    affiliateSubParam: string;
+    affiliateCompatibilityNote: string;
+    commercialNote: string | null;
+    updatedAt: string | null;
+  };
+  attributionSummary: {
+    hasAttribution: boolean;
+    acquisitionChannel: string;
+    acquisitionChannelLabel: string;
+    lastPaidTouchChannel: string | null;
+    lastPaidTouchChannelLabel: string | null;
+    campaign: string | null;
+    adIdentifier: string | null;
+    consentStatus: string;
+    revokedAt: string | null;
+  };
+  proContext: {
+    isActivePro: boolean;
+    activatedAt: string | null;
+    source: string | null;
+    sourceLabel: string | null;
+    planSlug: string | null;
+    autoActivationDisabledNote: string;
+    subscriptions: {
+      id: number;
+      planSlug: string;
+      planName: string;
+      periodicity: string | null;
+      status: string;
+      startDate: string | null;
+    }[];
+  };
+  summary: {
+    counts: {
+      total: number;
+      verified: number;
+      unverified: number;
+      rejected: number;
+      pending: number;
+      approved: number;
+      paid: number;
+      cancelled: number;
+      proLinked: number;
+    };
+    byCurrency: {
+      currency: string;
+      collectedRevenue: number;
+      approvedPendingPayout: number;
+      pendingEstimated: number;
+      cancelledEstimated: number;
+    }[];
+    revenuePolicyNote: string;
+  };
+  operations: DreamhostOperation[];
+}
+
+export interface AdminUserCommercialTrackingResponse {
+  tracking: UserCommercialTracking | null;
+}
+
 export interface User {
   id: string;
   name: string;

@@ -256,6 +256,50 @@ const initDb = async () => {
             CONSTRAINT fk_user_commercial_activity_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
+        // 2D. User Commercial Profiles & DreamHost Operations (Fase 2: Seguimiento WhatsApp y DreamHost)
+        await connection.query(`CREATE TABLE IF NOT EXISTS user_commercial_profiles (
+            user_id ${userIdType} NOT NULL PRIMARY KEY,
+            whatsapp_external_id VARCHAR(120) NULL,
+            whatsapp_linked_at DATETIME NULL,
+            dreamhost_referral_code VARCHAR(40) NULL,
+            dreamhost_referral_created_at DATETIME NULL,
+            commercial_note VARCHAR(255) NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_ucp_whatsapp_external_id (whatsapp_external_id),
+            UNIQUE KEY uq_ucp_dh_referral_code (dreamhost_referral_code),
+            CONSTRAINT fk_ucp_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+        await connection.query(`CREATE TABLE IF NOT EXISTS dreamhost_operations (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id ${userIdType} NOT NULL,
+            referral_code VARCHAR(40) NOT NULL,
+            reported_purchase_date DATE NULL,
+            external_transaction_id VARCHAR(120) NULL,
+            estimated_commission DECIMAL(10, 2) NULL,
+            actual_commission DECIMAL(10, 2) NULL,
+            currency VARCHAR(10) NOT NULL DEFAULT 'USD',
+            purchase_verification_status VARCHAR(24) NOT NULL DEFAULT 'unverified',
+            commission_status VARCHAR(24) NOT NULL DEFAULT 'pending',
+            approved_at DATETIME NULL,
+            paid_at DATETIME NULL,
+            pro_activation_linked TINYINT(1) NOT NULL DEFAULT 0,
+            pro_subscription_id INT NULL,
+            pro_activation_note VARCHAR(120) NULL,
+            notes VARCHAR(255) NULL,
+            created_by_admin_id ${userIdType} NULL,
+            updated_by_admin_id ${userIdType} NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_dh_ops_external_tx (external_transaction_id),
+            INDEX idx_dh_ops_user_id (user_id),
+            INDEX idx_dh_ops_referral_code (referral_code),
+            INDEX idx_dh_ops_verification_status (purchase_verification_status),
+            INDEX idx_dh_ops_commission_status (commission_status),
+            CONSTRAINT fk_dh_ops_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
 
         // --- TABLAS DEL SISTEMA DE CURSOS (LMS) ---
 

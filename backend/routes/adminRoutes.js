@@ -12,6 +12,14 @@ import {
     recordCommercialMilestone,
     isProPlanSlug
 } from '../commercialActivityService.js';
+import {
+    CommercialTrackingError,
+    getUserCommercialTracking,
+    updateUserWhatsappContact,
+    ensureUserDreamhostReferralLink,
+    createDreamhostOperation,
+    updateDreamhostOperation
+} from '../commercialTrackingService.js';
 
 const router = express.Router();
 
@@ -77,6 +85,95 @@ router.get('/users/:id/commercial-activity', async (req, res) => {
     } catch (e) {
         console.error(`[ADMIN] Error obteniendo actividad comercial para user_id=${id}: code=${e?.code || 'UNKNOWN'}`);
         res.status(500).json({ error: 'Error al consultar la actividad comercial del usuario' });
+    }
+});
+
+// ======================================================
+//  FASE 2: SEGUIMIENTO COMERCIAL (WHATSAPP Y DREAMHOST)
+// ======================================================
+const handleCommercialTrackingError = (res, err, contextLabel, userId) => {
+    if (err instanceof CommercialTrackingError) {
+        return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    }
+    console.error(`[ADMIN] Error en ${contextLabel} para user_id=${userId}: code=${err?.code || 'UNKNOWN'}`);
+    return res.status(500).json({ error: 'Error interno al procesar el seguimiento comercial del usuario' });
+};
+
+router.get('/users/:id/commercial-tracking', async (req, res) => {
+    const { id } = req.params;
+    try {
+        const tracking = await getUserCommercialTracking(id);
+        if (!tracking) {
+            return res.status(404).json({ error: 'Usuario no encontrado' });
+        }
+        res.json({ tracking });
+    } catch (e) {
+        return handleCommercialTrackingError(res, e, 'getUserCommercialTracking', id);
+    }
+});
+
+router.put('/users/:id/commercial-tracking/contact', async (req, res) => {
+    const { id } = req.params;
+    try {
+        const { whatsappExternalId, commercialNote } = req.body || {};
+        const tracking = await updateUserWhatsappContact(id, { whatsappExternalId, commercialNote });
+        res.json({ tracking });
+    } catch (e) {
+        return handleCommercialTrackingError(res, e, 'updateUserWhatsappContact', id);
+    }
+});
+
+router.post('/users/:id/commercial-tracking/referral-link', async (req, res) => {
+    const { id } = req.params;
+    try {
+        const regenerate = Boolean(req.body?.regenerate);
+        const result = await ensureUserDreamhostReferralLink(id, { regenerate });
+        const tracking = await getUserCommercialTracking(id);
+        res.json({ ...result, tracking });
+    } catch (e) {
+        return handleCommercialTrackingError(res, e, 'ensureUserDreamhostReferralLink', id);
+    }
+});
+
+router.post('/users/:id/commercial-tracking/dreamhost-operations', async (req, res) => {
+    const { id } = req.params;
+    try {
+        const result = await createDreamhostOperation(id, req.body || {}, req.user?.id || null);
+        logSystemActivity(
+            req.user?.id || null,
+            'DREAMHOST_OP_CREATE',
+            'dreamhost_operation',
+            result.operation ? String(result.operation.id) : null,
+            {
+                targetUserId: Number(id),
+                verification: result.operation?.purchaseVerificationStatus,
+                commissionStatus: result.operation?.commissionStatus
+            }
+        );
+        res.status(201).json(result);
+    } catch (e) {
+        return handleCommercialTrackingError(res, e, 'createDreamhostOperation', id);
+    }
+});
+
+router.put('/users/:id/commercial-tracking/dreamhost-operations/:operationId', async (req, res) => {
+    const { id, operationId } = req.params;
+    try {
+        const result = await updateDreamhostOperation(id, operationId, req.body || {}, req.user?.id || null);
+        logSystemActivity(
+            req.user?.id || null,
+            'DREAMHOST_OP_UPDATE',
+            'dreamhost_operation',
+            String(operationId),
+            {
+                targetUserId: Number(id),
+                verification: result.operation?.purchaseVerificationStatus,
+                commissionStatus: result.operation?.commissionStatus
+            }
+        );
+        res.json(result);
+    } catch (e) {
+        return handleCommercialTrackingError(res, e, 'updateDreamhostOperation', id);
     }
 });
 

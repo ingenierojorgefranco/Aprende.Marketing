@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { User, PlanLimits, Plan, UserUsageStats, SupportTicket, UserAttribution, AttributionDiagnostic, UserCommercialActivity } from '../../../types';
+import { User, PlanLimits, Plan, UserUsageStats, SupportTicket, UserAttribution, AttributionDiagnostic, UserCommercialActivity, UserCommercialTracking } from '../../../types';
 import { api } from '../../../services/api';
 import { UserAttributionCard } from './UserAttributionCard';
 import { UserCommercialActivityCard } from './UserCommercialActivityCard';
+import { UserCommercialTrackingPanel } from './UserCommercialTrackingPanel';
 import { Loader2, Shield, Users, Edit, Trash2, Save, AlertTriangle, RefreshCw, CreditCard, ExternalLink, Zap, Eye, X, Rocket, Layout, MessageCircle, Clock, CheckCircle, Wand2, RotateCcw, Calendar } from 'lucide-react';
 
 ////////// Actualización: Implementación de Lazy Load para el componente de auditoría - 05/06/2025 21:30 //////////
@@ -93,9 +94,15 @@ export const AdminPanel: React.FC = () => {
     const [commercialLoaded, setCommercialLoaded] = useState(false);
     const [loadingCommercial, setLoadingCommercial] = useState(false);
     const [commercialError, setCommercialError] = useState<string | null>(null);
+
+    // Commercial Tracking State (Lazy Loaded - Phase 2: WhatsApp & DreamHost)
+    const [userCommercialTracking, setUserCommercialTracking] = useState<UserCommercialTracking | null>(null);
+    const [trackingLoaded, setTrackingLoaded] = useState(false);
+    const [loadingTracking, setLoadingTracking] = useState(false);
+    const [trackingError, setTrackingError] = useState<string | null>(null);
     
     // Tabs state for modal
-    const [activeTab, setActiveTab] = useState<'profile' | 'plan' | 'usage' | 'payments' | 'attribution' | 'commercial'>('profile');
+    const [activeTab, setActiveTab] = useState<'profile' | 'plan' | 'usage' | 'payments' | 'attribution' | 'commercial' | 'tracking'>('profile');
 
     // System Settings
     const [redirectUrl, setRedirectUrl] = useState('');
@@ -307,6 +314,9 @@ export const AdminPanel: React.FC = () => {
         setUserCommercialActivity(null);
         setCommercialLoaded(false);
         setCommercialError(null);
+        setUserCommercialTracking(null);
+        setTrackingLoaded(false);
+        setTrackingError(null);
     };
 
     // Mantener sincronizado el borrador de cada plan cada vez que se modifique un input
@@ -332,6 +342,9 @@ export const AdminPanel: React.FC = () => {
         setUserCommercialActivity(null);
         setCommercialLoaded(false);
         setCommercialError(null);
+        setUserCommercialTracking(null);
+        setTrackingLoaded(false);
+        setTrackingError(null);
     };
 
     const loadCommercialActivity = async (userId: string) => {
@@ -349,7 +362,22 @@ export const AdminPanel: React.FC = () => {
         }
     };
 
-    const handleTabChange = async (tab: 'profile' | 'plan' | 'usage' | 'payments' | 'attribution' | 'commercial') => {
+    const loadCommercialTracking = async (userId: string) => {
+        setLoadingTracking(true);
+        setTrackingError(null);
+        try {
+            const data = await api.getAdminUserCommercialTracking(userId);
+            setUserCommercialTracking(data.tracking);
+            setTrackingLoaded(true);
+        } catch (e: any) {
+            console.error("Failed to load user commercial tracking", e);
+            setTrackingError(e?.message || 'No se pudo cargar el seguimiento comercial de este usuario.');
+        } finally {
+            setLoadingTracking(false);
+        }
+    };
+
+    const handleTabChange = async (tab: 'profile' | 'plan' | 'usage' | 'payments' | 'attribution' | 'commercial' | 'tracking') => {
         setActiveTab(tab);
         if (tab === 'usage' && editingUser && !userStats) {
             // Lazy load stats
@@ -389,6 +417,8 @@ export const AdminPanel: React.FC = () => {
             }
         } else if (tab === 'commercial' && editingUser && !commercialLoaded) {
             await loadCommercialActivity(editingUser.id);
+        } else if (tab === 'tracking' && editingUser && !trackingLoaded) {
+            await loadCommercialTracking(editingUser.id);
         }
     };
 
@@ -1021,7 +1051,7 @@ export const AdminPanel: React.FC = () => {
                 >
                     <div 
                         onClick={(e) => e.stopPropagation()}
-                        className="bg-gray-900 border border-gray-700 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+                        className="bg-gray-900 border border-gray-700 rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
                     >
                         <div className="p-6 border-b border-gray-800 flex justify-between items-center bg-gray-850 shrink-0">
                             <h3 className="text-xl font-bold text-white flex items-center gap-2">
@@ -1032,12 +1062,13 @@ export const AdminPanel: React.FC = () => {
 
                         {/* Navigation Tabs */}
                         <div className="flex overflow-x-auto border-b border-gray-800 bg-gray-900 shrink-0">
-                            <button onClick={() => handleTabChange('profile')} className={`flex-1 min-w-[76px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'profile' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Perfil</button>
-                            <button onClick={() => handleTabChange('plan')} className={`flex-1 min-w-[68px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'plan' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Plan</button>
-                            <button onClick={() => handleTabChange('usage')} className={`flex-1 min-w-[84px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'usage' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Consumo</button>
-                            <button onClick={() => handleTabChange('payments')} className={`flex-1 min-w-[74px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'payments' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Pagos</button>
-                            <button onClick={() => handleTabChange('attribution')} className={`flex-1 min-w-[92px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'attribution' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Atribución</button>
-                            <button onClick={() => handleTabChange('commercial')} className={`flex-1 min-w-[132px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition whitespace-nowrap ${activeTab === 'commercial' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Actividad comercial</button>
+                            <button onClick={() => handleTabChange('profile')} className={`flex-1 min-w-[70px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'profile' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Perfil</button>
+                            <button onClick={() => handleTabChange('plan')} className={`flex-1 min-w-[60px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'plan' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Plan</button>
+                            <button onClick={() => handleTabChange('usage')} className={`flex-1 min-w-[78px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'usage' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Consumo</button>
+                            <button onClick={() => handleTabChange('payments')} className={`flex-1 min-w-[68px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'payments' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Pagos</button>
+                            <button onClick={() => handleTabChange('attribution')} className={`flex-1 min-w-[86px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'attribution' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Atribución</button>
+                            <button onClick={() => handleTabChange('commercial')} className={`flex-1 min-w-[126px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition whitespace-nowrap ${activeTab === 'commercial' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Actividad comercial</button>
+                            <button onClick={() => handleTabChange('tracking')} className={`flex-1 min-w-[138px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition whitespace-nowrap ${activeTab === 'tracking' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Seguimiento comercial</button>
                         </div>
                         
                         <div className="p-6 space-y-6 overflow-y-auto flex-1 min-h-0">
@@ -1436,6 +1467,20 @@ export const AdminPanel: React.FC = () => {
                                         loading={loadingCommercial}
                                         error={commercialError}
                                         onRefresh={editingUser ? () => loadCommercialActivity(editingUser.id) : undefined}
+                                    />
+                                </div>
+                            )}
+
+                            {/* TAB: COMMERCIAL TRACKING (PHASE 2: WHATSAPP & DREAMHOST) */}
+                            {activeTab === 'tracking' && editingUser && (
+                                <div className="space-y-4 animate-in slide-in-from-right-4 duration-500">
+                                    <UserCommercialTrackingPanel
+                                        userId={editingUser.id}
+                                        tracking={userCommercialTracking}
+                                        loading={loadingTracking}
+                                        error={trackingError}
+                                        onRefresh={() => loadCommercialTracking(editingUser.id)}
+                                        onTrackingUpdated={(next) => setUserCommercialTracking(next)}
                                     />
                                 </div>
                             )}

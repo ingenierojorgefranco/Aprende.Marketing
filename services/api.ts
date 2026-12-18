@@ -1,5 +1,5 @@
 
-import { LandingPage, Lead, GeneratedPageContent, Article, User, Project, PlanLimits, Course, Comment, CourseLesson, Plan, SystemLog, UserUsageStats, StrategyJSON, CRMContact, CRMActivity, DashboardNews, EmailSequence, EmailMessage, WhatsAppLaunch, SupportTicket, ProjectHook, ProjectCarousel, MasterStepVideo, UserAttribution, AdminUserAttributionResponse, UserCommercialActivity, AdminUserCommercialActivityResponse } from "../types";
+import { LandingPage, Lead, GeneratedPageContent, Article, User, Project, PlanLimits, Course, Comment, CourseLesson, Plan, SystemLog, UserUsageStats, StrategyJSON, CRMContact, CRMActivity, DashboardNews, EmailSequence, EmailMessage, WhatsAppLaunch, SupportTicket, ProjectHook, ProjectCarousel, MasterStepVideo, UserAttribution, AdminUserAttributionResponse, UserCommercialActivity, AdminUserCommercialActivityResponse, UserCommercialTracking, AdminUserCommercialTrackingResponse, DreamhostOperation, DreamhostOperationPayload } from "../types";
 import { MOCK_USER, MOCK_PROJECTS, MOCK_PAGES, MOCK_ARTICLES, MOCK_LEADS, MOCK_CREDENTIALS, MOCK_COURSES, MOCK_COMMENTS, MOCK_CRM_CONTACTS, MOCK_CRM_ACTIVITIES, MOCK_NEWS, MOCK_EMAIL_SEQUENCES, MOCK_EMAIL_MESSAGES, MOCK_MASTER_STRATEGY, MOCK_PROJECT_HOOKS } from "./mockData";
 import { ProjectMasterStrategy } from "./strategySchema";
 import { RegistrationAttributionPayload, consumeAttributionAfterRegistration, clearStoredAttribution } from "./attributionTracker";
@@ -1932,6 +1932,78 @@ export const api = {
         const res = await fetchWithFallback(`/admin/users/${userId}/commercial-activity`, { headers: getAuthHeaders() });
         return {
             commercialActivity: (res?.commercialActivity as UserCommercialActivity | null) ?? null
+        };
+    },
+
+    getAdminUserCommercialTracking: async (userId: string): Promise<AdminUserCommercialTrackingResponse> => {
+        if (isMockMode) {
+            return Promise.resolve({ tracking: null });
+        }
+        const res = await fetchWithFallback(`/admin/users/${userId}/commercial-tracking`, { headers: getAuthHeaders() });
+        return {
+            tracking: (res?.tracking as UserCommercialTracking | null) ?? null
+        };
+    },
+
+    updateAdminUserWhatsappContact: async (
+        userId: string,
+        payload: { whatsappExternalId: string | null; commercialNote?: string | null }
+    ): Promise<AdminUserCommercialTrackingResponse> => {
+        const res = await fetchWithFallback(`/admin/users/${userId}/commercial-tracking/contact`, {
+            method: 'PUT',
+            headers: getAuthHeaders(),
+            body: JSON.stringify(payload)
+        });
+        return {
+            tracking: (res?.tracking as UserCommercialTracking | null) ?? null
+        };
+    },
+
+    generateAdminUserDreamhostReferralLink: async (
+        userId: string,
+        regenerate = false
+    ): Promise<{ referralCode: string; affiliateLink: string; created: boolean; tracking: UserCommercialTracking | null }> => {
+        const res = await fetchWithFallback(`/admin/users/${userId}/commercial-tracking/referral-link`, {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ regenerate })
+        });
+        return {
+            referralCode: res?.referralCode,
+            affiliateLink: res?.affiliateLink,
+            created: Boolean(res?.created),
+            tracking: (res?.tracking as UserCommercialTracking | null) ?? null
+        };
+    },
+
+    createAdminUserDreamhostOperation: async (
+        userId: string,
+        payload: DreamhostOperationPayload
+    ): Promise<{ operation: DreamhostOperation | null; tracking: UserCommercialTracking | null }> => {
+        const res = await fetchWithFallback(`/admin/users/${userId}/commercial-tracking/dreamhost-operations`, {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify(payload)
+        });
+        return {
+            operation: (res?.operation as DreamhostOperation | null) ?? null,
+            tracking: (res?.tracking as UserCommercialTracking | null) ?? null
+        };
+    },
+
+    updateAdminUserDreamhostOperation: async (
+        userId: string,
+        operationId: number,
+        payload: DreamhostOperationPayload
+    ): Promise<{ operation: DreamhostOperation | null; tracking: UserCommercialTracking | null }> => {
+        const res = await fetchWithFallback(`/admin/users/${userId}/commercial-tracking/dreamhost-operations/${operationId}`, {
+            method: 'PUT',
+            headers: getAuthHeaders(),
+            body: JSON.stringify(payload)
+        });
+        return {
+            operation: (res?.operation as DreamhostOperation | null) ?? null,
+            tracking: (res?.tracking as UserCommercialTracking | null) ?? null
         };
     },
 
