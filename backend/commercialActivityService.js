@@ -190,8 +190,13 @@ const pickLatestEntry = (entries) => {
   for (const item of entries) {
     const d = toValidDate(item?.at);
     if (!d) continue;
-    if (!latest || d.getTime() > latest.date.getTime()) {
-      latest = { date: d, type: item.type || null };
+    const itemType = item?.type || null;
+    if (
+      !latest ||
+      d.getTime() > latest.date.getTime() ||
+      (d.getTime() === latest.date.getTime() && !latest.type && itemType)
+    ) {
+      latest = { date: d, type: itemType };
     }
   }
   return latest;
@@ -650,7 +655,46 @@ const safeQueryRows = async (sql, params, fallback = [], { optional = false, lab
   }
 };
 
-const deriveHistoricalStrategyTimestamp = (projects, logs) => {
+const CANCELLED_OR_INACTIVE_SUB_STATUSES = new Set([
+  'canceled',
+  'cancelled',
+  'expired',
+  'replaced',
+  'refunded',
+  'revoked',
+  'inactive'
+]);
+
+const ACTIVE_SUB_STATUSES = new Set([
+  'active',
+  'pending_cancellation',
+  'trialing'
+]);
+
+/**
+ * Evalúa en modo estrictamente solo lectura si una suscripción PRO está vigente
+ * respetando estado, fecha de inicio (`start_date`) y fecha de vencimiento (`expires_at`).
+ */
+export const isProSubscriptionCurrentlyActive = (sub, now = new Date()) => {
+  if (!sub || !isProPlanSlug(sub.plan_slug || sub.plan_name)) return false;
+  const nowDate = toValidDate(now) || new Date();
+  const status = String(sub.status || '').toLowerCase().trim();
+  if (!ACTIVE_SUB_STATUSES.has(status)) return false;
+
+  const startDate = toValidDate(sub.start_date);
+  if (startDate && startDate.getTime() > nowDate.getTime()) {
+    return false;
+  }
+
+  const expiresAt = toValidDate(sub.expires_at);
+  if (expiresAt && expiresAt.getTime() < nowDate.getTime()) {
+    return false;
+  }
+
+  return true;
+};
+
+export const deriveHistoricalStrategyTimestamp = (projects, logs) => {
   if (!Array.isArray(projects) || projects.length === 0) {
     return { at: null, source: null };
   }
@@ -711,22 +755,57 @@ const deriveHistoricalStrategyTimestamp = (projects, logs) => {
   return { at: earliest, source };
 };
 
-const deriveHistoricalProActivation = (userRow, subscriptions, logs) => {
-  // 1. Buscar primera suscripción PRO real en user_subscriptions
-  const proSubs = (subscriptions || []).filter((s) => isProPlanSlug(s.plan_slug || s.plan_name));
+export const deriveHistoricalProActivation = (userRow, subscriptions, logs, now = new Date()) => {
+  const nowDate = toValidDate(now) || new Date();
+  const sortedSubs = [...(subscriptions || [])].sort((a, b) => {
+    const aMs = toValidDate(a.start_date || a.created_at)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+    const bMs = toValidDate(b.start_date || b.created_at)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+    return aMs - bMs;
+  });
+
+  // 1. Buscar suscripciones PRO reales en user_subscriptions
+  const proSubs = sortedSubs.filter((s) => isProPlanSlug(s.plan_slug || s.plan_name));
   const proLogs = (logs || []).filter((l) =>
     ['PURCHASE_PLAN', 'PURCHASE_PLAN_HOTMART', 'ADMIN_ASSIGN_PLAN'].includes(l.action_type)
   );
 
+  const parsedLimits = safeParseJson(userRow?.plan_limits, {});
+  const directPlanSlug =
+    parsedLimits?.planSlug || parsedLimits?.planName || parsedLimits?.plan || null;
+  const directIsPro = isProPlanSlug(directPlanSlug);
+  const userSubStatus = String(userRow?.subscription_status || '').toLowerCase().trim();
+  const isUserStatusCancelled = CANCELLED_OR_INACTIVE_SUB_STATUSES.has(userSubStatus);
+
+  const limitsExpiresAt = toValidDate(
+    parsedLimits?.expiresAt ||
+      parsedLimits?.expires_at ||
+      parsedLimits?.subscriptionDetails?.expiresAt ||
+      parsedLimits?.subscriptionDetails?.expires_at
+  );
+  const limitsStartAt = toValidDate(
+    parsedLimits?.startDate ||
+      parsedLimits?.start_date ||
+      parsedLimits?.subscriptionDetails?.startDate ||
+      parsedLimits?.subscriptionDetails?.start_date
+  );
+  const isDirectLimitsCurrentlyActive =
+    directIsPro &&
+    !isUserStatusCancelled &&
+    !(limitsStartAt && limitsStartAt.getTime() > nowDate.getTime()) &&
+    !(limitsExpiresAt && limitsExpiresAt.getTime() < nowDate.getTime());
+
   if (proSubs.length > 0) {
     const firstSub = proSubs[0];
+    const activeProSub = proSubs.find((s) => isProSubscriptionCurrentlyActive(s, nowDate)) || null;
     const matchingLog = proLogs.find((l) => {
-      if (firstSub.hotmart_purchase_id && l.action_type === 'PURCHASE_PLAN_HOTMART') return true;
+      if ((firstSub.hotmart_purchase_id || firstSub.has_hotmart_purchase_id) && l.action_type === 'PURCHASE_PLAN_HOTMART') {
+        return true;
+      }
       return l.entity_id && String(l.entity_id) === String(firstSub.plan_slug);
     }) || proLogs[0] || null;
 
     const source = classifyProActivationSource({
-      hotmartPurchaseId: firstSub.hotmart_purchase_id,
+      hotmartPurchaseId: firstSub.hotmart_purchase_id || (firstSub.has_hotmart_purchase_id ? 'hotmart' : null),
       trackingParameters: firstSub.tracking_parameters,
       logActionType: matchingLog?.action_type || null
     });
@@ -736,12 +815,18 @@ const deriveHistoricalProActivation = (userRow, subscriptions, logs) => {
       ? sanitizeShortCode(String(parsedTrack.paymentMethod), 80)
       : (firstSub.periodicity ? sanitizeShortCode(String(firstSub.periodicity), 80) : null);
 
+    // Si existen suscripciones PRO en user_subscriptions, su estado + vigencia/vencimiento manda sobre plan_limits desactualizado.
+    const isActivePro = Boolean(activeProSub) && !isUserStatusCancelled;
+
     return {
       at: toValidDate(firstSub.start_date || firstSub.created_at),
       source,
-      planSlug: firstSub.plan_slug || 'pro',
+      planSlug: activeProSub?.plan_slug || firstSub.plan_slug || 'pro',
       note,
-      isActivePro: proSubs.some((s) => ['active', 'pending_cancellation'].includes(String(s.status || '').toLowerCase()))
+      isActivePro,
+      hasSubscriptionRecords: true,
+      activeExpiresAt: activeProSub ? toValidDate(activeProSub.expires_at) : null,
+      activeStatus: activeProSub?.status || proSubs[proSubs.length - 1]?.status || null
     };
   }
 
@@ -754,29 +839,30 @@ const deriveHistoricalProActivation = (userRow, subscriptions, logs) => {
     return isProPlanSlug(details?.planSlug || details?.planName || l.entity_id);
   });
 
-  const parsedLimits = safeParseJson(userRow?.plan_limits, {});
-  const directPlanSlug = parsedLimits?.planSlug || parsedLimits?.planName || null;
-  const directIsPro = isProPlanSlug(directPlanSlug);
-
   if (firstProLog) {
     return {
       at: toValidDate(firstProLog.created_at),
       source: classifyProActivationSource({ logActionType: firstProLog.action_type }),
       planSlug: sanitizeShortCode(String(firstProLog.entity_id || directPlanSlug || 'pro'), 64),
       note: null,
-      isActivePro: directIsPro && String(userRow?.subscription_status || '').toLowerCase() !== 'canceled'
+      isActivePro: isDirectLimitsCurrentlyActive,
+      hasSubscriptionRecords: false,
+      activeExpiresAt: limitsExpiresAt,
+      activeStatus: userSubStatus || null
     };
   }
 
   // 3. Fallback final si users.plan_limits indica PRO sin suscripción ni log
   if (directIsPro) {
-    const startFromLimits = parsedLimits?.startDate || parsedLimits?.subscriptionDetails?.startDate || null;
     return {
-      at: toValidDate(startFromLimits),
+      at: limitsStartAt,
       source: 'other_or_legacy',
       planSlug: sanitizeShortCode(String(directPlanSlug), 64),
       note: 'Detectado en plan_limits',
-      isActivePro: String(userRow?.subscription_status || '').toLowerCase() !== 'canceled'
+      isActivePro: isDirectLimitsCurrentlyActive,
+      hasSubscriptionRecords: false,
+      activeExpiresAt: limitsExpiresAt,
+      activeStatus: userSubStatus || null
     };
   }
 
@@ -785,7 +871,135 @@ const deriveHistoricalProActivation = (userRow, subscriptions, logs) => {
     source: null,
     planSlug: null,
     note: null,
-    isActivePro: false
+    isActivePro: false,
+    hasSubscriptionRecords: false,
+    activeExpiresAt: null,
+    activeStatus: userSubStatus || null
+  };
+};
+
+/**
+ * Consolida en memoria (100% puro y determinista) todos los hitos comerciales, estado PRO
+ * y última actividad relevante de un usuario a partir de `user_commercial_activity` y las
+ * tablas históricas existentes. Compartido como única fuente de verdad entre el panel
+ * administrativo (`getUserCommercialActivity`) y la API BI (`biReportingService.js`).
+ */
+export const consolidateUserCommercialActivity = ({
+  userRow,
+  stored = null,
+  projectsRows = [],
+  landingAgg = { first_at: null, last_at: null, total: 0 },
+  reelAgg = { first_at: null, last_at: null, total: 0 },
+  carouselAgg = { first_at: null, last_at: null, total: 0 },
+  articleAgg = { first_at: null, last_at: null, total: 0 },
+  subsRows = [],
+  logsRows = [],
+  now = new Date()
+}) => {
+  const safeProjects = Array.isArray(projectsRows) ? projectsRows : [];
+  const firstProjectRow = safeProjects[0] || null;
+  const lastProjectRow = safeProjects.length > 0 ? safeProjects[safeProjects.length - 1] : null;
+  const safeLanding = landingAgg || { first_at: null, last_at: null, total: 0 };
+  const safeReel = reelAgg || { first_at: null, last_at: null, total: 0 };
+  const safeCarousel = carouselAgg || { first_at: null, last_at: null, total: 0 };
+  const safeArticle = articleAgg || { first_at: null, last_at: null, total: 0 };
+
+  const derivedStrategy = deriveHistoricalStrategyTimestamp(safeProjects, logsRows);
+  const derivedPro = deriveHistoricalProActivation(userRow, subsRows, logsRows, now);
+
+  const registeredAt = pickEarliestDate(userRow?.created_at, stored?.registered_at);
+  const surveyCompletedAt = pickEarliestDate(userRow?.createdsurvey_at, stored?.survey_completed_at);
+
+  const firstProjectAt = pickEarliestDate(stored?.first_project_at, firstProjectRow?.created_at);
+  const firstProjectMode =
+    stored?.first_project_mode ||
+    (firstProjectRow ? (firstProjectRow.master_parent_id ? 'unlocked' : 'created') : null);
+
+  const firstStrategyAt = pickEarliestDate(stored?.first_strategy_configured_at, derivedStrategy.at);
+  const firstStrategySource = stored?.first_strategy_source || derivedStrategy.source || null;
+
+  const firstLandingAt = pickEarliestDate(stored?.first_landing_created_at, safeLanding.first_at);
+  const firstReelAt = pickEarliestDate(stored?.first_reel_generated_at, safeReel.first_at);
+  const firstCarouselAt = pickEarliestDate(stored?.first_carousel_generated_at, safeCarousel.first_at);
+  const firstArticleAt = pickEarliestDate(stored?.first_article_generated_at, safeArticle.first_at);
+
+  const freeLimitAt = toValidDate(stored?.free_plan_limit_reached_at);
+  const freeLimitResource = stored?.free_plan_limit_resource || null;
+  const freeLimitHits = Number(stored?.free_plan_limit_hits || 0);
+  const freeLimitLastAt = toValidDate(stored?.free_plan_limit_last_at);
+
+  const supportAt = toValidDate(stored?.personalized_support_accessed_at);
+  const supportChannel = stored?.personalized_support_channel || null;
+  const supportHits = Number(stored?.personalized_support_hits || 0);
+  const supportLastAt = toValidDate(stored?.personalized_support_last_at);
+
+  const proActivatedAt = pickEarliestDate(stored?.pro_activated_at, derivedPro.at);
+  const proSource = stored?.pro_activation_source || derivedPro.source || null;
+  const proPlanSlug = stored?.pro_plan_slug || derivedPro.planSlug || null;
+  const proNote = stored?.pro_activation_note || derivedPro.note || null;
+  const isActivePro = Boolean(derivedPro.isActivePro);
+  const hasProActivation = Boolean(proActivatedAt || isActivePro);
+
+  // Última actividad relevante: garantiza coherencia estricta entre fecha y tipo de actividad
+  const latestActivity = pickLatestEntry([
+    ...(stored?.last_relevant_activity_at && stored?.last_relevant_activity_type
+      ? [{ at: stored.last_relevant_activity_at, type: stored.last_relevant_activity_type }]
+      : []),
+    { at: userRow?.last_login_at, type: 'user_login' },
+    { at: registeredAt, type: 'user_registered' },
+    { at: surveyCompletedAt, type: 'survey_completed' },
+    {
+      at: lastProjectRow?.created_at,
+      type: lastProjectRow
+        ? (lastProjectRow.master_parent_id ? 'project_unlocked' : 'project_created')
+        : null
+    },
+    { at: firstStrategyAt, type: 'strategy_configured' },
+    { at: safeLanding.last_at, type: 'landing_created' },
+    { at: safeReel.last_at, type: 'reel_generated' },
+    { at: safeCarousel.last_at, type: 'carousel_generated' },
+    { at: safeArticle.last_at, type: 'article_generated' },
+    { at: freeLimitLastAt || freeLimitAt, type: 'free_plan_limit_reached' },
+    { at: supportLastAt || supportAt, type: 'personalized_support_accessed' }
+  ]);
+
+  return {
+    registeredAt,
+    surveyCompletedAt,
+    firstProjectAt,
+    firstProjectMode,
+    firstStrategyAt,
+    firstStrategySource,
+    firstLandingAt,
+    firstReelAt,
+    firstCarouselAt,
+    firstArticleAt,
+    freeLimitAt,
+    freeLimitResource,
+    freeLimitHits,
+    freeLimitLastAt,
+    supportAt,
+    supportChannel,
+    supportHits,
+    supportLastAt,
+    proActivatedAt,
+    proSource,
+    proPlanSlug,
+    proNote,
+    isActivePro,
+    hasProActivation,
+    activeProExpiresAt: derivedPro.activeExpiresAt || null,
+    activeProStatus: derivedPro.activeStatus || null,
+    latestActivity,
+    counts: {
+      projects: safeProjects.length,
+      landings: Number(safeLanding.total || 0),
+      generatedReels: Number(safeReel.total || 0),
+      generatedCarousels: Number(safeCarousel.total || 0),
+      generatedArticles: Number(safeArticle.total || 0),
+      freePlanLimitHits: freeLimitHits,
+      personalizedSupportHits: supportHits
+    }
   };
 };
 
@@ -921,15 +1135,32 @@ export const getUserCommercialActivity = async (userId) => {
       [],
       { optional: true, label: 'articles' }
     ),
-    safeQueryRows(
-      `SELECT id, plan_slug, plan_name, periodicity, status, start_date, created_at, hotmart_purchase_id, tracking_parameters
-       FROM user_subscriptions
-       WHERE user_id = ?
-       ORDER BY COALESCE(start_date, created_at) ASC`,
-      [uid],
-      [],
-      { optional: true, label: 'user_subscriptions' }
-    ),
+    (async () => {
+      try {
+        const [rows] = await pool.query(
+          `SELECT id, plan_slug, plan_name, periodicity, status, start_date, renewal_date, expires_at, created_at, hotmart_purchase_id, tracking_parameters
+           FROM user_subscriptions
+           WHERE user_id = ?
+           ORDER BY COALESCE(start_date, created_at) ASC`,
+          [uid]
+        );
+        return Array.isArray(rows) ? rows : [];
+      } catch (err) {
+        if (err?.code === 'ER_NO_SUCH_TABLE') return [];
+        if (err?.code === 'ER_BAD_FIELD_ERROR' || err?.errno === 1054) {
+          return safeQueryRows(
+            `SELECT id, plan_slug, status, created_at, hotmart_purchase_id
+             FROM user_subscriptions
+             WHERE user_id = ?
+             ORDER BY created_at ASC`,
+            [uid],
+            [],
+            { optional: true, label: 'user_subscriptions_fallback' }
+          );
+        }
+        throw err;
+      }
+    })(),
     safeQueryRows(
       `SELECT action_type, entity_id, details, created_at
        FROM system_activity_logs
@@ -943,68 +1174,49 @@ export const getUserCommercialActivity = async (userId) => {
   ]);
 
   const stored = storedRows[0] || null;
-  const firstProjectRow = projectsRows[0] || null;
-  const lastProjectRow = projectsRows.length > 0 ? projectsRows[projectsRows.length - 1] : null;
   const landingAgg = landingsRows[0] || { first_at: null, last_at: null, total: 0 };
   const reelAgg = reelsRows[0] || { first_at: null, last_at: null, total: 0 };
   const carouselAgg = carouselsRows[0] || { first_at: null, last_at: null, total: 0 };
   const articleAgg = articlesRows[0] || { first_at: null, last_at: null, total: 0 };
 
-  const derivedStrategy = deriveHistoricalStrategyTimestamp(projectsRows, logsRows);
-  const derivedPro = deriveHistoricalProActivation(userRow, subsRows, logsRows);
+  const consolidated = consolidateUserCommercialActivity({
+    userRow,
+    stored,
+    projectsRows,
+    landingAgg,
+    reelAgg,
+    carouselAgg,
+    articleAgg,
+    subsRows,
+    logsRows
+  });
 
-  // Consolidación de los 12 acontecimientos comerciales (priorizando la fecha más temprana válida)
-  const registeredAt = pickEarliestDate(userRow.created_at, stored?.registered_at);
-  const surveyCompletedAt = pickEarliestDate(userRow.createdsurvey_at, stored?.survey_completed_at);
-
-  const firstProjectAt = pickEarliestDate(stored?.first_project_at, firstProjectRow?.created_at);
-  const firstProjectMode =
-    stored?.first_project_mode ||
-    (firstProjectRow ? (firstProjectRow.master_parent_id ? 'unlocked' : 'created') : null);
-
-  const firstStrategyAt = pickEarliestDate(stored?.first_strategy_configured_at, derivedStrategy.at);
-  const firstStrategySource = stored?.first_strategy_source || derivedStrategy.source || null;
-
-  const firstLandingAt = pickEarliestDate(stored?.first_landing_created_at, landingAgg.first_at);
-  const firstReelAt = pickEarliestDate(stored?.first_reel_generated_at, reelAgg.first_at);
-  const firstCarouselAt = pickEarliestDate(stored?.first_carousel_generated_at, carouselAgg.first_at);
-  const firstArticleAt = pickEarliestDate(stored?.first_article_generated_at, articleAgg.first_at);
-
-  const freeLimitAt = toValidDate(stored?.free_plan_limit_reached_at);
-  const freeLimitResource = stored?.free_plan_limit_resource || null;
-  const freeLimitHits = Number(stored?.free_plan_limit_hits || 0);
-  const freeLimitLastAt = toValidDate(stored?.free_plan_limit_last_at);
-
-  const supportAt = toValidDate(stored?.personalized_support_accessed_at);
-  const supportChannel = stored?.personalized_support_channel || null;
-  const supportHits = Number(stored?.personalized_support_hits || 0);
-  const supportLastAt = toValidDate(stored?.personalized_support_last_at);
-
-  const proActivatedAt = pickEarliestDate(stored?.pro_activated_at, derivedPro.at);
-  const proSource = stored?.pro_activation_source || derivedPro.source || null;
-  const proPlanSlug = stored?.pro_plan_slug || derivedPro.planSlug || null;
-  const proNote = stored?.pro_activation_note || derivedPro.note || null;
-  const parsedCurrentLimits = safeParseJson(userRow.plan_limits, {});
-  const isActivePro =
-    derivedPro.isActivePro ||
-    (isProPlanSlug(parsedCurrentLimits?.planSlug || parsedCurrentLimits?.planName) &&
-      String(userRow.subscription_status || '').toLowerCase() !== 'canceled');
-
-  // Última actividad relevante (solo acciones significativas del usuario, nunca herencia pasiva)
-  const latestActivity = pickLatestEntry([
-    { at: stored?.last_relevant_activity_at, type: stored?.last_relevant_activity_type || null },
-    { at: userRow.last_login_at, type: 'user_login' },
-    { at: registeredAt, type: 'user_registered' },
-    { at: surveyCompletedAt, type: 'survey_completed' },
-    { at: lastProjectRow?.created_at, type: lastProjectRow?.master_parent_id ? 'project_unlocked' : 'project_created' },
-    { at: firstStrategyAt, type: 'strategy_configured' },
-    { at: landingAgg.last_at, type: 'landing_created' },
-    { at: reelAgg.last_at, type: 'reel_generated' },
-    { at: carouselAgg.last_at, type: 'carousel_generated' },
-    { at: articleAgg.last_at, type: 'article_generated' },
-    { at: freeLimitLastAt || freeLimitAt, type: 'free_plan_limit_reached' },
-    { at: supportLastAt || supportAt, type: 'personalized_support_accessed' }
-  ]);
+  const {
+    registeredAt,
+    surveyCompletedAt,
+    firstProjectAt,
+    firstProjectMode,
+    firstStrategyAt,
+    firstStrategySource,
+    firstLandingAt,
+    firstReelAt,
+    firstCarouselAt,
+    firstArticleAt,
+    freeLimitAt,
+    freeLimitResource,
+    freeLimitHits,
+    freeLimitLastAt,
+    supportAt,
+    supportChannel,
+    supportHits,
+    supportLastAt,
+    proActivatedAt,
+    proSource,
+    proPlanSlug,
+    proNote,
+    isActivePro,
+    latestActivity
+  } = consolidated;
 
   const stage = computeCommercialStage({
     proActivatedAt,

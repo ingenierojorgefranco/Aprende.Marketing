@@ -5,6 +5,12 @@ import crypto from 'node:crypto';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 
+import pool from '../db.js';
+import {
+  getUserCommercialActivity,
+  isProSubscriptionCurrentlyActive,
+  deriveHistoricalProActivation
+} from '../commercialActivityService.js';
 import {
   getBiAuthConfig,
   verifyBiServiceToken,
@@ -474,7 +480,13 @@ const createAuditingMockPool = () => {
             { table_name: 'user_commercial_activity' },
             { table_name: 'user_commercial_profiles' },
             { table_name: 'dreamhost_operations' },
-            { table_name: 'user_subscriptions' }
+            { table_name: 'user_subscriptions' },
+            { table_name: 'projects' },
+            { table_name: 'landing_pages' },
+            { table_name: 'project_hooks' },
+            { table_name: 'project_carousels' },
+            { table_name: 'articles' },
+            { table_name: 'system_activity_logs' }
           ]
         ];
       }
@@ -971,3 +983,488 @@ test('Fase 3 BI — Funciones puras de agregación financiera y tiempos de conve
   assert.equal(stats.averageHours, 36);
   assert.equal(stats.medianHours, 24);
 });
+
+// ============================================================================
+// 4. PARIDAD ADMIN VS API BI, DATOS HISTÓRICOS GENUINOS, PRO Y EFICIENCIA LOTE
+// ============================================================================
+
+test('Fase 3 BI — Clasificación PRO respeta planSlug/planName, vigencia (start_date), vencimiento (expires_at), pending_cancellation y cancelación', () => {
+  const now = new Date('2026-06-15T12:00:00.000Z');
+
+  // 1) Suscripción activa vigente
+  assert.equal(
+    isProSubscriptionCurrentlyActive(
+      { plan_slug: 'pro_anual', status: 'active', start_date: '2026-01-01T00:00:00Z', expires_at: '2027-01-01T00:00:00Z' },
+      now
+    ),
+    true
+  );
+
+  // 2) pending_cancellation con expires_at en el futuro -> sigue vigente
+  assert.equal(
+    isProSubscriptionCurrentlyActive(
+      { plan_slug: 'pro_mensual', status: 'pending_cancellation', start_date: '2026-05-20T00:00:00Z', expires_at: '2026-06-20T00:00:00Z' },
+      now
+    ),
+    true
+  );
+
+  // 3) active o pending_cancellation con expires_at VENCIDO en el pasado -> NO activo
+  assert.equal(
+    isProSubscriptionCurrentlyActive(
+      { plan_slug: 'pro_mensual', status: 'active', start_date: '2026-04-01T00:00:00Z', expires_at: '2026-05-01T00:00:00Z' },
+      now
+    ),
+    false
+  );
+  assert.equal(
+    isProSubscriptionCurrentlyActive(
+      { plan_slug: 'pro_mensual', status: 'pending_cancellation', start_date: '2026-04-01T00:00:00Z', expires_at: '2026-06-01T00:00:00Z' },
+      now
+    ),
+    false
+  );
+
+  // 4) start_date futura (aún no vigente) -> NO activo
+  assert.equal(
+    isProSubscriptionCurrentlyActive(
+      { plan_slug: 'pro_anual', status: 'active', start_date: '2026-07-01T00:00:00Z', expires_at: '2027-07-01T00:00:00Z' },
+      now
+    ),
+    false
+  );
+
+  // 5) Cancelada -> NO activo
+  assert.equal(
+    isProSubscriptionCurrentlyActive(
+      { plan_slug: 'pro_anual', status: 'canceled', start_date: '2026-01-01T00:00:00Z', expires_at: '2027-01-01T00:00:00Z' },
+      now
+    ),
+    false
+  );
+
+  // 6) plan_limits con claves reales de producción (planName/planSlug) sin fila en user_subscriptions
+  const fromPlanLimits = deriveHistoricalProActivation(
+    {
+      plan_limits: JSON.stringify({ planName: 'pro', planSlug: 'pro_anual', startDate: '2026-02-01T00:00:00Z' }),
+      subscription_status: 'active'
+    },
+    [],
+    [],
+    now
+  );
+  assert.equal(fromPlanLimits.isActivePro, true);
+  assert.equal(fromPlanLimits.planSlug, 'pro_anual');
+
+  // 7) Suscripción PRO vencida en user_subscriptions prevalece aunque plan_limits siga sin limpiar
+  const expiredSubWithStaleLimits = deriveHistoricalProActivation(
+    {
+      plan_limits: JSON.stringify({ planName: 'pro', planSlug: 'pro_mensual' }),
+      subscription_status: 'active'
+    },
+    [
+      {
+        id: 77,
+        plan_slug: 'pro_mensual',
+        status: 'active',
+        start_date: '2026-04-01T00:00:00Z',
+        expires_at: '2026-05-01T00:00:00Z',
+        created_at: '2026-04-01T00:00:00Z'
+      }
+    ],
+    [],
+    now
+  );
+  assert.equal(expiredSubWithStaleLimits.isActivePro, false);
+  assert.ok(expiredSubWithStaleLimits.at, 'Conserva fecha histórica de activación aunque ya venció');
+});
+
+test('Fase 3 BI — Paridad exacta Admin (getUserCommercialActivity) vs API BI en histórico genuino (escenario users.id=620), exclusión de herencia maestra, coherencia de última actividad y 0 N+1', async () => {
+  resetBiRateLimitStore();
+
+  const recentLoginIso = new Date(Date.now() - 2 * 86400000).toISOString();
+  const recentRegIso = new Date(Date.now() - 5 * 86400000).toISOString();
+
+  // Base histórica compartida que simula producción (sin filas previas en user_commercial_activity)
+  const sharedDataset = {
+    users: [
+      {
+        // Usuario histórico tipo users.id=620: SIN fila en user_commercial_activity, pero con
+        // encuesta, 1 proyecto propio con estrategia, 1 landing, 7 reels generados, 2 carruseles,
+        // 1 artículo generado y PRO activo Hotmart
+        id: 620,
+        user_id: 620,
+        user_role: 'user',
+        role: 'user',
+        is_active: 1,
+        created_at: '2026-01-10T10:00:00.000Z',
+        user_created_at: '2026-01-10T10:00:00.000Z',
+        last_login_at: '2026-02-01T09:00:00.000Z',
+        createdsurvey_at: '2026-01-10T10:15:00.000Z',
+        subscription_status: 'active',
+        plan_limits: JSON.stringify({ planName: 'pro', planSlug: 'pro_anual' }),
+        has_uca_row: null
+      },
+      {
+        // Usuario histórico con proyecto desbloqueado de maestro + copia fallback de estrategia
+        // + reels plantilla NO generados (is_generated=0) -> NO debe contar estrategia ni reels
+        id: 621,
+        user_id: 621,
+        user_role: 'user',
+        role: 'user',
+        is_active: 1,
+        created_at: recentRegIso,
+        user_created_at: recentRegIso,
+        last_login_at: recentLoginIso,
+        createdsurvey_at: null,
+        subscription_status: 'active',
+        plan_limits: JSON.stringify({ planName: 'starter', planSlug: 'starter' }),
+        has_uca_row: null
+      },
+      {
+        // Usuario con suscripción PRO VENCIDA (expires_at en el pasado) aunque plan_limits aún diga pro
+        id: 622,
+        user_id: 622,
+        user_role: 'user',
+        role: 'user',
+        is_active: 1,
+        created_at: '2026-01-05T08:00:00.000Z',
+        user_created_at: '2026-01-05T08:00:00.000Z',
+        last_login_at: recentLoginIso,
+        createdsurvey_at: '2026-01-05T08:30:00.000Z',
+        subscription_status: 'active',
+        plan_limits: JSON.stringify({ planName: 'pro', planSlug: 'pro_mensual' }),
+        has_uca_row: null
+      },
+      {
+        // Usuario únicamente registrado sin iniciar sesión después y sin fila en uca
+        id: 623,
+        user_id: 623,
+        user_role: 'user',
+        role: 'user',
+        is_active: 1,
+        created_at: recentRegIso,
+        user_created_at: recentRegIso,
+        last_login_at: null,
+        createdsurvey_at: null,
+        subscription_status: null,
+        plan_limits: JSON.stringify({ planName: 'starter', planSlug: 'starter' }),
+        has_uca_row: null
+      }
+    ],
+    projects: [
+      {
+        user_id: 620,
+        id: 5001,
+        master_parent_id: null,
+        is_master: 0,
+        created_at: '2026-01-11T10:00:00.000Z',
+        updated_at: '2026-01-11T10:00:00.000Z',
+        has_strategy: 1,
+        strategy_differs_from_master: 1
+      },
+      {
+        // Proyecto desbloqueado de maestro con estrategia fallback intacta (herencia pasiva)
+        user_id: 621,
+        id: 5002,
+        master_parent_id: 1,
+        is_master: 0,
+        created_at: recentRegIso,
+        updated_at: recentRegIso,
+        has_strategy: 1,
+        strategy_differs_from_master: 0
+      }
+    ],
+    landings: [
+      { user_id: 620, first_at: '2026-01-12T14:00:00.000Z', last_at: '2026-01-12T14:00:00.000Z', total: 1 }
+    ],
+    reels: [
+      // Solo 7 reels con is_generated=1 para 620 (las plantillas con is_generated=0 de 621 ya quedan excluidas por SQL)
+      { user_id: 620, first_at: '2026-01-13T09:00:00.000Z', last_at: '2026-02-10T18:00:00.000Z', total: 7 }
+    ],
+    carousels: [
+      { user_id: 620, first_at: '2026-01-14T11:00:00.000Z', last_at: '2026-01-15T11:00:00.000Z', total: 2 }
+    ],
+    articles: [
+      { user_id: 620, first_at: '2026-01-16T16:00:00.000Z', last_at: '2026-01-16T16:00:00.000Z', total: 1 }
+    ],
+    subscriptions: [
+      {
+        id: 910,
+        user_id: 620,
+        plan_slug: 'pro_anual',
+        plan_name: 'PRO Anual',
+        periodicity: 'Anual',
+        status: 'active',
+        start_date: '2026-01-20T10:00:00.000Z',
+        renewal_date: '2027-01-20T10:00:00.000Z',
+        expires_at: '2027-01-20T10:00:00.000Z',
+        created_at: '2026-01-20T10:00:00.000Z',
+        hotmart_purchase_id: 'HP-620',
+        has_hotmart_purchase_id: 1,
+        tracking_parameters: JSON.stringify({ source: 'hotmart' })
+      },
+      {
+        id: 911,
+        user_id: 622,
+        plan_slug: 'pro_mensual',
+        plan_name: 'PRO Mensual',
+        periodicity: 'Mensual',
+        status: 'active',
+        start_date: '2026-01-10T08:00:00.000Z',
+        renewal_date: '2026-02-10T08:00:00.000Z',
+        expires_at: '2026-02-10T08:00:00.000Z', // VENCIDA
+        created_at: '2026-01-10T08:00:00.000Z',
+        hotmart_purchase_id: null,
+        has_hotmart_purchase_id: 0,
+        tracking_parameters: JSON.stringify({ source: 'stripe' })
+      }
+    ],
+    logs: [
+      {
+        user_id: 621,
+        action_type: 'UNLOCK_MASTER_STRATEGY_FALLBACK',
+        entity_id: '5002',
+        details: null,
+        created_at: recentRegIso
+      }
+    ]
+  };
+
+  const executedBiQueries = [];
+  const createUnifiedMockQuery = (recordQueries = false) => async (sql, params = []) => {
+    const normalized = String(sql).replace(/\s+/g, ' ').trim();
+    if (recordQueries) {
+      executedBiQueries.push({ sql: normalized, params });
+      assert.match(normalized, /^SELECT\b/i, 'API BI solo puede ejecutar SELECT');
+      assert.equal(
+        /\b(INSERT|UPDATE|DELETE|ALTER|DROP|TRUNCATE|CREATE|REPLACE)\b/i.test(normalized),
+        false,
+        'API BI no puede ejecutar escrituras'
+      );
+      assert.equal(
+        /\b(email|password_hash|survey_json|gclid|gbraid|wbraid|fbclid|commercial_note|dh\.notes)\b/i.test(
+          normalized
+        ),
+        false,
+        `Columna prohibida en SQL BI: ${normalized}`
+      );
+    }
+
+    // Consultas individuales de getUserCommercialActivity (panel Admin)
+    if (/^SELECT id, created_at, last_login_at, createdsurvey_at, subscription_status, plan_limits FROM users WHERE id = \? LIMIT 1/i.test(normalized)) {
+      const u = sharedDataset.users.find((x) => x.id === Number(params[0]));
+      return [u ? [u] : []];
+    }
+    if (/^SELECT \* FROM user_commercial_activity WHERE user_id = \?/i.test(normalized)) {
+      return [[]];
+    }
+    if (/FROM projects p LEFT JOIN projects m .* WHERE p\.user_id = \?/i.test(normalized)) {
+      return [sharedDataset.projects.filter((p) => p.user_id === Number(params[0]) && !p.is_master)];
+    }
+    if (/FROM landing_pages WHERE user_id = \?/i.test(normalized)) {
+      const row = sharedDataset.landings.find((l) => l.user_id === Number(params[0]));
+      return [[row || { first_at: null, last_at: null, total: 0 }]];
+    }
+    if (/FROM project_hooks h JOIN projects p .* WHERE p\.user_id = \?/i.test(normalized)) {
+      const row = sharedDataset.reels.find((r) => r.user_id === Number(params[0]));
+      return [[row || { first_at: null, last_at: null, total: 0 }]];
+    }
+    if (/FROM project_carousels c JOIN projects p .* WHERE p\.user_id = \?/i.test(normalized)) {
+      const row = sharedDataset.carousels.find((c) => c.user_id === Number(params[0]));
+      return [[row || { first_at: null, last_at: null, total: 0 }]];
+    }
+    if (/FROM articles a LEFT JOIN projects p .* WHERE a\.user_id = \?/i.test(normalized)) {
+      const row = sharedDataset.articles.find((a) => a.user_id === Number(params[0]));
+      return [[row || { first_at: null, last_at: null, total: 0 }]];
+    }
+    if (/FROM user_subscriptions WHERE user_id = \?/i.test(normalized)) {
+      return [sharedDataset.subscriptions.filter((s) => s.user_id === Number(params[0]))];
+    }
+    if (/FROM system_activity_logs WHERE user_id = \?/i.test(normalized)) {
+      return [sharedDataset.logs.filter((l) => l.user_id === Number(params[0]))];
+    }
+
+    // Consultas agregadas por lotes de biReportingService.js (WHERE ... IN (...))
+    if (normalized.startsWith('SELECT COUNT(*) AS total')) {
+      return [[{ total: sharedDataset.users.length }]];
+    }
+    if (/FROM users u LEFT JOIN user_attribution/i.test(normalized)) {
+      let rows = [...sharedDataset.users];
+      if (normalized.includes('LIMIT ? OFFSET ?')) {
+        const limit = Number(params[params.length - 2]);
+        const offset = Number(params[params.length - 1]);
+        rows = rows.slice(offset, offset + limit);
+      }
+      return [rows];
+    }
+    if (/FROM dreamhost_operations dh WHERE dh\.user_id IN/i.test(normalized)) {
+      return [[]];
+    }
+    if (/FROM projects p LEFT JOIN projects m .* WHERE p\.user_id IN/i.test(normalized)) {
+      const idSet = new Set(params.map(Number));
+      return [sharedDataset.projects.filter((p) => idSet.has(p.user_id) && !p.is_master)];
+    }
+    if (/FROM landing_pages WHERE user_id IN .* GROUP BY user_id/i.test(normalized)) {
+      const idSet = new Set(params.map(Number));
+      return [sharedDataset.landings.filter((l) => idSet.has(l.user_id))];
+    }
+    if (/FROM project_hooks h JOIN projects p .* WHERE p\.user_id IN .* GROUP BY p\.user_id/i.test(normalized)) {
+      const idSet = new Set(params.map(Number));
+      return [sharedDataset.reels.filter((r) => idSet.has(r.user_id))];
+    }
+    if (/FROM project_carousels c JOIN projects p .* WHERE p\.user_id IN .* GROUP BY p\.user_id/i.test(normalized)) {
+      const idSet = new Set(params.map(Number));
+      return [sharedDataset.carousels.filter((c) => idSet.has(c.user_id))];
+    }
+    if (/FROM articles a LEFT JOIN projects p .* WHERE a\.user_id IN .* GROUP BY a\.user_id/i.test(normalized)) {
+      const idSet = new Set(params.map(Number));
+      return [sharedDataset.articles.filter((a) => idSet.has(a.user_id))];
+    }
+    if (/FROM user_subscriptions WHERE user_id IN/i.test(normalized)) {
+      const idSet = new Set(params.map(Number));
+      return [sharedDataset.subscriptions.filter((s) => idSet.has(s.user_id))];
+    }
+    if (/FROM system_activity_logs WHERE user_id IN/i.test(normalized)) {
+      const idSet = new Set(params.map(Number));
+      return [sharedDataset.logs.filter((l) => idSet.has(l.user_id))];
+    }
+
+    return [[]];
+  };
+
+  const biPool = { query: createUnifiedMockQuery(true) };
+  const originalPoolQuery = pool.query;
+  pool.query = createUnifiedMockQuery(false);
+
+  const srv = await startTestServer({
+    env: { BI_API_SERVICE_TOKEN: VALID_SERVICE_TOKEN },
+    dbPool: biPool
+  });
+  const authHeaders = { Authorization: `Bearer ${VALID_SERVICE_TOKEN}` };
+
+  try {
+    // 1) Obtener resultado del Panel Administrativo para 620, 621 y 622
+    const admin620 = await getUserCommercialActivity(620);
+    const admin621 = await getUserCommercialActivity(621);
+    const admin622 = await getUserCommercialActivity(622);
+
+    // 2) Obtener resultados de la API BI (/users, /activation, /summary)
+    executedBiQueries.length = 0;
+    const summaryRes = await fetch(`${srv.baseUrl}/api/bi/v1/summary`, { headers: authHeaders });
+    assert.equal(summaryRes.status, 200);
+    const summary = await summaryRes.json();
+    const summaryQueryCount = executedBiQueries.length;
+
+    // Eficiencia: con 4 usuarios (y escalable hasta 1000 por bloque), /summary ejecuta <= 10 queries en lote (0 N+1)
+    assert.ok(
+      summaryQueryCount <= 10,
+      `Se esperaban consultas agregadas en lote (<=10), se ejecutaron ${summaryQueryCount}`
+    );
+
+    const [usersRes, actRes, proUsersRes, hotmartUsersRes, reelUsersRes] = await Promise.all([
+      fetch(`${srv.baseUrl}/api/bi/v1/users?limit=50`, { headers: authHeaders }),
+      fetch(`${srv.baseUrl}/api/bi/v1/activation`, { headers: authHeaders }),
+      fetch(`${srv.baseUrl}/api/bi/v1/users?planStatus=pro`, { headers: authHeaders }),
+      fetch(`${srv.baseUrl}/api/bi/v1/users?proSource=hotmart`, { headers: authHeaders }),
+      fetch(`${srv.baseUrl}/api/bi/v1/users?milestone=first_reel`, { headers: authHeaders })
+    ]);
+
+    const usersData = await usersRes.json();
+    const actData = await actRes.json();
+    const proUsersData = await proUsersRes.json();
+    const hotmartUsersData = await hotmartUsersRes.json();
+    const reelUsersData = await reelUsersRes.json();
+
+    assertZeroPiiAndClickIds(summary, 'parity-summary');
+    assertZeroPiiAndClickIds(usersData, 'parity-users');
+    assertZeroPiiAndClickIds(actData, 'parity-activation');
+
+    const bi620 = usersData.users.find((u) => u.userId === 620);
+    const bi621 = usersData.users.find((u) => u.userId === 621);
+    const bi622 = usersData.users.find((u) => u.userId === 622);
+    const bi623 = usersData.users.find((u) => u.userId === 623);
+
+    const findMilestoneAt = (adminObj, key) =>
+      adminObj.milestones.find((m) => m.key === key)?.occurredAt || null;
+
+    // 3) PARIDAD EXACTA Admin vs BI para usuario histórico 620 (1 proyecto, 1 landing, 7 reels, 2 carruseles, 1 artículo, PRO Hotmart)
+    assert.equal(bi620.commercialActivity.registeredAt, findMilestoneAt(admin620, 'user_registered'));
+    assert.equal(bi620.commercialActivity.surveyCompletedAt, findMilestoneAt(admin620, 'survey_completed'));
+    assert.equal(bi620.commercialActivity.firstProjectAt, findMilestoneAt(admin620, 'first_project'));
+    assert.equal(bi620.commercialActivity.firstStrategyConfiguredAt, findMilestoneAt(admin620, 'first_strategy_configured'));
+    assert.equal(bi620.commercialActivity.firstLandingCreatedAt, findMilestoneAt(admin620, 'first_landing_created'));
+    assert.equal(bi620.commercialActivity.firstReelGeneratedAt, findMilestoneAt(admin620, 'first_reel_generated'));
+    assert.equal(bi620.commercialActivity.firstCarouselGeneratedAt, findMilestoneAt(admin620, 'first_carousel_generated'));
+    assert.equal(bi620.commercialActivity.firstArticleGeneratedAt, findMilestoneAt(admin620, 'first_article_generated'));
+    assert.equal(bi620.commercialActivity.counts.projects, admin620.counts.projects);
+    assert.equal(bi620.commercialActivity.counts.landings, admin620.counts.landings);
+    assert.equal(bi620.commercialActivity.counts.generatedReels, 7);
+    assert.equal(bi620.commercialActivity.counts.generatedReels, admin620.counts.generatedReels);
+    assert.equal(bi620.commercialActivity.counts.generatedCarousels, 2);
+    assert.equal(bi620.commercialActivity.counts.generatedArticles, 1);
+    assert.equal(bi620.isActivePro, admin620.proActivation.isActivePro);
+    assert.equal(bi620.isActivePro, true);
+    assert.equal(bi620.proActivation.source, admin620.proActivation.source);
+    assert.equal(bi620.proActivation.source, 'hotmart');
+    assert.equal(bi620.proActivation.activatedAt, admin620.proActivation.activatedAt);
+    assert.equal(bi620.commercialActivity.lastRelevantActivityAt, admin620.lastRelevantActivity.at);
+    assert.equal(bi620.commercialActivity.lastRelevantActivityType, admin620.lastRelevantActivity.type);
+    assert.equal(bi620.commercialActivity.lastRelevantActivityType, 'reel_generated');
+
+    // 4) EXCLUSIÓN DE CONTENIDO HEREDADO DE MAESTROS (usuario 621) y COHERENCIA DE ÚLTIMA ACTIVIDAD
+    assert.equal(bi621.commercialActivity.firstProjectAt, findMilestoneAt(admin621, 'first_project'));
+    assert.equal(bi621.commercialActivity.firstProjectMode, 'unlocked');
+    assert.equal(bi621.commercialActivity.firstStrategyConfiguredAt, null, 'Copia fallback de maestro NO debe contar como estrategia');
+    assert.equal(bi621.commercialActivity.firstReelGeneratedAt, null, 'Plantillas maestras no generadas NO cuentan como reel');
+    assert.equal(bi621.commercialActivity.lastRelevantActivityAt, admin621.lastRelevantActivity.at);
+    assert.equal(bi621.commercialActivity.lastRelevantActivityType, 'user_login');
+
+    // 5) SUSCRIPCIÓN PRO VENCIDA (usuario 622): planTier='free', isActivePro=false, pero conserva hasProActivation=true
+    assert.equal(bi622.isActivePro, false);
+    assert.equal(bi622.isActivePro, admin622.proActivation.isActivePro);
+    assert.equal(bi622.planTier, 'free');
+    assert.equal(bi622.proActivation.hasProActivation, true);
+    assert.equal(bi622.proActivation.source, 'stripe');
+    assert.equal(bi622.commercialActivity.lastRelevantActivityType, 'user_login');
+
+    // 6) USUARIO SOLO REGISTRADO SIN LOGIN POSTERIOR (623): tipo coherente 'user_registered', JAMÁS null
+    assert.equal(bi623.commercialActivity.lastRelevantActivityType, 'user_registered');
+    assert.ok(bi623.commercialActivity.lastRelevantActivityLabel);
+
+    // Ningún usuario activo en los últimos 30 días puede tener tipo null
+    for (const item of actData.activeLast30DaysActivityBreakdown) {
+      assert.notEqual(item.type, null, 'No debe existir actividad relevante con tipo sin identificar (null)');
+    }
+
+    // 7) CONSISTENCIA CRUZADA ENTRE TODOS LOS ENDPOINTS BI
+    assert.equal(summary.users.totalRegistered, actData.cohortSummary.totalUsers);
+    assert.equal(summary.users.totalRegistered, usersData.pagination.totalItems);
+    assert.equal(summary.users.proUsers, 1); // Solo 620 sigue activo; 622 está vencido
+    assert.equal(summary.users.proUsers, actData.cohortSummary.proUsers);
+    assert.equal(summary.users.proUsers, proUsersData.pagination.totalItems);
+    assert.equal(summary.users.freeUsers, 3);
+    assert.equal(summary.users.freeUsers, actData.cohortSummary.freeUsers);
+    assert.equal(summary.users.proActivationsCount, 2); // 620 y 622 activaron PRO históricamente
+    assert.equal(summary.users.proActivationsCount, actData.cohortSummary.proActivationsCount);
+    assert.equal(hotmartUsersData.pagination.totalItems, 1);
+    assert.equal(hotmartUsersData.users[0].userId, 620);
+    assert.equal(reelUsersData.pagination.totalItems, 1);
+    assert.equal(reelUsersData.users[0].userId, 620);
+
+    // 8) DISTINCIÓN ENTRE AUSENCIA REAL VS COBERTURA HISTÓRICA
+    const reelFunnel = actData.funnel.find((f) => f.key === 'first_reel');
+    const limitFunnel = actData.funnel.find((f) => f.key === 'free_plan_limit_reached');
+    const supportFunnel = actData.funnel.find((f) => f.key === 'personalized_support_accessed');
+    assert.equal(reelFunnel.usersCount, 1);
+    assert.equal(reelFunnel.historicalCoverage, 'full_historical');
+    assert.equal(limitFunnel.historicalCoverage, 'since_phase_1b');
+    assert.equal(supportFunnel.historicalCoverage, 'since_phase_1b');
+    assert.ok(actData.dataCoverage.fullHistoricalMilestones.includes('first_reel'));
+    assert.ok(actData.dataCoverage.phase1bTrackedOnlyMilestones.includes('free_plan_limit_reached'));
+  } finally {
+    pool.query = originalPoolQuery;
+    await srv.close();
+  }
+});
+

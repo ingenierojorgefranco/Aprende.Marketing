@@ -10,7 +10,7 @@ import {
   PRO_SOURCE_LABELS,
   ACTIVITY_TYPE_LABELS,
   ALLOWED_PRO_SOURCES,
-  isProPlanSlug
+  consolidateUserCommercialActivity
 } from './commercialActivityService.js';
 import {
   ALLOWED_CURRENCIES,
@@ -69,6 +69,34 @@ export const ALLOWED_MILESTONE_FILTERS = new Set([
 export const BI_REVENUE_POLICY_NOTE =
   'Solo las operaciones DreamHost con purchaseVerificationStatus="verified", commissionStatus="paid" y actualCommission > 0 se contabilizan en collectedRevenue. Las comisiones pending, unverified o approved sin cobro efectivo se reportan por separado y nunca se suman como ingreso cobrado.';
 
+export const BI_DATA_COVERAGE = Object.freeze({
+  fullHistoricalMilestones: Object.freeze([
+    'registered',
+    'survey_completed',
+    'first_project',
+    'first_strategy',
+    'first_landing',
+    'first_reel',
+    'first_carousel',
+    'first_article',
+    'pro_activated',
+    'last_relevant_activity'
+  ]),
+  phase1bTrackedOnlyMilestones: Object.freeze([
+    'free_plan_limit_reached',
+    'personalized_support_accessed'
+  ]),
+  phase1aTrackedOnlyDomains: Object.freeze(['user_attribution']),
+  descriptions: Object.freeze({
+    fullHistorical:
+      'Calculados combinando user_commercial_activity con las tablas históricas reales (users.createdsurvey_at, projects, landing_pages, project_hooks, project_carousels, articles, user_subscriptions y system_activity_logs), excluyendo contenido heredado de proyectos maestros.',
+    phase1bTrackedOnly:
+      'Solo existen desde el despliegue de la Fase 1B; un valor 0 en usuarios anteriores a Fase 1B puede reflejar falta de cobertura histórica y no necesariamente ausencia de actividad.',
+    phase1aTrackedOnly:
+      'La atribución publicitaria solo cubre usuarios capturados desde la Fase 1A; nunca se reconstruyen ni inventan atribuciones históricas desconocidas.'
+  })
+});
+
 export const BI_DATA_LIMITATIONS = Object.freeze([
   {
     code: 'pro_activation_not_confirmed_sale',
@@ -85,6 +113,18 @@ export const BI_DATA_LIMITATIONS = Object.freeze([
     severity: 'important',
     message:
       'Los importes monetarios se agrupan estrictamente por moneda (USD, EUR, etc.) y nunca se suman entre monedas distintas sin un tipo de cambio oficial.'
+  },
+  {
+    code: 'phase1b_partial_historical_coverage',
+    severity: 'info',
+    message:
+      'Los hitos free_plan_limit_reached y personalized_support_accessed solo tienen cobertura a partir del despliegue de la Fase 1B (sin tabla histórica previa). El resto de hitos de activación sí incorpora los registros históricos genuinos existentes.'
+  },
+  {
+    code: 'attribution_no_historical_reconstruction',
+    severity: 'info',
+    message:
+      'Los usuarios registrados antes de la Fase 1A o sin consentimiento publicitario aparecen sin atribución (unknown); nunca se reconstruyen atribuciones históricas desconocidas.'
   },
   {
     code: 'external_ad_spend_unavailable',
@@ -109,6 +149,15 @@ const REQUIRED_BI_TABLES = Object.freeze([
   'user_subscriptions'
 ]);
 
+const HISTORICAL_BI_TABLES = Object.freeze([
+  'projects',
+  'landing_pages',
+  'project_hooks',
+  'project_carousels',
+  'articles',
+  'system_activity_logs'
+]);
+
 const VALID_CHANNEL_SET = new Set(Object.values(CHANNEL_CODES));
 const VALID_CONSENT_SET = new Set(ALLOWED_CONSENT_STATUSES);
 
@@ -126,17 +175,6 @@ const round2 = (num) => Math.round((Number(num) || 0) * 100) / 100;
 const safePct = (part, total) => {
   if (!total || total <= 0) return 0;
   return round2((part / total) * 100);
-};
-
-const safeParseJson = (val, fallback = null) => {
-  if (val === null || val === undefined) return fallback;
-  if (typeof val === 'object') return val;
-  if (typeof val !== 'string') return fallback;
-  try {
-    return JSON.parse(val);
-  } catch {
-    return fallback;
-  }
 };
 
 const toValidDate = (val) => {
@@ -323,47 +361,19 @@ const sanitizeExternalTxForBi = (raw) => {
   return str;
 };
 
-/**
- * Resuelve el estado del plan (free vs pro) y la activación PRO combinando
- * `users.plan_limits`, `user_commercial_activity` y `user_subscriptions` (solo lectura).
- */
-const resolveUserProState = (row) => {
-  const planLimits = safeParseJson(row.plan_limits, {});
-  const planFromLimits = typeof planLimits?.plan === 'string' ? planLimits.plan : null;
-  const hasProFromLimits = isProPlanSlug(planFromLimits);
-  const hasActiveProSub = Boolean(Number(row.has_active_pro_sub || 0));
-  const subStatus = String(row.subscription_status || '').toLowerCase();
-  const isCancelledStatus = subStatus === 'cancelled' || subStatus === 'canceled' || subStatus === 'expired';
-
-  const isActivePro = hasActiveProSub || (hasProFromLimits && !isCancelledStatus);
-
-  const ucaProAt = toValidDate(row.pro_activated_at);
-  const subProAt = toValidDate(row.first_pro_sub_at);
-  let proActivatedAt = null;
-  if (ucaProAt && subProAt) {
-    proActivatedAt = ucaProAt.getTime() <= subProAt.getTime() ? ucaProAt : subProAt;
-  } else {
-    proActivatedAt = ucaProAt || subProAt || null;
+const safeBiQueryRows = async (dbPool, sql, params = [], { optional = false } = {}) => {
+  try {
+    const [rows] = await dbPool.query(sql, params);
+    return Array.isArray(rows) ? rows : [];
+  } catch (err) {
+    if (err?.code === 'ER_NO_SUCH_TABLE') {
+      return [];
+    }
+    if (optional && (err?.code === 'ER_BAD_FIELD_ERROR' || err?.errno === 1054)) {
+      return [];
+    }
+    throw err;
   }
-
-  const hasProActivation = Boolean(proActivatedAt || isActivePro);
-  let proActivationSource = row.pro_activation_source || null;
-  if (!proActivationSource && hasProActivation) {
-    proActivationSource = 'other_or_legacy';
-  }
-  const proPlanSlug = row.pro_plan_slug || planFromLimits || row.latest_pro_plan_slug || null;
-
-  return {
-    planTier: isActivePro ? 'pro' : 'free',
-    isActivePro,
-    hasProActivation,
-    proActivatedAt: proActivatedAt ? proActivatedAt.toISOString() : null,
-    proActivationSource,
-    proActivationSourceLabel: proActivationSource
-      ? PRO_SOURCE_LABELS[proActivationSource] || PRO_SOURCE_LABELS.other_or_legacy
-      : null,
-    proPlanSlug
-  };
 };
 
 const buildTouchObject = (row, prefix) => {
@@ -597,6 +607,7 @@ const USER_BASE_SELECT_COLUMNS = `
   u.subscription_status,
   u.created_at AS user_created_at,
   u.last_login_at,
+  u.createdsurvey_at,
 
   ua.user_id AS has_attribution_row,
   ua.acquisition_channel,
@@ -644,6 +655,7 @@ const USER_BASE_SELECT_COLUMNS = `
   ua.last_paid_referrer_domain,
   ua.last_paid_visit_at,
 
+  uca.user_id AS has_uca_row,
   uca.registered_at AS uca_registered_at,
   uca.survey_completed_at,
   uca.first_project_at,
@@ -671,11 +683,7 @@ const USER_BASE_SELECT_COLUMNS = `
   ucp.whatsapp_external_id,
   ucp.whatsapp_linked_at,
   ucp.dreamhost_referral_code,
-  ucp.dreamhost_referral_created_at,
-
-  us_agg.first_pro_sub_at,
-  us_agg.has_active_pro_sub,
-  us_agg.latest_pro_plan_slug
+  ucp.dreamhost_referral_created_at
 `;
 
 const USER_BASE_FROM_JOINS = `
@@ -683,39 +691,6 @@ const USER_BASE_FROM_JOINS = `
   LEFT JOIN user_attribution ua ON ua.user_id = u.id
   LEFT JOIN user_commercial_activity uca ON uca.user_id = u.id
   LEFT JOIN user_commercial_profiles ucp ON ucp.user_id = u.id
-  LEFT JOIN (
-    SELECT
-      user_id,
-      MIN(CASE
-        WHEN LOWER(plan_slug) LIKE '%pro%'
-          OR LOWER(plan_slug) LIKE '%max%'
-          OR LOWER(plan_slug) LIKE '%annual%'
-          OR LOWER(plan_slug) LIKE '%anual%'
-        THEN created_at
-        ELSE NULL
-      END) AS first_pro_sub_at,
-      MAX(CASE
-        WHEN LOWER(COALESCE(status, '')) IN ('active', 'approved', 'completed', 'trialing')
-          AND (
-            LOWER(plan_slug) LIKE '%pro%'
-            OR LOWER(plan_slug) LIKE '%max%'
-            OR LOWER(plan_slug) LIKE '%annual%'
-            OR LOWER(plan_slug) LIKE '%anual%'
-          )
-        THEN 1
-        ELSE 0
-      END) AS has_active_pro_sub,
-      MAX(CASE
-        WHEN LOWER(plan_slug) LIKE '%pro%'
-          OR LOWER(plan_slug) LIKE '%max%'
-          OR LOWER(plan_slug) LIKE '%annual%'
-          OR LOWER(plan_slug) LIKE '%anual%'
-        THEN plan_slug
-        ELSE NULL
-      END) AS latest_pro_plan_slug
-    FROM user_subscriptions
-    GROUP BY user_id
-  ) us_agg ON us_agg.user_id = u.id
 `;
 
 const buildChannelWhereClause = (channel, touchModel, params) => {
@@ -788,10 +763,6 @@ const buildUserWhereClause = ({
     conditions.push("COALESCE(ua.consent_status, 'unknown') = ?");
     params.push(consentStatus);
   }
-  if (proSource) {
-    conditions.push('uca.pro_activation_source = ?');
-    params.push(proSource);
-  }
   if (hasDreamhostOperation === true) {
     conditions.push('EXISTS (SELECT 1 FROM dreamhost_operations dh_ex WHERE dh_ex.user_id = u.id)');
   } else if (hasDreamhostOperation === false) {
@@ -804,9 +775,263 @@ const buildUserWhereClause = ({
   };
 };
 
-const mapUserRowToBiRecord = (row, dreamhostOps = []) => {
-  const registeredAt = toIsoOrNull(row.user_created_at || row.uca_registered_at);
-  const proState = resolveUserProState(row);
+/**
+ * Carga por lotes (en bloques de 1000 user_id, evitando N+1) las tablas históricas genuinas
+ * con las mismas reglas exactas de `commercialActivityService.js`, exclusivamente solo lectura
+ * y sin seleccionar PII ni contenido privado del usuario.
+ */
+const fetchHistoricalCommercialInputs = async (dbPool, userIds = []) => {
+  const emptyMap = () => ({
+    projectsByUser: new Map(),
+    landingsByUser: new Map(),
+    reelsByUser: new Map(),
+    carouselsByUser: new Map(),
+    articlesByUser: new Map(),
+    subsByUser: new Map(),
+    logsByUser: new Map()
+  });
+
+  const result = emptyMap();
+  if (!Array.isArray(userIds) || userIds.length === 0) return result;
+
+  const chunkSize = 1000;
+  for (let i = 0; i < userIds.length; i += chunkSize) {
+    const chunk = userIds.slice(i, i + chunkSize);
+    const placeholders = chunk.map(() => '?').join(', ');
+
+    const [
+      projectsRows,
+      landingsRows,
+      reelsRows,
+      carouselsRows,
+      articlesRows,
+      subsRows,
+      logsRows
+    ] = await Promise.all([
+      safeBiQueryRows(
+        dbPool,
+        `SELECT p.user_id, p.id, p.master_parent_id, p.created_at, p.updated_at,
+                (p.strategy_json IS NOT NULL) AS has_strategy,
+                CASE
+                  WHEN p.master_parent_id IS NULL THEN 1
+                  WHEN m.strategy_json IS NULL THEN 1
+                  WHEN COALESCE(p.strategy_json, '') <> COALESCE(m.strategy_json, '') THEN 1
+                  ELSE 0
+                END AS strategy_differs_from_master
+         FROM projects p
+         LEFT JOIN projects m ON p.master_parent_id = m.id
+         WHERE p.user_id IN (${placeholders}) AND COALESCE(p.is_master, 0) = 0
+         ORDER BY p.user_id ASC, p.created_at ASC`,
+        chunk,
+        { optional: true }
+      ),
+      safeBiQueryRows(
+        dbPool,
+        `SELECT user_id,
+                MIN(created_at) AS first_at,
+                MAX(created_at) AS last_at,
+                COUNT(*) AS total
+         FROM landing_pages
+         WHERE user_id IN (${placeholders})
+         GROUP BY user_id`,
+        chunk,
+        { optional: true }
+      ),
+      safeBiQueryRows(
+        dbPool,
+        `SELECT p.user_id,
+                MIN(h.created_at) AS first_at,
+                MAX(h.created_at) AS last_at,
+                COUNT(*) AS total
+         FROM project_hooks h
+         JOIN projects p ON h.project_id = p.id
+         WHERE p.user_id IN (${placeholders})
+           AND COALESCE(p.is_master, 0) = 0
+           AND h.is_generated = 1
+         GROUP BY p.user_id`,
+        chunk,
+        { optional: true }
+      ),
+      safeBiQueryRows(
+        dbPool,
+        `SELECT p.user_id,
+                MIN(c.created_at) AS first_at,
+                MAX(c.created_at) AS last_at,
+                COUNT(*) AS total
+         FROM project_carousels c
+         JOIN projects p ON c.project_id = p.id
+         WHERE p.user_id IN (${placeholders})
+           AND COALESCE(p.is_master, 0) = 0
+           AND c.is_generated = 1
+         GROUP BY p.user_id`,
+        chunk,
+        { optional: true }
+      ),
+      safeBiQueryRows(
+        dbPool,
+        `SELECT a.user_id,
+                MIN(COALESCE(a.published_at, a.created_at)) AS first_at,
+                MAX(COALESCE(a.published_at, a.created_at)) AS last_at,
+                COUNT(*) AS total
+         FROM articles a
+         LEFT JOIN projects p ON a.project_id = p.id
+         WHERE a.user_id IN (${placeholders})
+           AND a.is_generated = 1
+           AND (p.id IS NULL OR COALESCE(p.is_master, 0) = 0)
+         GROUP BY a.user_id`,
+        chunk,
+        { optional: true }
+      ),
+      (async () => {
+        try {
+          const [rows] = await dbPool.query(
+            `SELECT id, user_id, plan_slug, plan_name, periodicity, status,
+                    start_date, renewal_date, expires_at, created_at,
+                    (hotmart_purchase_id IS NOT NULL AND hotmart_purchase_id <> '') AS has_hotmart_purchase_id,
+                    tracking_parameters
+             FROM user_subscriptions
+             WHERE user_id IN (${placeholders})
+             ORDER BY user_id ASC, COALESCE(start_date, created_at) ASC`,
+            chunk
+          );
+          return Array.isArray(rows) ? rows : [];
+        } catch (err) {
+          if (err?.code === 'ER_NO_SUCH_TABLE') return [];
+          if (err?.code === 'ER_BAD_FIELD_ERROR' || err?.errno === 1054) {
+            return safeBiQueryRows(
+              dbPool,
+              `SELECT id, user_id, plan_slug, status, created_at,
+                      (hotmart_purchase_id IS NOT NULL AND hotmart_purchase_id <> '') AS has_hotmart_purchase_id
+               FROM user_subscriptions
+               WHERE user_id IN (${placeholders})
+               ORDER BY user_id ASC, created_at ASC`,
+              chunk,
+              { optional: true }
+            );
+          }
+          throw err;
+        }
+      })(),
+      safeBiQueryRows(
+        dbPool,
+        `SELECT user_id, action_type, entity_id, details, created_at
+         FROM system_activity_logs
+         WHERE user_id IN (${placeholders})
+           AND action_type IN (
+             'UNLOCK_MASTER_STRATEGY_GEN',
+             'UNLOCK_MASTER_STRATEGY_FALLBACK',
+             'PURCHASE_PLAN',
+             'PURCHASE_PLAN_HOTMART',
+             'ADMIN_ASSIGN_PLAN'
+           )
+         ORDER BY user_id ASC, created_at ASC`,
+        chunk,
+        { optional: true }
+      )
+    ]);
+
+    for (const row of projectsRows) {
+      const uid = Number(row.user_id);
+      if (!result.projectsByUser.has(uid)) result.projectsByUser.set(uid, []);
+      result.projectsByUser.get(uid).push(row);
+    }
+    for (const row of landingsRows) {
+      result.landingsByUser.set(Number(row.user_id), row);
+    }
+    for (const row of reelsRows) {
+      result.reelsByUser.set(Number(row.user_id), row);
+    }
+    for (const row of carouselsRows) {
+      result.carouselsByUser.set(Number(row.user_id), row);
+    }
+    for (const row of articlesRows) {
+      result.articlesByUser.set(Number(row.user_id), row);
+    }
+    for (const row of subsRows) {
+      const uid = Number(row.user_id);
+      if (!result.subsByUser.has(uid)) result.subsByUser.set(uid, []);
+      result.subsByUser.get(uid).push(row);
+    }
+    for (const row of logsRows) {
+      const uid = Number(row.user_id);
+      if (!result.logsByUser.has(uid)) result.logsByUser.set(uid, []);
+      result.logsByUser.get(uid).push(row);
+    }
+  }
+
+  return result;
+};
+
+const mapUserRowToBiRecord = (
+  row,
+  dreamhostOps = [],
+  historicalInputs = null,
+  now = new Date()
+) => {
+  const uid = Number(row.user_id);
+  const userRowForConsolidation = {
+    id: uid,
+    created_at: row.user_created_at,
+    last_login_at: row.last_login_at,
+    createdsurvey_at: row.createdsurvey_at,
+    subscription_status: row.subscription_status,
+    plan_limits: row.plan_limits
+  };
+  const storedForConsolidation = row.has_uca_row ||
+    row.uca_registered_at ||
+    row.survey_completed_at ||
+    row.first_project_at ||
+    row.first_strategy_configured_at ||
+    row.first_landing_created_at ||
+    row.first_reel_generated_at ||
+    row.first_carousel_generated_at ||
+    row.first_article_generated_at ||
+    row.free_plan_limit_reached_at ||
+    row.personalized_support_accessed_at ||
+    row.pro_activated_at ||
+    row.last_relevant_activity_at
+    ? {
+        registered_at: row.uca_registered_at,
+        survey_completed_at: row.survey_completed_at,
+        first_project_at: row.first_project_at,
+        first_project_mode: row.first_project_mode,
+        first_strategy_configured_at: row.first_strategy_configured_at,
+        first_strategy_source: row.first_strategy_source,
+        first_landing_created_at: row.first_landing_created_at,
+        first_reel_generated_at: row.first_reel_generated_at,
+        first_carousel_generated_at: row.first_carousel_generated_at,
+        first_article_generated_at: row.first_article_generated_at,
+        free_plan_limit_reached_at: row.free_plan_limit_reached_at,
+        free_plan_limit_resource: row.free_plan_limit_resource,
+        free_plan_limit_hits: row.free_plan_limit_hits,
+        free_plan_limit_last_at: row.free_plan_limit_last_at,
+        personalized_support_accessed_at: row.personalized_support_accessed_at,
+        personalized_support_channel: row.personalized_support_channel,
+        personalized_support_hits: row.personalized_support_hits,
+        personalized_support_last_at: row.personalized_support_last_at,
+        pro_activated_at: row.pro_activated_at,
+        pro_activation_source: row.pro_activation_source,
+        pro_plan_slug: row.pro_plan_slug,
+        last_relevant_activity_at: row.last_relevant_activity_at,
+        last_relevant_activity_type: row.last_relevant_activity_type
+      }
+    : null;
+
+  const consolidated = consolidateUserCommercialActivity({
+    userRow: userRowForConsolidation,
+    stored: storedForConsolidation,
+    projectsRows: historicalInputs?.projectsByUser?.get(uid) || [],
+    landingAgg: historicalInputs?.landingsByUser?.get(uid) || { first_at: null, last_at: null, total: 0 },
+    reelAgg: historicalInputs?.reelsByUser?.get(uid) || { first_at: null, last_at: null, total: 0 },
+    carouselAgg: historicalInputs?.carouselsByUser?.get(uid) || { first_at: null, last_at: null, total: 0 },
+    articleAgg: historicalInputs?.articlesByUser?.get(uid) || { first_at: null, last_at: null, total: 0 },
+    subsRows: historicalInputs?.subsByUser?.get(uid) || [],
+    logsRows: historicalInputs?.logsByUser?.get(uid) || [],
+    now
+  });
+
+  const registeredAt = toIsoOrNull(consolidated.registeredAt);
+  const proActivatedAtIso = toIsoOrNull(consolidated.proActivatedAt);
   const acquisitionChannel = row.acquisition_channel || CHANNEL_CODES.UNKNOWN;
 
   const attribution = {
@@ -824,33 +1049,44 @@ const mapUserRowToBiRecord = (row, dreamhostOps = []) => {
     lastTouch: buildTouchObject(row, 'last')
   };
 
+  const latestType = consolidated.latestActivity?.type || null;
   const commercialActivity = {
     registeredAt,
-    surveyCompletedAt: toIsoOrNull(row.survey_completed_at),
-    firstProjectAt: toIsoOrNull(row.first_project_at),
-    firstProjectMode: row.first_project_mode || null,
-    firstStrategyConfiguredAt: toIsoOrNull(row.first_strategy_configured_at),
-    firstStrategySource: row.first_strategy_source || null,
-    firstLandingCreatedAt: toIsoOrNull(row.first_landing_created_at),
-    firstReelGeneratedAt: toIsoOrNull(row.first_reel_generated_at),
-    firstCarouselGeneratedAt: toIsoOrNull(row.first_carousel_generated_at),
-    firstArticleGeneratedAt: toIsoOrNull(row.first_article_generated_at),
-    freePlanLimitReachedAt: toIsoOrNull(row.free_plan_limit_reached_at),
-    freePlanLimitResource: row.free_plan_limit_resource || null,
-    freePlanLimitHits: Number(row.free_plan_limit_hits || 0),
-    freePlanLimitLastAt: toIsoOrNull(row.free_plan_limit_last_at),
-    personalizedSupportAccessedAt: toIsoOrNull(row.personalized_support_accessed_at),
-    personalizedSupportChannel: row.personalized_support_channel || null,
-    personalizedSupportHits: Number(row.personalized_support_hits || 0),
-    personalizedSupportLastAt: toIsoOrNull(row.personalized_support_last_at),
-    proActivatedAt: proState.proActivatedAt,
-    proActivationSource: proState.proActivationSource,
-    proPlanSlug: proState.proPlanSlug,
-    lastRelevantActivityAt: toIsoOrNull(row.last_relevant_activity_at || row.last_login_at || registeredAt),
-    lastRelevantActivityType: row.last_relevant_activity_type || null,
-    lastRelevantActivityLabel: row.last_relevant_activity_type
-      ? ACTIVITY_TYPE_LABELS[row.last_relevant_activity_type] || row.last_relevant_activity_type
-      : null
+    surveyCompletedAt: toIsoOrNull(consolidated.surveyCompletedAt),
+    firstProjectAt: toIsoOrNull(consolidated.firstProjectAt),
+    firstProjectMode: consolidated.firstProjectMode,
+    firstStrategyConfiguredAt: toIsoOrNull(consolidated.firstStrategyAt),
+    firstStrategySource: consolidated.firstStrategySource,
+    firstLandingCreatedAt: toIsoOrNull(consolidated.firstLandingAt),
+    firstReelGeneratedAt: toIsoOrNull(consolidated.firstReelAt),
+    firstCarouselGeneratedAt: toIsoOrNull(consolidated.firstCarouselAt),
+    firstArticleGeneratedAt: toIsoOrNull(consolidated.firstArticleAt),
+    freePlanLimitReachedAt: toIsoOrNull(consolidated.freeLimitAt),
+    freePlanLimitResource: consolidated.freeLimitResource,
+    freePlanLimitHits: consolidated.freeLimitHits,
+    freePlanLimitLastAt: toIsoOrNull(consolidated.freeLimitLastAt),
+    personalizedSupportAccessedAt: toIsoOrNull(consolidated.supportAt),
+    personalizedSupportChannel: consolidated.supportChannel,
+    personalizedSupportHits: consolidated.supportHits,
+    personalizedSupportLastAt: toIsoOrNull(consolidated.supportLastAt),
+    proActivatedAt: proActivatedAtIso,
+    proActivationSource: consolidated.proSource,
+    proPlanSlug: consolidated.proPlanSlug,
+    counts: {
+      projects: consolidated.counts.projects,
+      landings: consolidated.counts.landings,
+      generatedReels: consolidated.counts.generatedReels,
+      generatedCarousels: consolidated.counts.generatedCarousels,
+      generatedArticles: consolidated.counts.generatedArticles
+    },
+    lastRelevantActivityAt: consolidated.latestActivity
+      ? consolidated.latestActivity.date.toISOString()
+      : null,
+    lastRelevantActivityType: latestType,
+    lastRelevantActivityLabel: latestType
+      ? ACTIVITY_TYPE_LABELS[latestType] || latestType
+      : null,
+    hasDedicatedTrackingRecord: Boolean(storedForConsolidation)
   };
 
   const waSafe = sanitizeWhatsappIdForBi(row.whatsapp_external_id);
@@ -878,7 +1114,7 @@ const mapUserRowToBiRecord = (row, dreamhostOps = []) => {
     .filter(Boolean)
     .sort()[0] || null;
 
-  const hoursToProActivation = computeElapsedHours(registeredAt, proState.proActivatedAt);
+  const hoursToProActivation = computeElapsedHours(registeredAt, proActivatedAtIso);
   const daysToFirstVerifiedDreamhost = computeElapsedCalendarDays(
     registeredAt,
     firstVerifiedDate
@@ -886,18 +1122,22 @@ const mapUserRowToBiRecord = (row, dreamhostOps = []) => {
   const hoursToFirstPaidDreamhost = computeElapsedHours(registeredAt, firstPaidAt);
 
   return {
-    userId: Number(row.user_id),
+    userId: uid,
     registeredAt,
     lastLoginAt: toIsoOrNull(row.last_login_at),
     isActive: row.is_active === undefined ? true : Boolean(row.is_active),
-    planTier: proState.planTier,
-    isActivePro: proState.isActivePro,
+    planTier: consolidated.isActivePro ? 'pro' : 'free',
+    isActivePro: consolidated.isActivePro,
     proActivation: {
-      hasProActivation: proState.hasProActivation,
-      activatedAt: proState.proActivatedAt,
-      source: proState.proActivationSource,
-      sourceLabel: proState.proActivationSourceLabel,
-      planSlug: proState.proPlanSlug,
+      hasProActivation: consolidated.hasProActivation,
+      activatedAt: proActivatedAtIso,
+      source: consolidated.proSource,
+      sourceLabel: consolidated.proSource
+        ? PRO_SOURCE_LABELS[consolidated.proSource] || PRO_SOURCE_LABELS.other_or_legacy
+        : null,
+      planSlug: consolidated.proPlanSlug,
+      activeExpiresAt: toIsoOrNull(consolidated.activeProExpiresAt),
+      activeStatus: consolidated.activeProStatus,
       isConfirmedSale: false
     },
     attribution,
@@ -1284,56 +1524,67 @@ const buildActivationFunnel = (records) => {
     {
       key: 'registered',
       label: ACTIVITY_TYPE_LABELS.user_registered,
+      coverage: 'full_historical',
       getAt: (r) => r.commercialActivity.registeredAt
     },
     {
       key: 'survey_completed',
       label: ACTIVITY_TYPE_LABELS.survey_completed,
+      coverage: 'full_historical',
       getAt: (r) => r.commercialActivity.surveyCompletedAt
     },
     {
       key: 'first_project',
       label: 'Primer proyecto creado o desbloqueado',
+      coverage: 'full_historical',
       getAt: (r) => r.commercialActivity.firstProjectAt
     },
     {
       key: 'first_strategy',
       label: ACTIVITY_TYPE_LABELS.strategy_configured,
+      coverage: 'full_historical',
       getAt: (r) => r.commercialActivity.firstStrategyConfiguredAt
     },
     {
       key: 'first_landing',
       label: ACTIVITY_TYPE_LABELS.landing_created,
+      coverage: 'full_historical',
       getAt: (r) => r.commercialActivity.firstLandingCreatedAt
     },
     {
       key: 'first_reel',
       label: ACTIVITY_TYPE_LABELS.reel_generated,
+      coverage: 'full_historical',
       getAt: (r) => r.commercialActivity.firstReelGeneratedAt
     },
     {
       key: 'first_carousel',
       label: ACTIVITY_TYPE_LABELS.carousel_generated,
+      coverage: 'full_historical',
       getAt: (r) => r.commercialActivity.firstCarouselGeneratedAt
     },
     {
       key: 'first_article',
       label: ACTIVITY_TYPE_LABELS.article_generated,
+      coverage: 'full_historical',
       getAt: (r) => r.commercialActivity.firstArticleGeneratedAt
     },
     {
       key: 'free_plan_limit_reached',
       label: ACTIVITY_TYPE_LABELS.free_plan_limit_reached,
+      coverage: 'since_phase_1b',
       getAt: (r) => r.commercialActivity.freePlanLimitReachedAt
     },
     {
       key: 'personalized_support_accessed',
       label: ACTIVITY_TYPE_LABELS.personalized_support_accessed,
+      coverage: 'since_phase_1b',
       getAt: (r) => r.commercialActivity.personalizedSupportAccessedAt
     },
     {
       key: 'pro_activated',
       label: ACTIVITY_TYPE_LABELS.pro_activated,
+      coverage: 'full_historical',
       getAt: (r) => r.proActivation.activatedAt,
       fallbackBool: (r) => r.proActivation.hasProActivation,
       isConfirmedSale: false
@@ -1358,6 +1609,7 @@ const buildActivationFunnel = (records) => {
     return {
       key: def.key,
       label: def.label,
+      historicalCoverage: def.coverage,
       usersCount,
       rateOfCohortPct: safePct(usersCount, total),
       ...(def.key === 'pro_activated' ? { isConfirmedSale: false } : {}),
@@ -1371,7 +1623,27 @@ const buildActivationFunnel = (records) => {
   });
 };
 
-const fetchCohortRecords = async (dbPool, filterSpec) => {
+const buildLastRelevantActivityBreakdown = (records) => {
+  const map = new Map();
+  for (const r of records) {
+    const type = r.commercialActivity.lastRelevantActivityType || 'unidentified';
+    map.set(type, (map.get(type) || 0) + 1);
+  }
+  const total = records.length;
+  return Array.from(map.entries())
+    .map(([type, count]) => ({
+      type: type === 'unidentified' ? null : type,
+      label:
+        type === 'unidentified'
+          ? 'Sin actividad relevante registrada'
+          : ACTIVITY_TYPE_LABELS[type] || type,
+      usersCount: count,
+      sharePct: safePct(count, total)
+    }))
+    .sort((a, b) => b.usersCount - a.usersCount);
+};
+
+const fetchCohortRecords = async (dbPool, filterSpec, now = new Date()) => {
   const { whereSql, params } = buildUserWhereClause(filterSpec);
   const [rows] = await dbPool.query(
     `SELECT ${USER_BASE_SELECT_COLUMNS}
@@ -1385,14 +1657,28 @@ const fetchCohortRecords = async (dbPool, filterSpec) => {
   const truncated = rows.length > BI_MAX_AGGREGATION_ROWS;
   const boundedRows = truncated ? rows.slice(0, BI_MAX_AGGREGATION_ROWS) : rows;
   const userIds = boundedRows.map((r) => Number(r.user_id));
-  const dreamhostByUser = await fetchDreamhostOpsByUserIds(dbPool, userIds);
+
+  const [dreamhostByUser, historicalInputs] = await Promise.all([
+    fetchDreamhostOpsByUserIds(dbPool, userIds),
+    fetchHistoricalCommercialInputs(dbPool, userIds)
+  ]);
 
   let records = boundedRows.map((row) =>
-    mapUserRowToBiRecord(row, dreamhostByUser.get(Number(row.user_id)) || [])
+    mapUserRowToBiRecord(
+      row,
+      dreamhostByUser.get(Number(row.user_id)) || [],
+      historicalInputs,
+      now
+    )
   );
 
   if (filterSpec.planStatus && filterSpec.planStatus !== 'all') {
     records = records.filter((r) => matchesPlanStatus(r, filterSpec.planStatus));
+  }
+  if (filterSpec.proSource) {
+    records = records.filter(
+      (r) => r.proActivation.hasProActivation && r.proActivation.source === filterSpec.proSource
+    );
   }
   if (filterSpec.milestone) {
     records = records.filter((r) => matchesMilestone(r, filterSpec.milestone));
@@ -1412,21 +1698,26 @@ export const getBiHealth = async (dbPool = pool) => {
   const checkedAt = new Date().toISOString();
   let connected = false;
   const tablesReady = {};
+  const historicalTablesReady = {};
   for (const tbl of REQUIRED_BI_TABLES) {
     tablesReady[tbl] = false;
+  }
+  for (const tbl of HISTORICAL_BI_TABLES) {
+    historicalTablesReady[tbl] = false;
   }
 
   try {
     await dbPool.query('SELECT 1 AS ok');
     connected = true;
 
-    const placeholders = REQUIRED_BI_TABLES.map(() => '?').join(', ');
+    const allCheckedTables = [...REQUIRED_BI_TABLES, ...HISTORICAL_BI_TABLES];
+    const placeholders = allCheckedTables.map(() => '?').join(', ');
     const [tableRows] = await dbPool.query(
       `SELECT TABLE_NAME AS table_name
        FROM information_schema.tables
        WHERE table_schema = DATABASE()
          AND TABLE_NAME IN (${placeholders})`,
-      [...REQUIRED_BI_TABLES]
+      allCheckedTables
     );
 
     const foundSet = new Set(
@@ -1435,11 +1726,16 @@ export const getBiHealth = async (dbPool = pool) => {
     for (const tbl of REQUIRED_BI_TABLES) {
       tablesReady[tbl] = foundSet.has(tbl);
     }
+    for (const tbl of HISTORICAL_BI_TABLES) {
+      historicalTablesReady[tbl] = foundSet.has(tbl);
+    }
   } catch {
     connected = false;
   }
 
   const allTablesReady = connected && REQUIRED_BI_TABLES.every((t) => tablesReady[t]);
+  const allHistoricalTablesReady =
+    connected && HISTORICAL_BI_TABLES.every((t) => historicalTablesReady[t]);
 
   return {
     status: allTablesReady ? 'ok' : 'degraded',
@@ -1450,7 +1746,9 @@ export const getBiHealth = async (dbPool = pool) => {
     database: {
       connected,
       allRequiredTablesReady: allTablesReady,
-      tablesReady
+      tablesReady,
+      allHistoricalTablesReady,
+      historicalTablesReady
     },
     limits: {
       defaultLimit: BI_DEFAULT_LIMIT,
@@ -1603,7 +1901,9 @@ export const getBiSummary = async (query = {}, dbPool = pool) => {
     },
     activation: {
       excludesInheritedMasterContent: true,
-      funnel: buildActivationFunnel(records)
+      historicalTablesConsolidated: true,
+      funnel: buildActivationFunnel(records),
+      lastRelevantActivityBreakdown: buildLastRelevantActivityBreakdown(records)
     },
     dreamhost: {
       operationsCount: allCohortOps.length,
@@ -1622,6 +1922,7 @@ export const getBiSummary = async (query = {}, dbPool = pool) => {
       registrationToFirstVerifiedDreamhost: computeTimingStats(dhVerifiedDays, 'days'),
       registrationToFirstPaidDreamhost: computeTimingStats(dhPaidHours, 'hours')
     },
+    dataCoverage: BI_DATA_COVERAGE,
     dataLimitations: BI_DATA_LIMITATIONS
   };
 };
@@ -1642,6 +1943,7 @@ export const getBiUsers = async (query = {}, dbPool = pool) => {
     'hasDreamhostOperation',
     null
   );
+  const milestone = parseEnumParam(query.milestone, ALLOWED_MILESTONE_FILTERS, 'milestone', null);
   const includeAdmins = parseBooleanParam(query.includeAdmins, 'includeAdmins', false);
   const pagination = parsePagination(query);
 
@@ -1651,18 +1953,19 @@ export const getBiUsers = async (query = {}, dbPool = pool) => {
     campaign,
     touchModel,
     consentStatus,
-    proSource,
     includeAdmins,
     hasDreamhostOperation
   });
 
-  // Si planStatus === 'all', paginación directa 100% SQL con COUNT(*) + LIMIT/OFFSET.
-  // Si planStatus es 'free' o 'pro', derivamos planTier consistentemente desde JSON plan_limits + user_subscriptions.
+  // Si no hay filtros derivados de tablas históricas (planStatus, proSource, milestone),
+  // paginamos directamente en SQL con COUNT(*) + LIMIT/OFFSET y solo cargamos histórico de la página.
+  // Si hay filtros derivados, consolidamos el cohorte completo con las mismas reglas que /summary y /activation.
   let totalItems = 0;
   let pageItems = [];
   let truncated = false;
+  const needsConsolidatedFilter = planStatus !== 'all' || Boolean(proSource) || Boolean(milestone);
 
-  if (planStatus === 'all') {
+  if (!needsConsolidatedFilter) {
     const [countRows] = await dbPool.query(
       `SELECT COUNT(*) AS total
        ${USER_BASE_FROM_JOINS}
@@ -1681,9 +1984,12 @@ export const getBiUsers = async (query = {}, dbPool = pool) => {
     );
 
     const userIds = rows.map((r) => Number(r.user_id));
-    const dreamhostByUser = await fetchDreamhostOpsByUserIds(dbPool, userIds);
+    const [dreamhostByUser, historicalInputs] = await Promise.all([
+      fetchDreamhostOpsByUserIds(dbPool, userIds),
+      fetchHistoricalCommercialInputs(dbPool, userIds)
+    ]);
     pageItems = rows.map((r) =>
-      mapUserRowToBiRecord(r, dreamhostByUser.get(Number(r.user_id)) || [])
+      mapUserRowToBiRecord(r, dreamhostByUser.get(Number(r.user_id)) || [], historicalInputs)
     );
   } else {
     const { records, truncated: isTrunc } = await fetchCohortRecords(dbPool, {
@@ -1693,6 +1999,7 @@ export const getBiUsers = async (query = {}, dbPool = pool) => {
       touchModel,
       consentStatus,
       proSource,
+      milestone,
       includeAdmins,
       hasDreamhostOperation,
       planStatus
@@ -1711,6 +2018,7 @@ export const getBiUsers = async (query = {}, dbPool = pool) => {
       generatedAt: new Date().toISOString(),
       truncated,
       piiExcluded: true,
+      historicalTablesConsolidated: true,
       filtersApplied: {
         from: dateWindow.from,
         to: dateWindow.to,
@@ -1719,6 +2027,7 @@ export const getBiUsers = async (query = {}, dbPool = pool) => {
         touchModel,
         planStatus,
         proSource,
+        milestone,
         consentStatus,
         hasDreamhostOperation,
         includeAdmins
@@ -1734,6 +2043,7 @@ export const getBiUsers = async (query = {}, dbPool = pool) => {
       hasNextPage: pagination.page < totalPages
     },
     users: pageItems,
+    dataCoverage: BI_DATA_COVERAGE,
     dataLimitations: BI_DATA_LIMITATIONS
   };
 };
@@ -1854,10 +2164,11 @@ export const getBiActivation = async (query = {}, dbPool = pool) => {
   const freeUsers = totalUsers - proUsers;
   const proActivationsCount = records.filter((r) => r.proActivation.hasProActivation).length;
   const thirtyDaysAgoMs = Date.now() - 30 * 86400000;
-  const activeLast30Days = records.filter((r) => {
+  const activeLast30DaysRecords = records.filter((r) => {
     const dt = toValidDate(r.commercialActivity.lastRelevantActivityAt);
     return dt && dt.getTime() >= thirtyDaysAgoMs;
-  }).length;
+  });
+  const activeLast30Days = activeLast30DaysRecords.length;
 
   const limitResMap = new Map();
   const supportChMap = new Map();
@@ -1922,6 +2233,7 @@ export const getBiActivation = async (query = {}, dbPool = pool) => {
       generatedAt: new Date().toISOString(),
       truncated,
       excludesInheritedMasterContent: true,
+      historicalTablesConsolidated: true,
       filtersApplied: {
         from: dateWindow.from,
         to: dateWindow.to,
@@ -1945,6 +2257,8 @@ export const getBiActivation = async (query = {}, dbPool = pool) => {
       proActivationDisclaimer: PRO_ACTIVATION_DISCLAIMER
     },
     funnel: buildActivationFunnel(records),
+    lastRelevantActivityBreakdown: buildLastRelevantActivityBreakdown(records),
+    activeLast30DaysActivityBreakdown: buildLastRelevantActivityBreakdown(activeLast30DaysRecords),
     freeLimitResources: Array.from(limitResMap.values()).sort(
       (a, b) => b.usersCount - a.usersCount
     ),
@@ -1968,6 +2282,7 @@ export const getBiActivation = async (query = {}, dbPool = pool) => {
       registrationToFreePlanLimit: computeTimingStats(freeLimitHours, 'hours'),
       registrationToProActivation: computeTimingStats(proHours, 'hours')
     },
+    dataCoverage: BI_DATA_COVERAGE,
     dataLimitations: BI_DATA_LIMITATIONS
   };
 };
