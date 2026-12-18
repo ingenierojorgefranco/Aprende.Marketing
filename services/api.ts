@@ -1,5 +1,6 @@
 
 import { LandingPage, Lead, GeneratedPageContent, Article, User, Project, PlanLimits, Course, Comment, CourseLesson, Plan, SystemLog, UserUsageStats, StrategyJSON, CRMContact, CRMActivity, DashboardNews, EmailSequence, EmailMessage, WhatsAppLaunch, SupportTicket, ProjectHook, ProjectCarousel, MasterStepVideo, UserAttribution, AdminUserAttributionResponse, UserCommercialActivity, AdminUserCommercialActivityResponse, UserCommercialTracking, AdminUserCommercialTrackingResponse, DreamhostOperation, DreamhostOperationPayload } from "../types";
+import { buildDreamhostGenericAffiliateLink, DREAMHOST_SOURCES } from "../shared/dreamhostAffiliateLink";
 import { MOCK_USER, MOCK_PROJECTS, MOCK_PAGES, MOCK_ARTICLES, MOCK_LEADS, MOCK_CREDENTIALS, MOCK_COURSES, MOCK_COMMENTS, MOCK_CRM_CONTACTS, MOCK_CRM_ACTIVITIES, MOCK_NEWS, MOCK_EMAIL_SEQUENCES, MOCK_EMAIL_MESSAGES, MOCK_MASTER_STRATEGY, MOCK_PROJECT_HOOKS } from "./mockData";
 import { ProjectMasterStrategy } from "./strategySchema";
 import { RegistrationAttributionPayload, consumeAttributionAfterRegistration, clearStoredAttribution } from "./attributionTracker";
@@ -2011,6 +2012,35 @@ export const api = {
         return {
             operation: (res?.operation as DreamhostOperation | null) ?? null,
             tracking: (res?.tracking as UserCommercialTracking | null) ?? null
+        };
+    },
+
+    getMyDreamhostHostingLink: async (): Promise<{
+        affiliateLink: string;
+        referralCode: string | null;
+        source: string;
+        whatsappPendingAssignment: boolean;
+        created: boolean;
+    }> => {
+        const genericFallback = buildDreamhostGenericAffiliateLink({ source: DREAMHOST_SOURCES.HOSTING_PAGE });
+        if (isMockMode) {
+            return {
+                affiliateLink: genericFallback,
+                referralCode: null,
+                source: DREAMHOST_SOURCES.HOSTING_PAGE,
+                whatsappPendingAssignment: true,
+                created: false
+            };
+        }
+        const res = await fetchWithFallback('/auth/me/dreamhost-link', {
+            headers: getAuthHeaders()
+        });
+        return {
+            affiliateLink: typeof res?.affiliateLink === 'string' && res.affiliateLink.trim() ? res.affiliateLink : genericFallback,
+            referralCode: typeof res?.referralCode === 'string' ? res.referralCode : null,
+            source: typeof res?.source === 'string' ? res.source : DREAMHOST_SOURCES.HOSTING_PAGE,
+            whatsappPendingAssignment: Boolean(res?.whatsappPendingAssignment),
+            created: Boolean(res?.created)
         };
     },
 

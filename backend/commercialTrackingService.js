@@ -4,6 +4,8 @@ import { getUserAttributionWithDiagnostic } from './attributionService.js';
 import { getUserCommercialActivity } from './commercialActivityService.js';
 import {
   DEFAULT_DREAMHOST_AFFILIATE_BASE_URL,
+  DEFAULT_DREAMHOST_HOSTING_GENERIC_URL,
+  DREAMHOST_SOURCES,
   DREAMHOST_FIXED_PARAMS,
   DREAMHOST_WHATSAPP_PARAM,
   DREAMHOST_OPAQUE_CODE_PARAM,
@@ -13,6 +15,7 @@ import {
   validateOpaqueReferralCode as sharedValidateOpaqueReferralCode,
   sanitizeWhatsappExternalId as sharedSanitizeWhatsappExternalId,
   resolveSafeDreamhostBaseUrl,
+  buildDreamhostGenericAffiliateLink,
   buildDreamhostAffiliateLink as sharedBuildDreamhostAffiliateLink,
   parseDreamhostTrackingParams
 } from '../shared/dreamhostAffiliateLink.js';
@@ -24,10 +27,10 @@ import {
  * 1. Relacionar cada operación de DreamHost con `users.id` y con el origen de adquisición (Fase 1A)
  *    y la activación PRO existente (Fase 1B) sin crear un CRM completo ni integrar APIs externas.
  * 2. Estructura oficial inalterable para nuevos enlaces DreamHost (centralizada en shared/dreamhostAffiliateLink.js):
- *    - offer_id=8, aff_id=3330, source=AprendeMark, url_id=146
+ *    - offer_id=8, aff_id=3330, source=AprendeMark (admin) | paginahosting (/hosting), url_id=146
  *    - aff_sub  = Identificador interno de WhatsApp (o el marcador informativo "asignar" si falta)
  *    - aff_sub2 = Código opaco de Aprende.Marketing (`amref_<12 hex>`). NUNCA se coloca en aff_sub.
- *    Sin correos ni teléfonos en parámetros publicitarios y sin modificar los enlaces comerciales públicos (`/hosting`).
+ *    Sin correos ni teléfonos en parámetros publicitarios.
  * 3. Conservar códigos rotados en `user_dreamhost_referral_codes` y compatibilidad histórica para conciliación
  *    (exigiendo revisión manual ante cualquier ambigüedad).
  * 4. Evitar transacciones duplicadas (`UNIQUE` en `external_transaction_id`) y prohibir contabilizar
@@ -37,11 +40,14 @@ import {
 
 export {
   DEFAULT_DREAMHOST_AFFILIATE_BASE_URL,
+  DEFAULT_DREAMHOST_HOSTING_GENERIC_URL,
+  DREAMHOST_SOURCES,
   DREAMHOST_FIXED_PARAMS,
   DREAMHOST_WHATSAPP_PARAM,
   DREAMHOST_OPAQUE_CODE_PARAM,
   DREAMHOST_WHATSAPP_PENDING_VALUE,
   DREAMHOST_LINK_COMPATIBILITY_NOTE,
+  buildDreamhostGenericAffiliateLink,
   parseDreamhostTrackingParams
 };
 
@@ -748,14 +754,19 @@ const isReferralCodeAlreadyUsedInHistory = async (candidate) => {
 };
 
 /**
- * Genera (de forma idempotente salvo `regenerate: true`) un código de referido opaco único
- * para el usuario y devuelve el enlace de afiliado DreamHost con aff_sub (WhatsApp o "asignar")
- * y aff_sub2 (código opaco).
+ * Genera (de forma idempotente y segura ante concurrencia, salvo `regenerate: true`) un código de referido
+ * opaco único para el usuario y devuelve el enlace de afiliado DreamHost con:
+ * - source   = contexto de generación (`AprendeMark` en admin o `paginahosting` en `/hosting`)
+ * - aff_sub  = identificador externo de WhatsApp (o "asignar" si no existe)
+ * - aff_sub2 = código opaco de Aprende.Marketing (NUNCA en aff_sub)
  *
  * Al rotar explícitamente (`regenerate: true`), conserva el código anterior en
  * `user_dreamhost_referral_codes` para poder conciliar compras provenientes de enlaces ya compartidos.
  */
-export const ensureUserDreamhostReferralLink = async (userId, { regenerate = false } = {}) => {
+export const ensureUserDreamhostReferralLink = async (
+  userId,
+  { regenerate = false, source = DREAMHOST_SOURCES.ADMIN } = {}
+) => {
   const uid = await assertUserExists(userId);
 
   const [existingRows] = await pool.query(
@@ -770,9 +781,13 @@ export const ensureUserDreamhostReferralLink = async (userId, { regenerate = fal
     await recordReferralCodeHistorySafe(uid, existingCode, { isActive: true, retiredAt: null });
     return {
       referralCode: existingCode,
+      whatsappExternalId,
+      whatsappPendingAssignment: !whatsappExternalId,
+      source,
       affiliateLink: buildDreamhostAffiliateLink({
         referralCode: existingCode,
-        whatsappExternalId
+        whatsappExternalId,
+        source
       }),
       created: false,
       previousReferralCode: null
@@ -788,24 +803,49 @@ export const ensureUserDreamhostReferralLink = async (userId, { regenerate = fal
   }
 
   // Reintentar hasta 5 veces en el caso remoto de colisión aleatoria (perfil activo o historial)
-  let newCode = null;
+  let persistedCode = null;
+  let persistedWhatsappId = whatsappExternalId;
+  let wasCreated = false;
+
   for (let attempt = 0; attempt < 5; attempt++) {
     const candidate = generateOpaqueReferralCode();
     if (await isReferralCodeAlreadyUsedInHistory(candidate)) {
       continue;
     }
     try {
-      await pool.query(
-        `INSERT INTO user_commercial_profiles (user_id, dreamhost_referral_code, dreamhost_referral_created_at)
-         VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE
-           dreamhost_referral_code = VALUES(dreamhost_referral_code),
-           dreamhost_referral_created_at = VALUES(dreamhost_referral_created_at),
-           updated_at = NOW()`,
-        [uid, candidate, nowSql]
-      );
-      await recordReferralCodeHistorySafe(uid, candidate, { isActive: true, retiredAt: null });
-      newCode = candidate;
+      if (regenerate) {
+        await pool.query(
+          `INSERT INTO user_commercial_profiles (user_id, dreamhost_referral_code, dreamhost_referral_created_at)
+           VALUES (?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             dreamhost_referral_code = VALUES(dreamhost_referral_code),
+             dreamhost_referral_created_at = VALUES(dreamhost_referral_created_at),
+             updated_at = NOW()`,
+          [uid, candidate, nowSql]
+        );
+        persistedCode = candidate;
+        wasCreated = true;
+      } else {
+        // Idempotencia atómica ante peticiones concurrentes (ej: recargas o doble render en /hosting)
+        await pool.query(
+          `INSERT INTO user_commercial_profiles (user_id, dreamhost_referral_code, dreamhost_referral_created_at)
+           VALUES (?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             dreamhost_referral_code = COALESCE(dreamhost_referral_code, VALUES(dreamhost_referral_code)),
+             dreamhost_referral_created_at = COALESCE(dreamhost_referral_created_at, VALUES(dreamhost_referral_created_at)),
+             updated_at = NOW()`,
+          [uid, candidate, nowSql]
+        );
+        const [reloaded] = await pool.query(
+          'SELECT dreamhost_referral_code, whatsapp_external_id FROM user_commercial_profiles WHERE user_id = ? LIMIT 1',
+          [uid]
+        );
+        persistedCode = reloaded?.[0]?.dreamhost_referral_code || candidate;
+        persistedWhatsappId = reloaded?.[0]?.whatsapp_external_id ?? whatsappExternalId;
+        wasCreated = persistedCode === candidate;
+      }
+
+      await recordReferralCodeHistorySafe(uid, persistedCode, { isActive: true, retiredAt: null });
       break;
     } catch (err) {
       if (err?.code === 'ER_DUP_ENTRY' || err?.errno === 1062) {
@@ -815,7 +855,7 @@ export const ensureUserDreamhostReferralLink = async (userId, { regenerate = fal
     }
   }
 
-  if (!newCode) {
+  if (!persistedCode) {
     throw new CommercialTrackingError(
       'No se pudo generar un código opaco único. Intenta de nuevo.',
       500,
@@ -824,13 +864,36 @@ export const ensureUserDreamhostReferralLink = async (userId, { regenerate = fal
   }
 
   return {
-    referralCode: newCode,
+    referralCode: persistedCode,
+    whatsappExternalId: persistedWhatsappId,
+    whatsappPendingAssignment: !persistedWhatsappId,
+    source,
     affiliateLink: buildDreamhostAffiliateLink({
-      referralCode: newCode,
-      whatsappExternalId
+      referralCode: persistedCode,
+      whatsappExternalId: persistedWhatsappId,
+      source
     }),
-    created: true,
+    created: wasCreated,
     previousReferralCode: regenerate ? existingCode : null
+  };
+};
+
+/**
+ * Obtiene o genera automáticamente (de forma idempotente) el enlace personalizado de DreamHost
+ * para un usuario autenticado que visita `/hosting` (`source=paginahosting`).
+ * No expone datos sensibles ni modifica suscripciones PRO.
+ */
+export const getAuthenticatedUserHostingDreamhostLink = async (userId) => {
+  const result = await ensureUserDreamhostReferralLink(userId, {
+    regenerate: false,
+    source: DREAMHOST_SOURCES.HOSTING_PAGE
+  });
+  return {
+    affiliateLink: result.affiliateLink,
+    referralCode: result.referralCode,
+    source: DREAMHOST_SOURCES.HOSTING_PAGE,
+    whatsappPendingAssignment: result.whatsappPendingAssignment,
+    created: result.created
   };
 };
 

@@ -23,6 +23,7 @@ import hookRoutes from './routes/hookRoutes.js';
 import carouselRoutes from './routes/carouselRoutes.js';
 import masterStepVideoRoutes from './routes/masterStepVideoRoutes.js';
 import uploadRoutes from "./routes/uploadRoutes.js";
+import biRoutes from './routes/biRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -101,6 +102,7 @@ app.use('/api/hooks', hookRoutes);
 app.use('/api/carousels', carouselRoutes);
 app.use('/api/master-step-videos', masterStepVideoRoutes);
 app.use('/api/upload', uploadRoutes);
+app.use('/api/bi/v1', biRoutes);
 
 // ======================================================
 //  REDIRECCIONES DIRECTAS EN SERVIDOR

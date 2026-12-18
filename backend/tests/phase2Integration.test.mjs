@@ -45,12 +45,14 @@ test('Integración MySQL real Fase 2 (WhatsApp, enlace opaco DreamHost, operacio
   const { default: initDb } = await import('../initDb.js');
   const { JWT_SECRET, JWT_ALGORITHM } = await import('../jwtConfig.js');
   const { default: adminRoutes } = await import('../routes/adminRoutes.js');
+  const { router: authRoutes } = await import('../routes/authRoutes.js');
 
   await initDb();
 
   const app = express();
   app.use(express.json());
   app.use('/api/admin', adminRoutes);
+  app.use('/api/auth', authRoutes);
 
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -93,23 +95,39 @@ test('Integración MySQL real Fase 2 (WhatsApp, enlace opaco DreamHost, operacio
       { expiresIn: '1h', algorithm: JWT_ALGORITHM }
     );
 
+    const userToken = jwt.sign(
+      { id: userId, email: `user.${suffix}@example.test`, role: 'user' },
+      JWT_SECRET,
+      { expiresIn: '1h', algorithm: JWT_ALGORITHM }
+    );
+
     const waId = `wa_${Math.floor(1000 + Math.random() * 8999)}`;
 
-    // 1. Generar enlace sin WhatsApp -> aff_sub=asignar y aff_sub2=amref_*
+    // 1. Usuario autenticado visita /hosting sin código previo ni WhatsApp -> genera código automático con source=paginahosting
+    const hostingFirst = await reqJson('/api/auth/me/dreamhost-link', { token: userToken });
+    assert.equal(hostingFirst.status, 200);
+    assert.match(hostingFirst.json.referralCode, /^amref_[a-f0-9]{12}$/);
+    const opaqueCode = hostingFirst.json.referralCode;
+    assert.equal(
+      hostingFirst.json.affiliateLink,
+      `https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting&url_id=146&aff_sub=asignar&aff_sub2=${opaqueCode}`
+    );
+
+    // 2. Admin consulta enlace del mismo usuario -> idéntico código opaco con source=AprendeMark
     const linkBeforeWa = await reqJson(`/api/admin/users/${userId}/commercial-tracking/referral-link`, {
       method: 'POST',
       token: adminToken,
       body: {}
     });
     assert.equal(linkBeforeWa.status, 200);
-    assert.match(linkBeforeWa.json.referralCode, /^amref_[a-f0-9]{12}$/);
-    const opaqueCode = linkBeforeWa.json.referralCode;
+    assert.equal(linkBeforeWa.json.created, false);
+    assert.equal(linkBeforeWa.json.referralCode, opaqueCode);
     assert.equal(
       linkBeforeWa.json.affiliateLink,
       `https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=AprendeMark&url_id=146&aff_sub=asignar&aff_sub2=${opaqueCode}`
     );
 
-    // 2. Asignar identificador externo de WhatsApp -> actualiza aff_sub conservando aff_sub2 intacto
+    // 3. Asignar identificador externo de WhatsApp -> actualiza aff_sub en admin y /hosting conservando aff_sub2 intacto
     const contactRes = await reqJson(`/api/admin/users/${userId}/commercial-tracking/contact`, {
       method: 'PUT',
       token: adminToken,
@@ -120,6 +138,13 @@ test('Integración MySQL real Fase 2 (WhatsApp, enlace opaco DreamHost, operacio
     assert.equal(
       contactRes.json.tracking.profile.affiliateLink,
       `https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=AprendeMark&url_id=146&aff_sub=${waId}&aff_sub2=${opaqueCode}`
+    );
+
+    const hostingAfterWa = await reqJson('/api/auth/me/dreamhost-link', { token: userToken });
+    assert.equal(hostingAfterWa.status, 200);
+    assert.equal(
+      hostingAfterWa.json.affiliateLink,
+      `https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting&url_id=146&aff_sub=${waId}&aff_sub2=${opaqueCode}`
     );
 
     const txId = `DH-${suffix}`;

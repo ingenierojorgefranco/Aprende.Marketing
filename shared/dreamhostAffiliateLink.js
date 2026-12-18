@@ -12,22 +12,30 @@
 export const DREAMHOST_AFFILIATE_ORIGIN = 'https://click.dreamhost.com';
 export const DREAMHOST_AFFILIATE_PATH = '/aff_c';
 
+export const DREAMHOST_SOURCES = Object.freeze({
+  ADMIN: 'AprendeMark',
+  HOSTING_PAGE: 'paginahosting'
+});
+
 export const DREAMHOST_FIXED_PARAMS = Object.freeze({
   offer_id: '8',
   aff_id: '3330',
-  source: 'AprendeMark',
+  source: DREAMHOST_SOURCES.ADMIN,
   url_id: '146'
 });
 
 export const DEFAULT_DREAMHOST_AFFILIATE_BASE_URL =
   'https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=AprendeMark&url_id=146';
 
+export const DEFAULT_DREAMHOST_HOSTING_GENERIC_URL =
+  'https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting&url_id=146';
+
 export const DREAMHOST_WHATSAPP_PARAM = 'aff_sub';
 export const DREAMHOST_OPAQUE_CODE_PARAM = 'aff_sub2';
 export const DREAMHOST_WHATSAPP_PENDING_VALUE = 'asignar';
 
 export const DREAMHOST_LINK_COMPATIBILITY_NOTE =
-  'Estructura oficial: aff_sub=identificador externo de WhatsApp (o "asignar" si está pendiente) y aff_sub2=código opaco de Aprende.Marketing. Sin correos ni teléfonos en parámetros publicitarios. Los enlaces comerciales públicos (/hosting) permanecen sin cambios.';
+  'Estructura oficial: aff_sub=identificador externo de WhatsApp (o "asignar" si está pendiente) y aff_sub2=código opaco de Aprende.Marketing. Sin correos ni teléfonos en parámetros publicitarios. El panel administrativo utiliza source=AprendeMark y /hosting utiliza source=paginahosting (ambos comparten el mismo código opaco y url_id=146).';
 
 export const OPAQUE_REFERRAL_REGEX = /^amref_[a-f0-9]{12}$/;
 const CUSTOM_SAFE_REFERRAL_REGEX = /^[a-zA-Z0-9_-]{6,40}$/;
@@ -153,9 +161,23 @@ export const sanitizeWhatsappExternalId = (rawVal) => {
 };
 
 /**
- * Resuelve de forma segura una URL base de DreamHost preservando offer_id, aff_id, source y url_id.
+ * Sanitiza el parámetro `source` según el contexto de generación (ej: AprendeMark o paginahosting).
  */
-export const resolveSafeDreamhostBaseUrl = (configuredBaseUrl = null) => {
+export const sanitizeDreamhostSource = (rawSource) => {
+  if (rawSource === undefined || rawSource === null) return null;
+  const clean = String(rawSource).replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (!clean) return null;
+  if (!/^[a-zA-Z0-9_-]{2,40}$/.test(clean)) {
+    throw makeValidationError('El parámetro source de DreamHost contiene caracteres no permitidos.', 'INVALID_SOURCE');
+  }
+  return clean;
+};
+
+/**
+ * Resuelve de forma segura una URL base de DreamHost preservando offer_id, aff_id, source y url_id.
+ * Si se indica `sourceOverride`, actualiza únicamente `source` según el contexto (admin vs /hosting).
+ */
+export const resolveSafeDreamhostBaseUrl = (configuredBaseUrl = null, sourceOverride = null) => {
   let sourceUrl = null;
   if (typeof configuredBaseUrl === 'string' && configuredBaseUrl.trim()) {
     try {
@@ -170,9 +192,14 @@ export const resolveSafeDreamhostBaseUrl = (configuredBaseUrl = null) => {
 
   const base = sourceUrl || new URL(DEFAULT_DREAMHOST_AFFILIATE_BASE_URL);
   const canonical = new URL(`${base.origin}${base.pathname}`);
+  const safeSourceOverride = sanitizeDreamhostSource(sourceOverride);
 
   // Preservar en orden determinista offer_id, aff_id, source, url_id
   for (const [key, defaultVal] of Object.entries(DREAMHOST_FIXED_PARAMS)) {
+    if (key === 'source' && safeSourceOverride) {
+      canonical.searchParams.set(key, safeSourceOverride);
+      continue;
+    }
     const val = base.searchParams.get(key);
     canonical.searchParams.set(key, val && val.trim() ? val.trim() : defaultVal);
   }
@@ -193,13 +220,25 @@ export const resolveSafeDreamhostBaseUrl = (configuredBaseUrl = null) => {
 };
 
 /**
+ * Construye el enlace genérico seguro de DreamHost (sin identificadores de usuario ni PII)
+ * para visitantes no autenticados o como fallback si falla la carga personalizada.
+ */
+export const buildDreamhostGenericAffiliateLink = ({
+  source = DREAMHOST_SOURCES.HOSTING_PAGE,
+  baseUrl = null
+} = {}) => {
+  const url = resolveSafeDreamhostBaseUrl(baseUrl, source);
+  return url.toString();
+};
+
+/**
  * Construye el enlace oficial personalizado de DreamHost.
  *
- * Acepta un objeto `{ referralCode, whatsappExternalId, baseUrl }` o argumentos posicionales
+ * Acepta un objeto `{ referralCode, whatsappExternalId, source, baseUrl }` o argumentos posicionales
  * `(referralCode, whatsappExternalId, baseUrl)`.
  *
  * Garantiza SIEMPRE:
- * - offer_id=8, aff_id=3330, source=AprendeMark, url_id=146 (preservados).
+ * - offer_id=8, aff_id=3330, source (AprendeMark o paginahosting según contexto), url_id=146.
  * - aff_sub  = whatsappExternalId sanitizado o "asignar" si no existe.
  * - aff_sub2 = referralCode opaco de Aprende.Marketing (NUNCA en aff_sub).
  */
@@ -210,6 +249,7 @@ export const buildDreamhostAffiliateLink = (input, positionalWhatsappId = null, 
       : {
           referralCode: input,
           whatsappExternalId: positionalWhatsappId,
+          source: null,
           baseUrl: positionalBaseUrl
         };
 
@@ -217,7 +257,7 @@ export const buildDreamhostAffiliateLink = (input, positionalWhatsappId = null, 
   const safeWhatsappId = sanitizeWhatsappExternalId(opts.whatsappExternalId);
   const affSubValue = safeWhatsappId || DREAMHOST_WHATSAPP_PENDING_VALUE;
 
-  const url = resolveSafeDreamhostBaseUrl(opts.baseUrl);
+  const url = resolveSafeDreamhostBaseUrl(opts.baseUrl, opts.source ?? null);
   url.searchParams.set(DREAMHOST_WHATSAPP_PARAM, affSubValue);
   url.searchParams.set(DREAMHOST_OPAQUE_CODE_PARAM, safeCode);
 

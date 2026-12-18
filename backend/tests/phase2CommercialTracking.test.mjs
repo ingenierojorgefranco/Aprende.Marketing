@@ -15,18 +15,22 @@ const { JWT_SECRET, JWT_ALGORITHM } = await import('../jwtConfig.js');
 const sharedLink = await import('../../shared/dreamhostAffiliateLink.js');
 const {
   DEFAULT_DREAMHOST_AFFILIATE_BASE_URL,
+  DEFAULT_DREAMHOST_HOSTING_GENERIC_URL,
+  DREAMHOST_SOURCES,
   DREAMHOST_WHATSAPP_PARAM,
   DREAMHOST_OPAQUE_CODE_PARAM,
   DREAMHOST_WHATSAPP_PENDING_VALUE,
   generateOpaqueReferralCode,
   validateOpaqueReferralCode,
   sanitizeWhatsappExternalId,
+  buildDreamhostGenericAffiliateLink,
   buildDreamhostAffiliateLink,
   parseDreamhostTrackingParams,
   resolveDreamhostUserForReconciliation,
   computeOperationsFinancialSummary
 } = await import('../commercialTrackingService.js');
 const { default: adminRoutes } = await import('../routes/adminRoutes.js');
+const { router: authRoutes } = await import('../routes/authRoutes.js');
 
 // ============================================================================
 // Mock en memoria de MySQL (100% aislado de producción)
@@ -72,6 +76,18 @@ const mockDb = {
       createdsurvey_at: null,
       subscription_status: 'active',
       plan_limits: JSON.stringify({ planName: 'pro', planSlug: 'pro' })
+    },
+    {
+      id: 12,
+      name: 'Visitante Autenticado Hosting',
+      email: 'hosting.user@aprende.test',
+      role: 'user',
+      is_active: 1,
+      created_at: '2026-06-01 09:00:00',
+      last_login_at: '2026-06-02 10:00:00',
+      createdsurvey_at: null,
+      subscription_status: 'active',
+      plan_limits: JSON.stringify({ planName: 'starter', planSlug: 'starter' })
     }
   ],
   attributions: new Map([
@@ -296,6 +312,7 @@ pool.query = async (sql, params = []) => {
   // UPSERT user_commercial_profiles (DreamHost referral code)
   if (/^INSERT INTO user_commercial_profiles \(user_id, dreamhost_referral_code, dreamhost_referral_created_at\)/i.test(normalized)) {
     const [uid, code, createdAt] = params;
+    const isCoalesce = /COALESCE\(dreamhost_referral_code/i.test(normalized);
     const collision = Array.from(mockDb.profiles.values()).find(
       (p) => p.dreamhost_referral_code === code && String(p.user_id) !== String(uid)
     );
@@ -316,8 +333,13 @@ pool.query = async (sql, params = []) => {
       created_at: nowSql,
       updated_at: nowSql
     };
-    existing.dreamhost_referral_code = code;
-    existing.dreamhost_referral_created_at = createdAt;
+    if (isCoalesce) {
+      existing.dreamhost_referral_code = existing.dreamhost_referral_code || code;
+      existing.dreamhost_referral_created_at = existing.dreamhost_referral_created_at || createdAt;
+    } else {
+      existing.dreamhost_referral_code = code;
+      existing.dreamhost_referral_created_at = createdAt;
+    }
     existing.updated_at = nowSql;
     mockDb.profiles.set(String(uid), existing);
     return [{ affectedRows: 1 }];
@@ -437,6 +459,7 @@ pool.query = async (sql, params = []) => {
 const app = express();
 app.use(express.json());
 app.use('/api/admin', adminRoutes);
+app.use('/api/auth', authRoutes);
 
 let server;
 let baseUrl;
@@ -806,13 +829,117 @@ test('Compatibilidad histórica: distingue formato v2, legacy WhatsApp-only, leg
 });
 
 // ============================================================================
-// 5. Garantía de integridad de enlaces públicos (/hosting intacto) y sin usos legacy en Fase 2
+// 5. Integración /hosting: enlace automático autenticado, idempotencia,
+//    sincronización con admin y enlace genérico seguro para visitantes
 // ============================================================================
-test('Enlace comercial público (/hosting) permanece sin cambios y ningún archivo de Fase 2 coloca código opaco en aff_sub', async () => {
+test('Página /hosting genera enlace automático idempotente (source=paginahosting), se sincroniza con admin y protege visitantes anónimos', async () => {
+  const adminToken = makeToken(mockDb.users[0]);
+  const hostingUserToken = makeToken(mockDb.users[3]); // user #12
+
+  // 5.1 Visitante no autenticado: endpoint devuelve 401 y el enlace genérico seguro NO inventa IDs ni expone PII
+  const unauthHosting = await reqJson('/api/auth/me/dreamhost-link?email=externo@gmail.com');
+  assert.equal(unauthHosting.status, 401);
+
+  const genericLink = buildDreamhostGenericAffiliateLink({ source: DREAMHOST_SOURCES.HOSTING_PAGE });
+  assert.equal(genericLink, DEFAULT_DREAMHOST_HOSTING_GENERIC_URL);
+  assert.equal(
+    genericLink,
+    'https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting&url_id=146'
+  );
+  const genericParsed = new URL(genericLink);
+  assert.equal(genericParsed.searchParams.get('aff_sub'), null);
+  assert.equal(genericParsed.searchParams.get('aff_sub2'), null);
+
+  // 5.2 Usuario autenticado sin código previo ni WhatsApp accede a /hosting -> genera automáticamente código opaco
+  // Incluso si hay ?email= en la URL, se ignora y nunca aparece en el enlace
+  const firstVisit = await reqJson('/api/auth/me/dreamhost-link?email=suplantado@gmail.com', {
+    token: hostingUserToken
+  });
+  assert.equal(firstVisit.status, 200);
+  assert.equal(firstVisit.json.created, true);
+  assert.equal(firstVisit.json.source, 'paginahosting');
+  assert.equal(firstVisit.json.whatsappPendingAssignment, true);
+  const autoCode = firstVisit.json.referralCode;
+  assert.match(autoCode, /^amref_[a-f0-9]{12}$/);
+  assert.equal(
+    firstVisit.json.affiliateLink,
+    `https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting&url_id=146&aff_sub=asignar&aff_sub2=${autoCode}`
+  );
+  assert.doesNotMatch(firstVisit.json.affiliateLink, /hosting\.user@aprende\.test|suplantado@gmail\.com/i);
+
+  // 5.3 Recarga secuencial y concurrente -> 100% idempotente (nunca genera un código distinto)
+  const [reload1, reload2] = await Promise.all([
+    reqJson('/api/auth/me/dreamhost-link', { token: hostingUserToken }),
+    reqJson('/api/auth/me/dreamhost-link', { token: hostingUserToken })
+  ]);
+  assert.equal(reload1.status, 200);
+  assert.equal(reload2.status, 200);
+  assert.equal(reload1.json.referralCode, autoCode);
+  assert.equal(reload2.json.referralCode, autoCode);
+  assert.equal(reload1.json.created, false);
+  assert.equal(reload1.json.affiliateLink, firstVisit.json.affiliateLink);
+
+  // 5.4 Compatibilidad con panel administrativo: mismo código opaco, solo difiere source (AprendeMark vs paginahosting)
+  const adminView = await reqJson('/api/admin/users/12/commercial-tracking', { token: adminToken });
+  assert.equal(adminView.status, 200);
+  assert.equal(adminView.json.tracking.profile.referralCode, autoCode);
+  assert.equal(
+    adminView.json.tracking.profile.affiliateLink,
+    `https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=AprendeMark&url_id=146&aff_sub=asignar&aff_sub2=${autoCode}`
+  );
+
+  // 5.5 Al asignar WhatsApp (319) en admin, tanto el enlace administrativo como el de /hosting se actualizan automáticamente
+  const assignWa = await reqJson('/api/admin/users/12/commercial-tracking/contact', {
+    method: 'PUT',
+    token: adminToken,
+    body: { whatsappExternalId: '319' }
+  });
+  assert.equal(assignWa.status, 200);
+  assert.equal(
+    assignWa.json.tracking.profile.affiliateLink,
+    `https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=AprendeMark&url_id=146&aff_sub=319&aff_sub2=${autoCode}`
+  );
+
+  const hostingAfterWa = await reqJson('/api/auth/me/dreamhost-link', { token: hostingUserToken });
+  assert.equal(hostingAfterWa.status, 200);
+  assert.equal(hostingAfterWa.json.referralCode, autoCode);
+  assert.equal(hostingAfterWa.json.whatsappPendingAssignment, false);
+  assert.equal(
+    hostingAfterWa.json.affiliateLink,
+    `https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting&url_id=146&aff_sub=319&aff_sub2=${autoCode}`
+  );
+
+  // 5.6 Al eliminar WhatsApp en admin, ambos vuelven a aff_sub=asignar manteniendo aff_sub2 intacto
+  await reqJson('/api/admin/users/12/commercial-tracking/contact', {
+    method: 'PUT',
+    token: adminToken,
+    body: { whatsappExternalId: null }
+  });
+  const hostingAfterClear = await reqJson('/api/auth/me/dreamhost-link', { token: hostingUserToken });
+  assert.equal(hostingAfterClear.status, 200);
+  assert.equal(
+    hostingAfterClear.json.affiliateLink,
+    `https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting&url_id=146&aff_sub=asignar&aff_sub2=${autoCode}`
+  );
+
+  // 5.7 Verificación estática de HostingOfferPage.tsx y UserCommercialTrackingPanel.tsx
   const hostingPage = await fs.readFile(path.resolve(process.cwd(), 'components/HostingOfferPage.tsx'), 'utf8');
   assert.ok(
-    hostingPage.includes('https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting'),
-    'HostingOfferPage.tsx no debe ser modificado'
+    hostingPage.includes('shared/dreamhostAffiliateLink'),
+    'HostingOfferPage.tsx debe reutilizar shared/dreamhostAffiliateLink'
+  );
+  assert.ok(
+    hostingPage.includes('getMyDreamhostHostingLink'),
+    'HostingOfferPage.tsx debe obtener el enlace personalizado desde el backend autenticado'
+  );
+  assert.ok(
+    hostingPage.includes('GENERIC_DREAMHOST_HOSTING_URL'),
+    'HostingOfferPage.tsx debe conservar fallback seguro al enlace genérico'
+  );
+  assert.doesNotMatch(
+    hostingPage,
+    /URLSearchParams|params\.get\(['"]email['"]\)|aff_sub=\$\{encodedEmail\}/,
+    'HostingOfferPage.tsx NO debe leer correos desde parámetros URL ni colocar correos en aff_sub'
   );
 
   const panelCode = await fs.readFile(

@@ -17,6 +17,11 @@ import {
   recordFreePlanLimitIfApplicable,
   ALLOWED_CLIENT_EVENTS
 } from '../commercialActivityService.js';
+import {
+  getAuthenticatedUserHostingDreamhostLink,
+  buildDreamhostGenericAffiliateLink,
+  DREAMHOST_SOURCES
+} from '../commercialTrackingService.js';
 
 const router = express.Router();
 
@@ -618,6 +623,21 @@ router.post('/me/commercial-event', authMiddleware, async (req, res) => {
   } catch (error) {
     console.warn(`[CommercialActivity] Client event failed for user_id=${req.user?.id}: code=${error?.code || 'UNKNOWN'}`);
     return res.status(200).json({ ok: false, recorded: false });
+  }
+});
+
+// Fase 2: Enlace personalizado de DreamHost para usuario autenticado en /hosting (source=paginahosting)
+// Identifica al usuario exclusivamente mediante su sesión autenticada (req.user.id), nunca por parámetros URL.
+router.get('/me/dreamhost-link', authMiddleware, async (req, res) => {
+  try {
+    const result = await getAuthenticatedUserHostingDreamhostLink(req.user.id);
+    return res.json(result);
+  } catch (error) {
+    console.warn(`[CommercialTracking] Failed to resolve /hosting DreamHost link for user_id=${req.user?.id}: code=${error?.code || 'UNKNOWN'}`);
+    return res.status(500).json({
+      error: 'No se pudo obtener el enlace personalizado de DreamHost',
+      fallbackLink: buildDreamhostGenericAffiliateLink({ source: DREAMHOST_SOURCES.HOSTING_PAGE })
+    });
   }
 });
 

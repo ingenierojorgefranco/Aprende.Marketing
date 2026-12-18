@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   ArrowLeft,
@@ -12,14 +12,30 @@ import {
   HelpCircle,
 } from 'lucide-react';
 import { User } from '../types';
+import { api } from '../services/api';
 import { trackPersonalizedSupportAccess } from '../services/commercialActivityTracker';
+import {
+  buildDreamhostGenericAffiliateLink,
+  DREAMHOST_SOURCES,
+} from '../shared/dreamhostAffiliateLink';
 
 interface HostingOfferPageProps {
   user: User | null;
 }
 
-const DREAMHOST_BASE_URL =
-  'https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting';
+const GENERIC_DREAMHOST_HOSTING_URL = buildDreamhostGenericAffiliateLink({
+  source: DREAMHOST_SOURCES.HOSTING_PAGE,
+});
+
+const isSafeDreamhostLink = (candidate: unknown): candidate is string => {
+  if (typeof candidate !== 'string' || !candidate.trim() || candidate.includes('@')) return false;
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === 'https:' && parsed.hostname.endsWith('dreamhost.com');
+  } catch {
+    return false;
+  }
+};
 
 const SUPPORT_WHATSAPP_NUMBER = '34641941902';
 
@@ -43,8 +59,8 @@ const BENEFITS: string[] = [
 
 export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
   const navigate = useNavigate();
-  const location = useLocation();
   const [isHowToBuyOpen, setIsHowToBuyOpen] = useState(false);
+  const [personalizedHostingUrl, setPersonalizedHostingUrl] = useState<string | null>(null);
 
   const firstName = useMemo(() => {
     const raw = user?.name?.trim();
@@ -52,30 +68,54 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
     return raw.split(/\s+/)[0];
   }, [user?.name]);
 
-  const affiliateEmail = useMemo(() => {
-    if (user?.email?.trim()) return user.email.trim();
-    const params = new URLSearchParams(location.search);
-    return params.get('email')?.trim() || '';
-  }, [user?.email, location.search]);
+  // Identifica la cuenta únicamente a partir de la sesión autenticada (nunca por parámetros URL)
+  const accountEmail = useMemo(() => {
+    return user?.email?.trim() || '';
+  }, [user?.email]);
 
-  const hostingUrl = useMemo(() => {
-    if (!affiliateEmail) return DREAMHOST_BASE_URL;
-    const encodedEmail = encodeURIComponent(affiliateEmail).replace(/%40/g, '@');
-    return `${DREAMHOST_BASE_URL}&aff_sub=${encodedEmail}`;
-  }, [affiliateEmail]);
+  useEffect(() => {
+    if (!user?.id) {
+      setPersonalizedHostingUrl(null);
+      return;
+    }
+
+    let cancelled = false;
+    api
+      .getMyDreamhostHostingLink()
+      .then((res) => {
+        if (cancelled) return;
+        if (isSafeDreamhostLink(res?.affiliateLink)) {
+          setPersonalizedHostingUrl(res.affiliateLink);
+        } else {
+          setPersonalizedHostingUrl(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          // Fallback seguro al enlace genérico si falla la recuperación personalizada
+          setPersonalizedHostingUrl(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  const hostingUrl = personalizedHostingUrl || GENERIC_DREAMHOST_HOSTING_URL;
 
   const helpWhatsappUrl = useMemo(() => {
     const userLabel = firstName || 'miembro de Aprende.Marketing';
-    const emailPart = affiliateEmail ? ` (${affiliateEmail})` : '';
+    const emailPart = accountEmail ? ` (${accountEmail})` : '';
     const text = `Hola, soy ${userLabel}${emailPart}. Estoy viendo el beneficio de DreamHost para obtener mis 12 meses de Plan PRO + sesión 1-a-1 y tengo una duda para completar la compra. ¿Me ayudas?`;
     return `https://wa.me/${SUPPORT_WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
-  }, [firstName, affiliateEmail]);
+  }, [firstName, accountEmail]);
 
   const activateWhatsappUrl = useMemo(() => {
-    const emailPart = affiliateEmail || '(escribe aquí tu correo de cuenta)';
+    const emailPart = accountEmail || '(escribe aquí tu correo de cuenta)';
     const text = `¡Hola! Ya compré mi plan de hosting en DreamHost con el enlace oficial de Aprende.Marketing. Mi correo de cuenta es: ${emailPart}. Te envío mi comprobante para activar mis 12 meses de Plan PRO y agendar nuestra sesión 1-a-1.`;
     return `https://wa.me/${SUPPORT_WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
-  }, [affiliateEmail]);
+  }, [accountEmail]);
 
   useEffect(() => {
     document.title = '¡Hagamos realidad tu negocio digital! | Aprende.Marketing';
@@ -460,9 +500,9 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
               <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
                 Envíame una captura de tu comprobante por WhatsApp para activar hoy mismo tus{' '}
                 <strong className="text-white">12 meses de Plan PRO</strong>
-                {affiliateEmail ? (
+                {accountEmail ? (
                   <>
-                    {' '}en tu cuenta (<span className="text-emerald-300 font-medium">{affiliateEmail}</span>)
+                    {' '}en tu cuenta (<span className="text-emerald-300 font-medium">{accountEmail}</span>)
                   </>
                 ) : null}{' '}
                 y agendar nuestra sesión personalizada 1-a-1.
