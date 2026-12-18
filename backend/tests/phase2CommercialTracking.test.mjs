@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 // Configurar entorno seguro de pruebas antes de cargar módulos
 process.env.NODE_ENV = 'test';
@@ -10,11 +12,18 @@ const { default: express } = await import('express');
 const { default: jwt } = await import('jsonwebtoken');
 const { default: pool } = await import('../db.js');
 const { JWT_SECRET, JWT_ALGORITHM } = await import('../jwtConfig.js');
+const sharedLink = await import('../../shared/dreamhostAffiliateLink.js');
 const {
   DEFAULT_DREAMHOST_AFFILIATE_BASE_URL,
+  DREAMHOST_WHATSAPP_PARAM,
+  DREAMHOST_OPAQUE_CODE_PARAM,
+  DREAMHOST_WHATSAPP_PENDING_VALUE,
   generateOpaqueReferralCode,
   validateOpaqueReferralCode,
+  sanitizeWhatsappExternalId,
   buildDreamhostAffiliateLink,
+  parseDreamhostTrackingParams,
+  resolveDreamhostUserForReconciliation,
   computeOperationsFinancialSummary
 } = await import('../commercialTrackingService.js');
 const { default: adminRoutes } = await import('../routes/adminRoutes.js');
@@ -24,6 +33,7 @@ const { default: adminRoutes } = await import('../routes/adminRoutes.js');
 // ============================================================================
 const mockDb = {
   nextOpId: 100,
+  nextHistoryId: 1,
   subscriptionMutations: 0,
   planLimitMutations: 0,
   users: [
@@ -119,6 +129,7 @@ const mockDb = {
     }
   ],
   profiles: new Map(), // user_id (string) -> row
+  referralHistory: [], // { id, user_id, referral_code, is_active, created_at, retired_at }
   operations: [],
   logs: []
 };
@@ -174,10 +185,26 @@ pool.query = async (sql, params = []) => {
     return [rows];
   }
 
-  // user_commercial_profiles lookup
+  // user_commercial_profiles lookup by user_id
   if (/FROM user_commercial_profiles WHERE user_id = \? LIMIT 1/i.test(normalized)) {
     const row = mockDb.profiles.get(String(params[0]));
     return [row ? [{ ...row }] : []];
+  }
+
+  // Reconciliación: buscar por dreamhost_referral_code activo
+  if (/^SELECT user_id FROM user_commercial_profiles WHERE dreamhost_referral_code = \? LIMIT 5/i.test(normalized)) {
+    const matches = Array.from(mockDb.profiles.values())
+      .filter((p) => p.dreamhost_referral_code === params[0])
+      .map((p) => ({ user_id: p.user_id }));
+    return [matches];
+  }
+
+  // Reconciliación: buscar por whatsapp_external_id
+  if (/^SELECT user_id FROM user_commercial_profiles WHERE whatsapp_external_id = \? LIMIT 5/i.test(normalized)) {
+    const matches = Array.from(mockDb.profiles.values())
+      .filter((p) => p.whatsapp_external_id === params[0])
+      .map((p) => ({ user_id: p.user_id }));
+    return [matches];
   }
 
   // Duplicate whatsapp_external_id check
@@ -186,6 +213,58 @@ pool.query = async (sql, params = []) => {
       (p) => p.whatsapp_external_id === params[0] && String(p.user_id) !== String(params[1])
     );
     return [found ? [{ user_id: found.user_id }] : []];
+  }
+
+  // user_dreamhost_referral_codes: listar por user_id
+  if (/FROM user_dreamhost_referral_codes WHERE user_id = \?/i.test(normalized)) {
+    const rows = mockDb.referralHistory
+      .filter((r) => String(r.user_id) === String(params[0]))
+      .sort((a, b) => (b.is_active - a.is_active) || (b.id - a.id));
+    return [rows.map((r) => ({ ...r }))];
+  }
+
+  // user_dreamhost_referral_codes: buscar por referral_code
+  if (/FROM user_dreamhost_referral_codes WHERE referral_code = \?/i.test(normalized)) {
+    const rows = mockDb.referralHistory.filter((r) => r.referral_code === params[0]);
+    return [rows.map((r) => ({ ...r }))];
+  }
+
+  // user_dreamhost_referral_codes: UPSERT
+  if (/^INSERT INTO user_dreamhost_referral_codes /i.test(normalized)) {
+    const [uid, code, isActive, retiredAt] = params;
+    const existing = mockDb.referralHistory.find((r) => r.referral_code === code);
+    if (existing) {
+      if (String(existing.user_id) !== String(uid)) {
+        const err = new Error('Duplicate referral code in history');
+        err.code = 'ER_DUP_ENTRY';
+        err.errno = 1062;
+        throw err;
+      }
+      existing.is_active = isActive;
+      existing.retired_at = retiredAt || existing.retired_at;
+    } else {
+      mockDb.referralHistory.push({
+        id: mockDb.nextHistoryId++,
+        user_id: uid,
+        referral_code: code,
+        is_active: isActive,
+        created_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
+        retired_at: retiredAt
+      });
+    }
+    return [{ affectedRows: 1 }];
+  }
+
+  // user_dreamhost_referral_codes: retirar códigos activos previos
+  if (/^UPDATE user_dreamhost_referral_codes SET is_active = 0/i.test(normalized)) {
+    const [retiredAt, uid] = params;
+    for (const r of mockDb.referralHistory) {
+      if (String(r.user_id) === String(uid) && r.is_active === 1) {
+        r.is_active = 0;
+        r.retired_at = r.retired_at || retiredAt;
+      }
+    }
+    return [{ affectedRows: 1 }];
   }
 
   // UPSERT user_commercial_profiles (WhatsApp contact)
@@ -369,11 +448,11 @@ const makeToken = (user) =>
     { expiresIn: '1h', algorithm: JWT_ALGORITHM }
   );
 
-const reqJson = async (path, { method = 'GET', token = null, body = undefined } = {}) => {
+const reqJson = async (pathUrl, { method = 'GET', token = null, body = undefined } = {}) => {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(`${baseUrl}${path}`, {
+  const res = await fetch(`${baseUrl}${pathUrl}`, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined
@@ -396,87 +475,218 @@ test.after(async () => {
 });
 
 // ============================================================================
-// 1. Código opaco y enlace DreamHost sin PII
+// 1. Estructura oficial de parámetros, paridad frontend/backend y bloqueo PII
 // ============================================================================
-test('Generación de código opaco y enlace DreamHost reutiliza la oferta actual y rechaza correos/teléfonos', () => {
-  const code = generateOpaqueReferralCode();
-  assert.match(code, /^amref_[a-f0-9]{12}$/);
+test('Construcción oficial de enlace DreamHost: aff_sub=WhatsApp/asignar, aff_sub2=código opaco, parámetros fijos y bloqueo de PII', () => {
+  const fixedCode = 'amref_658baf13a07f';
 
-  const link = buildDreamhostAffiliateLink(code);
-  const parsed = new URL(link);
-  const baseParsed = new URL(DEFAULT_DREAMHOST_AFFILIATE_BASE_URL);
-  assert.equal(parsed.origin + parsed.pathname, baseParsed.origin + baseParsed.pathname);
+  // Caso 1: Con identificador de WhatsApp existente (132)
+  const linkWithWa = buildDreamhostAffiliateLink({
+    referralCode: fixedCode,
+    whatsappExternalId: '132'
+  });
+  assert.equal(
+    linkWithWa,
+    'https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=AprendeMark&url_id=146&aff_sub=132&aff_sub2=amref_658baf13a07f'
+  );
+
+  // Caso 2: Sin identificador de WhatsApp -> aff_sub=asignar y aff_sub2=código opaco
+  const linkWithoutWa = buildDreamhostAffiliateLink({
+    referralCode: fixedCode,
+    whatsappExternalId: null
+  });
+  assert.equal(
+    linkWithoutWa,
+    'https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=AprendeMark&url_id=146&aff_sub=asignar&aff_sub2=amref_658baf13a07f'
+  );
+
+  // Paridad exacta entre módulo centralizado (usado por frontend y botón Copiar) y backend
+  assert.equal(
+    sharedLink.buildDreamhostAffiliateLink({ referralCode: fixedCode, whatsappExternalId: '132' }),
+    linkWithWa
+  );
+  assert.equal(
+    sharedLink.buildDreamhostAffiliateLink({ referralCode: fixedCode, whatsappExternalId: null }),
+    linkWithoutWa
+  );
+
+  // Preservación explícita de offer_id, aff_id, source, url_id
+  const parsed = new URL(linkWithWa);
+  assert.equal(parsed.origin + parsed.pathname, 'https://click.dreamhost.com/aff_c');
   assert.equal(parsed.searchParams.get('offer_id'), '8');
   assert.equal(parsed.searchParams.get('aff_id'), '3330');
-  assert.equal(parsed.searchParams.get('source'), 'paginahosting');
-  assert.equal(parsed.searchParams.get('aff_sub'), code);
+  assert.equal(parsed.searchParams.get('source'), 'AprendeMark');
+  assert.equal(parsed.searchParams.get('url_id'), '146');
+  assert.equal(parsed.searchParams.get(DREAMHOST_WHATSAPP_PARAM), '132');
+  assert.equal(parsed.searchParams.get(DREAMHOST_OPAQUE_CODE_PARAM), fixedCode);
+  assert.notEqual(parsed.searchParams.get('aff_sub'), fixedCode);
 
-  // Rechazar PII en el identificador de referido
+  const generated = generateOpaqueReferralCode();
+  assert.match(generated, /^amref_[a-f0-9]{12}$/);
+
+  // Bloqueo de PII y valores prohibidos en aff_sub2 (referralCode)
   assert.throws(() => validateOpaqueReferralCode('cliente@gmail.com'), /correos electrónicos/i);
   assert.throws(() => validateOpaqueReferralCode('+573001234567'), /teléfono/i);
   assert.throws(() => validateOpaqueReferralCode('3001234567'), /teléfono/i);
+  assert.throws(() => validateOpaqueReferralCode('asignar'), /marcador informativo/i);
+
+  // Bloqueo de PII, marcador reservado "asignar" y código opaco amref_* en aff_sub (whatsappExternalId)
+  assert.throws(() => sanitizeWhatsappExternalId('cliente@gmail.com'), /correos electrónicos/i);
+  assert.throws(() => sanitizeWhatsappExternalId('+573001234567'), /teléfono/i);
+  assert.throws(() => sanitizeWhatsappExternalId('3001234567'), /teléfono/i);
+  assert.throws(() => sanitizeWhatsappExternalId('300-123-4567'), /teléfono/i);
+  assert.throws(() => sanitizeWhatsappExternalId('asignar'), /reservado/i);
+  assert.throws(() => sanitizeWhatsappExternalId('amref_658baf13a07f'), /aff_sub2/i);
+
+  // Identificadores internos legítimos (incluso de 1 dígito o cortos) son aceptados
+  assert.equal(sanitizeWhatsappExternalId('7'), '7');
+  assert.equal(sanitizeWhatsappExternalId('132'), '132');
+  assert.equal(sanitizeWhatsappExternalId('wa_132'), 'wa_132');
 });
 
 // ============================================================================
-// 2. Asociación opcional de identificador externo de WhatsApp
+// 2. Ciclo completo de enlace: sin WhatsApp -> asignar -> modificar -> eliminar
+//    conservando código opaco intacto y actualizando aff_sub y enlace Copiar
 // ============================================================================
-test('Asociación opcional de WhatsApp vincula con users.id, impide duplicados entre usuarios y permite limpiar', async () => {
+test('Ciclo completo de WhatsApp actualiza aff_sub automáticamente, mantiene aff_sub2 intacto y sincroniza el enlace de Copiar', async () => {
   const adminToken = makeToken(mockDb.users[0]);
 
-  const res1 = await reqJson('/api/admin/users/10/commercial-tracking/contact', {
+  // Paso A: Usuario 10 aún SIN identificador de WhatsApp -> generar enlace
+  const genRes = await reqJson('/api/admin/users/10/commercial-tracking/referral-link', {
+    method: 'POST',
+    token: adminToken,
+    body: {}
+  });
+  assert.equal(genRes.status, 200);
+  assert.equal(genRes.json.created, true);
+  const permanentCode = genRes.json.referralCode;
+  assert.match(permanentCode, /^amref_[a-f0-9]{12}$/);
+
+  const expectedWithoutWa = `${DEFAULT_DREAMHOST_AFFILIATE_BASE_URL}&aff_sub=${DREAMHOST_WHATSAPP_PENDING_VALUE}&aff_sub2=${permanentCode}`;
+  assert.equal(genRes.json.affiliateLink, expectedWithoutWa);
+  assert.equal(genRes.json.tracking.profile.affiliateLink, expectedWithoutWa);
+  assert.equal(genRes.json.tracking.profile.whatsappPendingAssignment, true);
+
+  // Verificar que el enlace que copiaría el frontend (módulo centralizado) coincide exactamente
+  assert.equal(
+    sharedLink.buildDreamhostAffiliateLink({
+      referralCode: genRes.json.tracking.profile.referralCode,
+      whatsappExternalId: genRes.json.tracking.profile.whatsappExternalId,
+      baseUrl: genRes.json.tracking.profile.affiliateBaseUrl
+    }),
+    expectedWithoutWa
+  );
+
+  // Paso B: Asignación posterior del identificador de WhatsApp (132)
+  const assignRes = await reqJson('/api/admin/users/10/commercial-tracking/contact', {
     method: 'PUT',
     token: adminToken,
-    body: { whatsappExternalId: 'wa_ext_chat_9981', commercialNote: 'Contactado por sesión 1-a-1' }
+    body: { whatsappExternalId: '132', commercialNote: 'Contacto asignado manualmente' }
   });
-  assert.equal(res1.status, 200);
-  assert.equal(res1.json.tracking.profile.whatsappExternalId, 'wa_ext_chat_9981');
-  assert.equal(res1.json.tracking.profile.commercialNote, 'Contactado por sesión 1-a-1');
+  assert.equal(assignRes.status, 200);
+  assert.equal(assignRes.json.tracking.profile.whatsappExternalId, '132');
+  assert.equal(assignRes.json.tracking.profile.whatsappPendingAssignment, false);
+  // El código opaco NO cambia
+  assert.equal(assignRes.json.tracking.profile.referralCode, permanentCode);
+  const expectedWith132 = `${DEFAULT_DREAMHOST_AFFILIATE_BASE_URL}&aff_sub=132&aff_sub2=${permanentCode}`;
+  assert.equal(assignRes.json.tracking.profile.affiliateLink, expectedWith132);
+  // Botón Copiar (lógica centralizada frontend) refleja exactamente 132 + mismo aff_sub2
+  assert.equal(
+    sharedLink.buildDreamhostAffiliateLink({
+      referralCode: assignRes.json.tracking.profile.referralCode,
+      whatsappExternalId: assignRes.json.tracking.profile.whatsappExternalId,
+      baseUrl: assignRes.json.tracking.profile.affiliateBaseUrl
+    }),
+    expectedWith132
+  );
 
-  // Intentar asociar el mismo ID externo de WhatsApp a otro usuario -> 409 Conflict
-  const dup = await reqJson('/api/admin/users/11/commercial-tracking/contact', {
+  // Paso C: Modificación del identificador de WhatsApp (132 -> 245)
+  const updateRes = await reqJson('/api/admin/users/10/commercial-tracking/contact', {
     method: 'PUT',
     token: adminToken,
-    body: { whatsappExternalId: 'wa_ext_chat_9981' }
+    body: { whatsappExternalId: '245' }
   });
-  assert.equal(dup.status, 409);
-  assert.equal(dup.json.code, 'DUPLICATE_WHATSAPP_ID');
+  assert.equal(updateRes.status, 200);
+  assert.equal(updateRes.json.tracking.profile.whatsappExternalId, '245');
+  assert.equal(updateRes.json.tracking.profile.referralCode, permanentCode);
+  const expectedWith245 = `${DEFAULT_DREAMHOST_AFFILIATE_BASE_URL}&aff_sub=245&aff_sub2=${permanentCode}`;
+  assert.equal(updateRes.json.tracking.profile.affiliateLink, expectedWith245);
+  assert.equal(
+    sharedLink.buildDreamhostAffiliateLink({
+      referralCode: updateRes.json.tracking.profile.referralCode,
+      whatsappExternalId: updateRes.json.tracking.profile.whatsappExternalId,
+      baseUrl: updateRes.json.tracking.profile.affiliateBaseUrl
+    }),
+    expectedWith245
+  );
 
-  // Limpiar asociación opcional
-  const cleared = await reqJson('/api/admin/users/10/commercial-tracking/contact', {
+  // Paso D: Eliminación del identificador de WhatsApp (245 -> null)
+  const removeRes = await reqJson('/api/admin/users/10/commercial-tracking/contact', {
     method: 'PUT',
     token: adminToken,
     body: { whatsappExternalId: null, commercialNote: null }
   });
-  assert.equal(cleared.status, 200);
-  assert.equal(cleared.json.tracking.profile.whatsappExternalId, null);
+  assert.equal(removeRes.status, 200);
+  assert.equal(removeRes.json.tracking.profile.whatsappExternalId, null);
+  assert.equal(removeRes.json.tracking.profile.whatsappPendingAssignment, true);
+  // El código opaco sigue intacto y aff_sub vuelve a "asignar"
+  assert.equal(removeRes.json.tracking.profile.referralCode, permanentCode);
+  assert.equal(removeRes.json.tracking.profile.affiliateLink, expectedWithoutWa);
+  assert.equal(
+    sharedLink.buildDreamhostAffiliateLink({
+      referralCode: removeRes.json.tracking.profile.referralCode,
+      whatsappExternalId: removeRes.json.tracking.profile.whatsappExternalId,
+      baseUrl: removeRes.json.tracking.profile.affiliateBaseUrl
+    }),
+    expectedWithoutWa
+  );
+
+  // Re-asignar 132 al usuario 10 y probar unicidad frente a usuario 11 (409)
+  const reassignRes = await reqJson('/api/admin/users/10/commercial-tracking/contact', {
+    method: 'PUT',
+    token: adminToken,
+    body: { whatsappExternalId: '132' }
+  });
+  assert.equal(reassignRes.status, 200);
+
+  const dup = await reqJson('/api/admin/users/11/commercial-tracking/contact', {
+    method: 'PUT',
+    token: adminToken,
+    body: { whatsappExternalId: '132' }
+  });
+  assert.equal(dup.status, 409);
+  assert.equal(dup.json.code, 'DUPLICATE_WHATSAPP_ID');
+
+  // Prohibir guardar teléfono, email, "asignar" o código amref_* vía HTTP (400)
+  for (const invalidWa of ['+573001234567', '3001234567', 'cliente@test.com', 'asignar', permanentCode]) {
+    const badRes = await reqJson('/api/admin/users/11/commercial-tracking/contact', {
+      method: 'PUT',
+      token: adminToken,
+      body: { whatsappExternalId: invalidWa }
+    });
+    assert.equal(badRes.status, 400, `Debe rechazar whatsappExternalId="${invalidWa}"`);
+  }
 });
 
 // ============================================================================
-// 3. Generación idempotente de enlace opaco + rotación explícita
+// 3. Idempotencia, rotación explícita y conservación histórica de códigos previos
 // ============================================================================
-test('POST /referral-link genera enlace opaco idempotente y solo rota con regenerate=true', async () => {
+test('POST /referral-link es idempotente y al rotar conserva códigos anteriores para conciliación', async () => {
   const adminToken = makeToken(mockDb.users[0]);
 
-  const first = await reqJson('/api/admin/users/10/commercial-tracking/referral-link', {
+  // Segundo llamado sin regenerate -> devuelve exactamente el mismo código y respeta aff_sub=132
+  const current = await reqJson('/api/admin/users/10/commercial-tracking/referral-link', {
     method: 'POST',
     token: adminToken,
     body: {}
   });
-  assert.equal(first.status, 200);
-  assert.equal(first.json.created, true);
-  assert.match(first.json.referralCode, /^amref_[a-f0-9]{12}$/);
-  assert.ok(first.json.affiliateLink.includes(`aff_sub=${first.json.referralCode}`));
-  assert.doesNotMatch(first.json.affiliateLink, /cliente\.dh@aprende\.test/i);
-
-  // Segundo llamado sin regenerate -> devuelve exactamente el mismo código
-  const second = await reqJson('/api/admin/users/10/commercial-tracking/referral-link', {
-    method: 'POST',
-    token: adminToken,
-    body: {}
-  });
-  assert.equal(second.status, 200);
-  assert.equal(second.json.created, false);
-  assert.equal(second.json.referralCode, first.json.referralCode);
+  assert.equal(current.status, 200);
+  assert.equal(current.json.created, false);
+  const oldCode = current.json.referralCode;
+  assert.equal(
+    current.json.affiliateLink,
+    `${DEFAULT_DREAMHOST_AFFILIATE_BASE_URL}&aff_sub=132&aff_sub2=${oldCode}`
+  );
 
   // Rotación explícita
   const rotated = await reqJson('/api/admin/users/10/commercial-tracking/referral-link', {
@@ -486,18 +696,148 @@ test('POST /referral-link genera enlace opaco idempotente y solo rota con regene
   });
   assert.equal(rotated.status, 200);
   assert.equal(rotated.json.created, true);
-  assert.notEqual(rotated.json.referralCode, first.json.referralCode);
+  const newCode = rotated.json.referralCode;
+  assert.notEqual(newCode, oldCode);
+  assert.equal(rotated.json.previousReferralCode, oldCode);
+  assert.equal(
+    rotated.json.affiliateLink,
+    `${DEFAULT_DREAMHOST_AFFILIATE_BASE_URL}&aff_sub=132&aff_sub2=${newCode}`
+  );
+  // El código anterior aparece conservado en previousReferralCodes
+  assert.ok(rotated.json.tracking.profile.previousReferralCodes.includes(oldCode));
+
+  // Conciliación de una compra llegada desde el enlace compartido ANTES de la rotación
+  const reconOld = await resolveDreamhostUserForReconciliation({
+    affSub: '132',
+    affSub2: oldCode
+  });
+  assert.equal(reconOld.status, 'matched');
+  assert.equal(reconOld.userId, '10');
+  assert.equal(reconOld.isRetiredCode, true);
+  assert.equal(reconOld.requiresManualReconciliation, false);
+
+  // Conciliación del código activo nuevo
+  const reconNew = await resolveDreamhostUserForReconciliation({
+    affSub: '132',
+    affSub2: newCode
+  });
+  assert.equal(reconNew.status, 'matched');
+  assert.equal(reconNew.userId, '10');
+  assert.equal(reconNew.isRetiredCode, false);
+  assert.equal(reconNew.matchedBy, 'aff_sub2_and_aff_sub');
 });
 
 // ============================================================================
-// 4. Operaciones DreamHost: sin duplicados, sin ingresos falsos, sin auto-activar PRO
+// 4. Compatibilidad histórica y prevención de ambigüedades en conciliación
+// ============================================================================
+test('Compatibilidad histórica: distingue formato v2, legacy WhatsApp-only, legacy opaque en aff_sub y exige revisión manual ante ambigüedad', async () => {
+  const adminToken = makeToken(mockDb.users[0]);
+
+  // Asignar WhatsApp "888" y generar código opaco al usuario 11 para probar conflictos
+  await reqJson('/api/admin/users/11/commercial-tracking/contact', {
+    method: 'PUT',
+    token: adminToken,
+    body: { whatsappExternalId: '888' }
+  });
+  const u11Link = await reqJson('/api/admin/users/11/commercial-tracking/referral-link', {
+    method: 'POST',
+    token: adminToken,
+    body: {}
+  });
+  const u10Profile = mockDb.profiles.get('10');
+  const u10ActiveCode = u10Profile.dreamhost_referral_code;
+  const u11ActiveCode = u11Link.json.referralCode;
+
+  // 4.1 Formato oficial v2 con aff_sub=asignar + aff_sub2=código opaco -> concilia por aff_sub2 sin usar "asignar"
+  const v2PendingUrl = `${DEFAULT_DREAMHOST_AFFILIATE_BASE_URL}&aff_sub=asignar&aff_sub2=${u10ActiveCode}`;
+  const reconV2Pending = await resolveDreamhostUserForReconciliation(v2PendingUrl);
+  assert.equal(reconV2Pending.format, 'v2_dual_param');
+  assert.equal(reconV2Pending.status, 'matched');
+  assert.equal(reconV2Pending.userId, '10');
+  assert.equal(reconV2Pending.matchedBy, 'aff_sub2_primary');
+  assert.equal(reconV2Pending.requiresManualReconciliation, false);
+
+  // 4.2 Enlace histórico únicamente con identificador numérico de WhatsApp en aff_sub (sin aff_sub2)
+  const legacyWaUrl = 'https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=AprendeMark&url_id=146&aff_sub=132';
+  const reconLegacyWa = await resolveDreamhostUserForReconciliation(legacyWaUrl);
+  assert.equal(reconLegacyWa.format, 'legacy_whatsapp_only');
+  assert.equal(reconLegacyWa.status, 'matched');
+  assert.equal(reconLegacyWa.userId, '10');
+  assert.equal(reconLegacyWa.matchedBy, 'legacy_aff_sub_whatsapp');
+  assert.equal(reconLegacyWa.requiresManualReconciliation, false);
+
+  // 4.3 Enlace histórico de la implementación previa (código opaco en aff_sub sin aff_sub2)
+  const legacyOpaqueUrl = `https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting&aff_sub=${u10ActiveCode}`;
+  const reconLegacyOpaque = await resolveDreamhostUserForReconciliation(legacyOpaqueUrl);
+  assert.equal(reconLegacyOpaque.format, 'legacy_opaque_in_aff_sub');
+  assert.equal(reconLegacyOpaque.status, 'matched');
+  assert.equal(reconLegacyOpaque.userId, '10');
+  assert.equal(reconLegacyOpaque.matchedBy, 'legacy_aff_sub_opaque');
+  assert.equal(reconLegacyOpaque.requiresManualReconciliation, false);
+
+  // 4.4 Marcador "asignar" sin aff_sub2 NUNCA puede conciliar automáticamente
+  const placeholderOnlyUrl = `${DEFAULT_DREAMHOST_AFFILIATE_BASE_URL}&aff_sub=asignar`;
+  const reconPlaceholder = await resolveDreamhostUserForReconciliation(placeholderOnlyUrl);
+  assert.equal(reconPlaceholder.format, 'placeholder_only');
+  assert.equal(reconPlaceholder.userId, null);
+  assert.equal(reconPlaceholder.requiresManualReconciliation, true);
+  assert.equal(reconPlaceholder.reason, 'PLACEHOLDER_ASIGNAR_CANNOT_RECONCILE');
+
+  // 4.5 Conflicto entre aff_sub (usuario 11) y aff_sub2 (usuario 10) -> exige conciliación manual (NO adivina)
+  const conflictingUrl = `${DEFAULT_DREAMHOST_AFFILIATE_BASE_URL}&aff_sub=888&aff_sub2=${u10ActiveCode}`;
+  const reconConflict = await resolveDreamhostUserForReconciliation(conflictingUrl);
+  assert.equal(reconConflict.status, 'ambiguous');
+  assert.equal(reconConflict.userId, null);
+  assert.equal(reconConflict.requiresManualReconciliation, true);
+  assert.equal(reconConflict.reason, 'CONFLICTING_AFF_SUB_AND_AFF_SUB2');
+  assert.deepEqual(reconConflict.candidates.sort(), ['10', '11']);
+
+  // 4.6 Código opaco colocado erróneamente en ambos parámetros -> ambiguo, revisión manual
+  const bothOpaque = parseDreamhostTrackingParams({ affSub: u10ActiveCode, affSub2: u11ActiveCode });
+  assert.equal(bothOpaque.format, 'ambiguous');
+  assert.equal(bothOpaque.requiresManualReconciliation, true);
+  assert.equal(bothOpaque.reason, 'OPAQUE_CODE_PRESENT_IN_BOTH_PARAMS');
+
+  // 4.7 Correo electrónico en aff_sub (enlace público /hosting) -> no se confunde con v2 ni asigna automáticamente
+  const publicEmailUrl = 'https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting&aff_sub=cliente%40gmail.com';
+  const reconEmail = await resolveDreamhostUserForReconciliation(publicEmailUrl);
+  assert.equal(reconEmail.userId, null);
+  assert.equal(reconEmail.requiresManualReconciliation, true);
+});
+
+// ============================================================================
+// 5. Garantía de integridad de enlaces públicos (/hosting intacto) y sin usos legacy en Fase 2
+// ============================================================================
+test('Enlace comercial público (/hosting) permanece sin cambios y ningún archivo de Fase 2 coloca código opaco en aff_sub', async () => {
+  const hostingPage = await fs.readFile(path.resolve(process.cwd(), 'components/HostingOfferPage.tsx'), 'utf8');
+  assert.ok(
+    hostingPage.includes('https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting'),
+    'HostingOfferPage.tsx no debe ser modificado'
+  );
+
+  const panelCode = await fs.readFile(
+    path.resolve(process.cwd(), 'components/dashboard/admin/UserCommercialTrackingPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    panelCode.includes('shared/dreamhostAffiliateLink'),
+    'El panel administrativo debe usar el módulo centralizado shared/dreamhostAffiliateLink'
+  );
+  assert.ok(
+    panelCode.includes('handleCopyText(resolvedAffiliateLink'),
+    'El botón Copiar debe utilizar el enlace centralizado y reactivo resolvedAffiliateLink'
+  );
+});
+
+// ============================================================================
+// 6. Operaciones DreamHost: sin duplicados, sin ingresos falsos, sin auto-activar PRO
 // ============================================================================
 test('Operaciones DreamHost impiden duplicados, bloquean cobros no verificados y nunca activan PRO automáticamente', async () => {
   const adminToken = makeToken(mockDb.users[0]);
   const initialSubMutations = mockDb.subscriptionMutations;
   const initialPlanMutations = mockDb.planLimitMutations;
 
-  // 4.1 Registrar operación pendiente y no verificada
+  // 6.1 Registrar operación pendiente y no verificada
   const createPending = await reqJson('/api/admin/users/10/commercial-tracking/dreamhost-operations', {
     method: 'POST',
     token: adminToken,
@@ -519,7 +859,7 @@ test('Operaciones DreamHost impiden duplicados, bloquean cobros no verificados y
   assert.equal(createPending.json.tracking.summary.byCurrency[0].collectedRevenue, 0);
   assert.equal(createPending.json.tracking.summary.byCurrency[0].pendingEstimated, 133.33);
 
-  // 4.2 Bloquear transacción externa duplicada (409)
+  // 6.2 Bloquear transacción externa duplicada (409)
   const dupTx = await reqJson('/api/admin/users/11/commercial-tracking/dreamhost-operations', {
     method: 'POST',
     token: adminToken,
@@ -533,7 +873,7 @@ test('Operaciones DreamHost impiden duplicados, bloquean cobros no verificados y
   assert.equal(dupTx.status, 409);
   assert.equal(dupTx.json.code, 'DUPLICATE_EXTERNAL_TRANSACTION');
 
-  // 4.3 Prohibir aprobar o marcar pagada una compra no verificada (400)
+  // 6.3 Prohibir aprobar o marcar pagada una compra no verificada (400)
   const badApprove = await reqJson(`/api/admin/users/10/commercial-tracking/dreamhost-operations/${opId}`, {
     method: 'PUT',
     token: adminToken,
@@ -557,7 +897,7 @@ test('Operaciones DreamHost impiden duplicados, bloquean cobros no verificados y
   assert.equal(badPaid.status, 400);
   assert.equal(badPaid.json.code, 'UNVERIFIED_CANNOT_BE_PAID');
 
-  // 4.4 Prohibir marcar pagada sin comisión real > 0 (400)
+  // 6.4 Prohibir marcar pagada sin comisión real > 0 (400)
   const badPaidNoAmount = await reqJson(`/api/admin/users/10/commercial-tracking/dreamhost-operations/${opId}`, {
     method: 'PUT',
     token: adminToken,
@@ -570,7 +910,7 @@ test('Operaciones DreamHost impiden duplicados, bloquean cobros no verificados y
   assert.equal(badPaidNoAmount.status, 400);
   assert.equal(badPaidNoAmount.json.code, 'PAID_REQUIRES_ACTUAL_COMMISSION');
 
-  // 4.5 Prohibir vincular una suscripción PRO perteneciente a otro usuario (400)
+  // 6.5 Prohibir vincular una suscripción PRO perteneciente a otro usuario (400)
   const badSub = await reqJson(`/api/admin/users/10/commercial-tracking/dreamhost-operations/${opId}`, {
     method: 'PUT',
     token: adminToken,
@@ -582,7 +922,7 @@ test('Operaciones DreamHost impiden duplicados, bloquean cobros no verificados y
   assert.equal(badSub.status, 400);
   assert.equal(badSub.json.code, 'SUBSCRIPTION_USER_MISMATCH');
 
-  // 4.6 Verificar compra y marcar como pagada con comisión real -> ahora sí cuenta como ingreso cobrado
+  // 6.6 Verificar compra y marcar como pagada con comisión real -> ahora sí cuenta como ingreso cobrado
   const markPaid = await reqJson(`/api/admin/users/10/commercial-tracking/dreamhost-operations/${opId}`, {
     method: 'PUT',
     token: adminToken,
@@ -609,7 +949,7 @@ test('Operaciones DreamHost impiden duplicados, bloquean cobros no verificados y
 });
 
 // ============================================================================
-// 5. Cálculo financiero puro: separación estricta de estados
+// 7. Cálculo financiero puro: separación estricta de estados
 // ============================================================================
 test('computeOperationsFinancialSummary solo suma como ingreso cobrado operaciones verificadas y pagadas', () => {
   const summary = computeOperationsFinancialSummary([
@@ -628,7 +968,7 @@ test('computeOperationsFinancialSummary solo suma como ingreso cobrado operacion
 });
 
 // ============================================================================
-// 6. Control de acceso (401/403/404)
+// 8. Control de acceso (401/403/404)
 // ============================================================================
 test('Endpoints de Seguimiento comercial exigen autenticación y rol admin', async () => {
   const unauth = await reqJson('/api/admin/users/10/commercial-tracking');

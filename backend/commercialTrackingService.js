@@ -2,6 +2,20 @@ import crypto from 'node:crypto';
 import pool from './db.js';
 import { getUserAttributionWithDiagnostic } from './attributionService.js';
 import { getUserCommercialActivity } from './commercialActivityService.js';
+import {
+  DEFAULT_DREAMHOST_AFFILIATE_BASE_URL,
+  DREAMHOST_FIXED_PARAMS,
+  DREAMHOST_WHATSAPP_PARAM,
+  DREAMHOST_OPAQUE_CODE_PARAM,
+  DREAMHOST_WHATSAPP_PENDING_VALUE,
+  DREAMHOST_LINK_COMPATIBILITY_NOTE,
+  OPAQUE_REFERRAL_REGEX,
+  validateOpaqueReferralCode as sharedValidateOpaqueReferralCode,
+  sanitizeWhatsappExternalId as sharedSanitizeWhatsappExternalId,
+  resolveSafeDreamhostBaseUrl,
+  buildDreamhostAffiliateLink as sharedBuildDreamhostAffiliateLink,
+  parseDreamhostTrackingParams
+} from '../shared/dreamhostAffiliateLink.js';
 
 /**
  * Fase 2 — Servicio de Seguimiento Comercial (WhatsApp y DreamHost).
@@ -9,21 +23,30 @@ import { getUserCommercialActivity } from './commercialActivityService.js';
  * Principios de diseño:
  * 1. Relacionar cada operación de DreamHost con `users.id` y con el origen de adquisición (Fase 1A)
  *    y la activación PRO existente (Fase 1B) sin crear un CRM completo ni integrar APIs externas.
- * 2. Reutilizar el enlace de afiliación oficial de DreamHost (`click.dreamhost.com/aff_c`, plataforma TUNE/HasOffers)
- *    con un identificador único y opaco (`amref_<hex>`) en `aff_sub`, sin correos ni teléfonos,
- *    y sin modificar los enlaces comerciales públicos actuales (`/hosting`).
- * 3. Evitar transacciones duplicadas (`UNIQUE` en `external_transaction_id`) y prohibir contabilizar
+ * 2. Estructura oficial inalterable para nuevos enlaces DreamHost (centralizada en shared/dreamhostAffiliateLink.js):
+ *    - offer_id=8, aff_id=3330, source=AprendeMark, url_id=146
+ *    - aff_sub  = Identificador interno de WhatsApp (o el marcador informativo "asignar" si falta)
+ *    - aff_sub2 = Código opaco de Aprende.Marketing (`amref_<12 hex>`). NUNCA se coloca en aff_sub.
+ *    Sin correos ni teléfonos en parámetros publicitarios y sin modificar los enlaces comerciales públicos (`/hosting`).
+ * 3. Conservar códigos rotados en `user_dreamhost_referral_codes` y compatibilidad histórica para conciliación
+ *    (exigiendo revisión manual ante cualquier ambigüedad).
+ * 4. Evitar transacciones duplicadas (`UNIQUE` en `external_transaction_id`) y prohibir contabilizar
  *    comisiones no verificadas o pendientes como ingresos cobrados.
- * 4. NUNCA activar ni modificar suscripciones PRO automáticamente al registrar o actualizar comisiones.
+ * 5. NUNCA activar ni modificar suscripciones PRO automáticamente al registrar o actualizar comisiones.
  */
 
-export const DEFAULT_DREAMHOST_AFFILIATE_BASE_URL =
-  'https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=paginahosting';
+export {
+  DEFAULT_DREAMHOST_AFFILIATE_BASE_URL,
+  DREAMHOST_FIXED_PARAMS,
+  DREAMHOST_WHATSAPP_PARAM,
+  DREAMHOST_OPAQUE_CODE_PARAM,
+  DREAMHOST_WHATSAPP_PENDING_VALUE,
+  DREAMHOST_LINK_COMPATIBILITY_NOTE,
+  parseDreamhostTrackingParams
+};
 
-export const DREAMHOST_AFFILIATE_SUB_PARAM = 'aff_sub';
-
-export const DREAMHOST_LINK_COMPATIBILITY_NOTE =
-  'Reutiliza el enlace oficial vigente (TUNE/HasOffers) añadiendo el código opaco en aff_sub (parámetro ya admitido en la oferta actual). Los enlaces públicos de /hosting permanecen sin cambios hasta confirmar la compatibilidad del código opaco en el portal de afiliados de DreamHost.';
+// Alias retrocompatible para consumidores existentes
+export const DREAMHOST_AFFILIATE_SUB_PARAM = DREAMHOST_WHATSAPP_PARAM;
 
 export const ALLOWED_CURRENCIES = new Set(['USD', 'EUR', 'COP', 'MXN', 'GBP']);
 
@@ -53,11 +76,6 @@ export const COMMISSION_STATUS_LABELS = {
   cancelled: 'Cancelada'
 };
 
-const OPAQUE_REFERRAL_REGEX = /^amref_[a-f0-9]{12}$/;
-const CUSTOM_SAFE_REFERRAL_REGEX = /^[a-zA-Z0-9_-]{6,40}$/;
-const EMAIL_LIKE_REGEX = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
-const PHONE_LIKE_REGEX = /(?:\+\d|\b\d{7,}\b)/;
-
 export class CommercialTrackingError extends Error {
   constructor(message, statusCode = 400, code = 'VALIDATION_ERROR') {
     super(message);
@@ -66,6 +84,19 @@ export class CommercialTrackingError extends Error {
     this.code = code;
   }
 }
+
+const wrapSharedValidation = (fn) => (...args) => {
+  try {
+    return fn(...args);
+  } catch (err) {
+    if (err instanceof CommercialTrackingError) throw err;
+    throw new CommercialTrackingError(
+      err?.message || 'Error de validación en seguimiento comercial.',
+      err?.statusCode || 400,
+      err?.code || 'VALIDATION_ERROR'
+    );
+  }
+};
 
 const normalizeUserId = (userId) => {
   const n = Number(userId);
@@ -148,67 +179,25 @@ const sanitizeShortText = (val, maxLen = 255) => {
  * Genera un identificador único y opaco de referido sin correos, teléfonos ni datos personales.
  */
 export const generateOpaqueReferralCode = () => {
+  for (let i = 0; i < 10; i++) {
+    const hex = crypto.randomBytes(6).toString('hex');
+    // Evitar secuencias largas de solo dígitos por claridad visual
+    if (!/\d{7,}/.test(hex)) {
+      return `amref_${hex}`;
+    }
+  }
   return `amref_${crypto.randomBytes(6).toString('hex')}`;
 };
 
 /**
  * Valida que un identificador de referido sea opaco y NO contenga correos ni teléfonos.
  */
-export const validateOpaqueReferralCode = (rawCode) => {
-  if (typeof rawCode !== 'string') {
-    throw new CommercialTrackingError('El identificador de referido es obligatorio.', 400, 'INVALID_REFERRAL_CODE');
-  }
-  const clean = rawCode.trim();
-  if (!clean) {
-    throw new CommercialTrackingError('El identificador de referido es obligatorio.', 400, 'INVALID_REFERRAL_CODE');
-  }
-  if (clean.includes('@') || EMAIL_LIKE_REGEX.test(clean)) {
-    throw new CommercialTrackingError(
-      'El identificador de referido no puede contener correos electrónicos.',
-      400,
-      'PII_NOT_ALLOWED_IN_REFERRAL'
-    );
-  }
-  if (PHONE_LIKE_REGEX.test(clean)) {
-    throw new CommercialTrackingError(
-      'El identificador de referido no puede contener números de teléfono.',
-      400,
-      'PII_NOT_ALLOWED_IN_REFERRAL'
-    );
-  }
-  if (!OPAQUE_REFERRAL_REGEX.test(clean) && !CUSTOM_SAFE_REFERRAL_REGEX.test(clean)) {
-    throw new CommercialTrackingError(
-      'El identificador de referido debe ser un código opaco alfanumérico (6-40 caracteres, sin espacios ni símbolos especiales).',
-      400,
-      'INVALID_REFERRAL_CODE'
-    );
-  }
-  return clean;
-};
+export const validateOpaqueReferralCode = wrapSharedValidation(sharedValidateOpaqueReferralCode);
 
 /**
- * Valida y sanitiza un identificador externo opcional de WhatsApp.
+ * Valida y sanitiza un identificador externo opcional de WhatsApp (aff_sub).
  */
-export const sanitizeWhatsappExternalId = (rawVal) => {
-  if (rawVal === undefined || rawVal === null) return null;
-  const clean = String(rawVal).replace(/[\u0000-\u001F\u007F]/g, '').trim();
-  if (!clean) return null;
-  if (clean.length > 120) {
-    throw new CommercialTrackingError(
-      'El identificador externo de WhatsApp no puede superar los 120 caracteres.',
-      400,
-      'INVALID_WHATSAPP_ID'
-    );
-  }
-  if (!/^[a-zA-Z0-9._:@+-]{2,120}$/.test(clean)) {
-    throw new CommercialTrackingError(
-      'El identificador externo de WhatsApp contiene caracteres no permitidos.',
-      400,
-      'INVALID_WHATSAPP_ID'
-    );
-  }
-  return clean;
-};
+export const sanitizeWhatsappExternalId = wrapSharedValidation(sharedSanitizeWhatsappExternalId);
 
 /**
  * Valida y normaliza un identificador externo de transacción DreamHost.
@@ -235,32 +224,32 @@ export const sanitizeExternalTransactionId = (rawVal) => {
 };
 
 /**
- * Obtiene la URL base oficial de afiliado DreamHost (reutilizando la oferta actual sin modificar `/hosting`).
+ * Obtiene la URL base oficial de afiliado DreamHost preservando offer_id, aff_id, source y url_id.
  */
 export const getDreamhostAffiliateBaseUrl = () => {
   const configured = (process.env.DREAMHOST_AFFILIATE_BASE_URL || '').trim();
-  if (configured) {
-    try {
-      const parsed = new URL(configured);
-      if (parsed.protocol === 'https:' && parsed.hostname.endsWith('dreamhost.com')) {
-        return parsed.toString();
-      }
-    } catch {
-      // Fallback seguro a la URL oficial verificada
-    }
-  }
-  return DEFAULT_DREAMHOST_AFFILIATE_BASE_URL;
+  return resolveSafeDreamhostBaseUrl(configured || null).toString();
 };
 
 /**
- * Construye el enlace personalizado de afiliación de DreamHost usando únicamente un identificador opaco.
+ * Construye el enlace oficial personalizado de afiliación de DreamHost usando el módulo centralizado:
+ * - aff_sub  = identificador externo de WhatsApp (o "asignar" si no existe)
+ * - aff_sub2 = código opaco de Aprende.Marketing (NUNCA en aff_sub)
  */
-export const buildDreamhostAffiliateLink = (referralCode) => {
-  const safeCode = validateOpaqueReferralCode(referralCode);
-  const url = new URL(getDreamhostAffiliateBaseUrl());
-  url.searchParams.set(DREAMHOST_AFFILIATE_SUB_PARAM, safeCode);
-  return url.toString();
-};
+export const buildDreamhostAffiliateLink = wrapSharedValidation((input, positionalWhatsappId = null, positionalBaseUrl = null) => {
+  const opts =
+    input && typeof input === 'object'
+      ? {
+          ...input,
+          baseUrl: input.baseUrl ?? getDreamhostAffiliateBaseUrl()
+        }
+      : {
+          referralCode: input,
+          whatsappExternalId: positionalWhatsappId,
+          baseUrl: positionalBaseUrl ?? getDreamhostAffiliateBaseUrl()
+        };
+  return sharedBuildDreamhostAffiliateLink(opts);
+});
 
 /**
  * Aplica reglas estrictas de negocio para impedir que comisiones no verificadas se marquen
@@ -504,7 +493,7 @@ export const getUserCommercialTracking = async (userId) => {
   const [userRows] = await pool.query('SELECT id FROM users WHERE id = ? LIMIT 1', [uid]);
   if (!userRows || userRows.length === 0) return null;
 
-  const [profileRows, operationRows, subscriptionRows, attributionRes, commercialActivity] =
+  const [profileRows, historyRows, operationRows, subscriptionRows, attributionRes, commercialActivity] =
     await Promise.all([
       safeQueryRows(
         `SELECT user_id, whatsapp_external_id, whatsapp_linked_at,
@@ -516,6 +505,15 @@ export const getUserCommercialTracking = async (userId) => {
         [uid],
         [],
         'user_commercial_profiles'
+      ),
+      safeQueryRows(
+        `SELECT referral_code, is_active, created_at, retired_at
+         FROM user_dreamhost_referral_codes
+         WHERE user_id = ?
+         ORDER BY is_active DESC, created_at DESC, id DESC`,
+        [uid],
+        [],
+        'user_dreamhost_referral_codes'
       ),
       safeQueryRows(
         `SELECT id, user_id, referral_code, reported_purchase_date, external_transaction_id,
@@ -545,9 +543,20 @@ export const getUserCommercialTracking = async (userId) => {
     ]);
 
   const profileRow = profileRows[0] || null;
+  const whatsappExternalId = profileRow?.whatsapp_external_id || null;
   const referralCode = profileRow?.dreamhost_referral_code || null;
   const affiliateBaseUrl = getDreamhostAffiliateBaseUrl();
-  const affiliateLink = referralCode ? buildDreamhostAffiliateLink(referralCode) : null;
+  const affiliateLink = referralCode
+    ? buildDreamhostAffiliateLink({
+        referralCode,
+        whatsappExternalId,
+        baseUrl: affiliateBaseUrl
+      })
+    : null;
+
+  const previousReferralCodes = historyRows
+    .filter((r) => r.referral_code && r.referral_code !== referralCode)
+    .map((r) => r.referral_code);
 
   const operations = operationRows.map(formatOperationRow);
   const summary = computeOperationsFinancialSummary(operations);
@@ -609,13 +618,17 @@ export const getUserCommercialTracking = async (userId) => {
   return {
     userId: String(uid),
     profile: {
-      whatsappExternalId: profileRow?.whatsapp_external_id || null,
+      whatsappExternalId,
       whatsappLinkedAt: toIsoOrNull(profileRow?.whatsapp_linked_at),
+      whatsappPendingAssignment: !whatsappExternalId,
       referralCode,
       referralCreatedAt: toIsoOrNull(profileRow?.dreamhost_referral_created_at),
+      previousReferralCodes,
       affiliateLink,
       affiliateBaseUrl,
-      affiliateSubParam: DREAMHOST_AFFILIATE_SUB_PARAM,
+      affiliateSubParam: DREAMHOST_WHATSAPP_PARAM,
+      affiliateOpaqueParam: DREAMHOST_OPAQUE_CODE_PARAM,
+      affiliateWhatsappPlaceholder: DREAMHOST_WHATSAPP_PENDING_VALUE,
       affiliateCompatibilityNote: DREAMHOST_LINK_COMPATIBILITY_NOTE,
       commercialNote: profileRow?.commercial_note || null,
       updatedAt: toIsoOrNull(profileRow?.updated_at)
@@ -687,32 +700,100 @@ export const updateUserWhatsappContact = async (userId, { whatsappExternalId, co
   return getUserCommercialTracking(uid);
 };
 
+const recordReferralCodeHistorySafe = async (uid, referralCode, { isActive = true, retiredAt = null } = {}) => {
+  if (!referralCode) return;
+  try {
+    await pool.query(
+      `INSERT INTO user_dreamhost_referral_codes (user_id, referral_code, is_active, retired_at)
+       VALUES (?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         is_active = VALUES(is_active),
+         retired_at = COALESCE(VALUES(retired_at), retired_at)`,
+      [uid, referralCode, isActive ? 1 : 0, retiredAt]
+    );
+  } catch (err) {
+    if (err?.code === 'ER_NO_SUCH_TABLE') {
+      console.warn('[CommercialTracking] user_dreamhost_referral_codes missing; skipping history sync.');
+      return;
+    }
+    throw err;
+  }
+};
+
+const retireActiveReferralCodesSafe = async (uid, retiredAt) => {
+  try {
+    await pool.query(
+      `UPDATE user_dreamhost_referral_codes
+       SET is_active = 0, retired_at = COALESCE(retired_at, ?)
+       WHERE user_id = ? AND is_active = 1`,
+      [retiredAt, uid]
+    );
+  } catch (err) {
+    if (err?.code === 'ER_NO_SUCH_TABLE') return;
+    throw err;
+  }
+};
+
+const isReferralCodeAlreadyUsedInHistory = async (candidate) => {
+  try {
+    const [rows] = await pool.query(
+      'SELECT user_id FROM user_dreamhost_referral_codes WHERE referral_code = ? LIMIT 1',
+      [candidate]
+    );
+    return Array.isArray(rows) && rows.length > 0;
+  } catch (err) {
+    if (err?.code === 'ER_NO_SUCH_TABLE') return false;
+    throw err;
+  }
+};
+
 /**
  * Genera (de forma idempotente salvo `regenerate: true`) un código de referido opaco único
- * para el usuario y devuelve el enlace de afiliado DreamHost listo para copiar.
+ * para el usuario y devuelve el enlace de afiliado DreamHost con aff_sub (WhatsApp o "asignar")
+ * y aff_sub2 (código opaco).
+ *
+ * Al rotar explícitamente (`regenerate: true`), conserva el código anterior en
+ * `user_dreamhost_referral_codes` para poder conciliar compras provenientes de enlaces ya compartidos.
  */
 export const ensureUserDreamhostReferralLink = async (userId, { regenerate = false } = {}) => {
   const uid = await assertUserExists(userId);
 
   const [existingRows] = await pool.query(
-    'SELECT dreamhost_referral_code FROM user_commercial_profiles WHERE user_id = ? LIMIT 1',
+    'SELECT dreamhost_referral_code, whatsapp_external_id FROM user_commercial_profiles WHERE user_id = ? LIMIT 1',
     [uid]
   );
   const existingCode = existingRows?.[0]?.dreamhost_referral_code || null;
+  const whatsappExternalId = existingRows?.[0]?.whatsapp_external_id || null;
 
   if (existingCode && !regenerate) {
+    // Asegurar que el código activo esté indexado en el historial de conciliación
+    await recordReferralCodeHistorySafe(uid, existingCode, { isActive: true, retiredAt: null });
     return {
       referralCode: existingCode,
-      affiliateLink: buildDreamhostAffiliateLink(existingCode),
-      created: false
+      affiliateLink: buildDreamhostAffiliateLink({
+        referralCode: existingCode,
+        whatsappExternalId
+      }),
+      created: false,
+      previousReferralCode: null
     };
   }
 
-  // Reintentar hasta 5 veces en el caso remoto de colisión aleatoria
-  let newCode = null;
   const nowSql = formatSqlDateTime(new Date());
+
+  // Si se rota un código existente, conservarlo retirado (is_active=0) para futuras conciliaciones
+  if (existingCode && regenerate) {
+    await recordReferralCodeHistorySafe(uid, existingCode, { isActive: false, retiredAt: nowSql });
+    await retireActiveReferralCodesSafe(uid, nowSql);
+  }
+
+  // Reintentar hasta 5 veces en el caso remoto de colisión aleatoria (perfil activo o historial)
+  let newCode = null;
   for (let attempt = 0; attempt < 5; attempt++) {
     const candidate = generateOpaqueReferralCode();
+    if (await isReferralCodeAlreadyUsedInHistory(candidate)) {
+      continue;
+    }
     try {
       await pool.query(
         `INSERT INTO user_commercial_profiles (user_id, dreamhost_referral_code, dreamhost_referral_created_at)
@@ -723,6 +804,7 @@ export const ensureUserDreamhostReferralLink = async (userId, { regenerate = fal
            updated_at = NOW()`,
         [uid, candidate, nowSql]
       );
+      await recordReferralCodeHistorySafe(uid, candidate, { isActive: true, retiredAt: null });
       newCode = candidate;
       break;
     } catch (err) {
@@ -743,8 +825,224 @@ export const ensureUserDreamhostReferralLink = async (userId, { regenerate = fal
 
   return {
     referralCode: newCode,
-    affiliateLink: buildDreamhostAffiliateLink(newCode),
-    created: true
+    affiliateLink: buildDreamhostAffiliateLink({
+      referralCode: newCode,
+      whatsappExternalId
+    }),
+    created: true,
+    previousReferralCode: regenerate ? existingCode : null
+  };
+};
+
+/**
+ * Busca el `user_id` propietario de un código opaco consultando tanto el perfil activo
+ * como el historial de códigos rotados (`user_dreamhost_referral_codes`).
+ */
+const findUsersByOpaqueCode = async (opaqueCode) => {
+  if (!opaqueCode || !OPAQUE_REFERRAL_REGEX.test(opaqueCode)) return [];
+  const [activeRows, historyRows] = await Promise.all([
+    safeQueryRows(
+      'SELECT user_id FROM user_commercial_profiles WHERE dreamhost_referral_code = ? LIMIT 5',
+      [opaqueCode],
+      [],
+      'reconcile_active_opaque'
+    ),
+    safeQueryRows(
+      'SELECT user_id, is_active FROM user_dreamhost_referral_codes WHERE referral_code = ? LIMIT 5',
+      [opaqueCode],
+      [],
+      'reconcile_history_opaque'
+    )
+  ]);
+
+  const map = new Map();
+  for (const r of activeRows) {
+    map.set(String(r.user_id), { userId: String(r.user_id), isRetiredCode: false });
+  }
+  for (const r of historyRows) {
+    const key = String(r.user_id);
+    if (!map.has(key)) {
+      map.set(key, { userId: key, isRetiredCode: !(r.is_active === 1 || r.is_active === true) });
+    }
+  }
+  return Array.from(map.values());
+};
+
+/**
+ * Busca el `user_id` asociado a un identificador externo de WhatsApp.
+ * Nunca acepta ni consulta el marcador informativo "asignar".
+ */
+const findUsersByWhatsappExternalId = async (whatsappExternalId) => {
+  if (!whatsappExternalId) return [];
+  if (String(whatsappExternalId).trim().toLowerCase() === DREAMHOST_WHATSAPP_PENDING_VALUE) {
+    return [];
+  }
+  const rows = await safeQueryRows(
+    'SELECT user_id FROM user_commercial_profiles WHERE whatsapp_external_id = ? LIMIT 5',
+    [whatsappExternalId],
+    [],
+    'reconcile_whatsapp'
+  );
+  return rows.map((r) => String(r.user_id));
+};
+
+/**
+ * Resuelve a qué usuario de Aprende.Marketing corresponde una operación de DreamHost
+ * a partir de una URL o de los parámetros `aff_sub` y `aff_sub2`, respetando:
+ * - Estructura oficial v2 (`aff_sub2` principal + `aff_sub` WhatsApp o `asignar`).
+ * - Compatibilidad histórica con enlaces antiguos (solo WhatsApp en `aff_sub` o código opaco previo en `aff_sub`).
+ * - Códigos opacos rotados conservados en `user_dreamhost_referral_codes`.
+ * - Ante CUALQUIER ambigüedad o conflicto, exige conciliación manual en lugar de asignar a un usuario equivocado.
+ */
+export const resolveDreamhostUserForReconciliation = async (input) => {
+  const parsed = parseDreamhostTrackingParams(input);
+
+  if (parsed.requiresManualReconciliation) {
+    return {
+      status: 'manual_review_required',
+      format: parsed.format,
+      userId: null,
+      matchedBy: null,
+      isRetiredCode: false,
+      requiresManualReconciliation: true,
+      reason: parsed.reason,
+      parsed
+    };
+  }
+
+  // 1. Estructura oficial v2: aff_sub2 es el identificador principal
+  if (parsed.format === 'v2_dual_param') {
+    const [opaqueMatches, whatsappMatches] = await Promise.all([
+      findUsersByOpaqueCode(parsed.opaqueCode),
+      parsed.whatsappExternalId ? findUsersByWhatsappExternalId(parsed.whatsappExternalId) : Promise.resolve([])
+    ]);
+
+    if (opaqueMatches.length > 1) {
+      return {
+        status: 'ambiguous',
+        format: parsed.format,
+        userId: null,
+        matchedBy: null,
+        isRetiredCode: false,
+        requiresManualReconciliation: true,
+        reason: 'MULTIPLE_USERS_FOR_OPAQUE_CODE',
+        candidates: opaqueMatches.map((m) => m.userId),
+        parsed
+      };
+    }
+
+    if (opaqueMatches.length === 0) {
+      return {
+        status: whatsappMatches.length > 0 ? 'ambiguous' : 'unmatched',
+        format: parsed.format,
+        userId: null,
+        matchedBy: null,
+        isRetiredCode: false,
+        requiresManualReconciliation: true,
+        reason: whatsappMatches.length > 0 ? 'UNKNOWN_AFF_SUB2_WITH_WHATSAPP_MATCH' : 'OPAQUE_CODE_NOT_FOUND',
+        candidates: whatsappMatches,
+        parsed
+      };
+    }
+
+    const primary = opaqueMatches[0];
+
+    // Verificar que aff_sub (si no es "asignar") no contradiga al propietario de aff_sub2
+    const conflictingWhatsappUsers = whatsappMatches.filter((uid) => uid !== primary.userId);
+    if (conflictingWhatsappUsers.length > 0) {
+      return {
+        status: 'ambiguous',
+        format: parsed.format,
+        userId: null,
+        matchedBy: null,
+        isRetiredCode: primary.isRetiredCode,
+        requiresManualReconciliation: true,
+        reason: 'CONFLICTING_AFF_SUB_AND_AFF_SUB2',
+        candidates: Array.from(new Set([primary.userId, ...conflictingWhatsappUsers])),
+        parsed
+      };
+    }
+
+    return {
+      status: 'matched',
+      format: parsed.format,
+      userId: primary.userId,
+      matchedBy:
+        whatsappMatches.includes(primary.userId)
+          ? 'aff_sub2_and_aff_sub'
+          : 'aff_sub2_primary',
+      isRetiredCode: primary.isRetiredCode,
+      requiresManualReconciliation: false,
+      reason: null,
+      parsed
+    };
+  }
+
+  // 2. Compatibilidad histórica: código opaco en aff_sub (implementación previa de Fase 2)
+  if (parsed.format === 'legacy_opaque_in_aff_sub') {
+    const opaqueMatches = await findUsersByOpaqueCode(parsed.opaqueCode);
+    if (opaqueMatches.length === 1) {
+      return {
+        status: 'matched',
+        format: parsed.format,
+        userId: opaqueMatches[0].userId,
+        matchedBy: 'legacy_aff_sub_opaque',
+        isRetiredCode: opaqueMatches[0].isRetiredCode,
+        requiresManualReconciliation: false,
+        reason: null,
+        parsed
+      };
+    }
+    return {
+      status: opaqueMatches.length > 1 ? 'ambiguous' : 'unmatched',
+      format: parsed.format,
+      userId: null,
+      matchedBy: null,
+      isRetiredCode: false,
+      requiresManualReconciliation: true,
+      reason: opaqueMatches.length > 1 ? 'MULTIPLE_USERS_FOR_LEGACY_OPAQUE_CODE' : 'LEGACY_OPAQUE_CODE_NOT_FOUND',
+      candidates: opaqueMatches.map((m) => m.userId),
+      parsed
+    };
+  }
+
+  // 3. Compatibilidad histórica: identificador de WhatsApp únicamente en aff_sub (ej: aff_sub=132)
+  if (parsed.format === 'legacy_whatsapp_only') {
+    const whatsappMatches = await findUsersByWhatsappExternalId(parsed.whatsappExternalId);
+    if (whatsappMatches.length === 1) {
+      return {
+        status: 'matched',
+        format: parsed.format,
+        userId: whatsappMatches[0],
+        matchedBy: 'legacy_aff_sub_whatsapp',
+        isRetiredCode: false,
+        requiresManualReconciliation: false,
+        reason: null,
+        parsed
+      };
+    }
+    return {
+      status: whatsappMatches.length > 1 ? 'ambiguous' : 'unmatched',
+      format: parsed.format,
+      userId: null,
+      matchedBy: null,
+      isRetiredCode: false,
+      requiresManualReconciliation: true,
+      reason: whatsappMatches.length > 1 ? 'MULTIPLE_USERS_FOR_WHATSAPP_ID' : 'LEGACY_WHATSAPP_ID_NOT_FOUND',
+      candidates: whatsappMatches,
+      parsed
+    };
+  }
+
+  return {
+    status: 'manual_review_required',
+    format: parsed.format,
+    userId: null,
+    matchedBy: null,
+    isRetiredCode: false,
+    requiresManualReconciliation: true,
+    reason: parsed.reason || 'UNSUPPORTED_FORMAT',
+    parsed
   };
 };
 

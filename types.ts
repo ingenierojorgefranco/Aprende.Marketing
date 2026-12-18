@@ -413,11 +413,15 @@ export interface UserCommercialTracking {
   profile: {
     whatsappExternalId: string | null;
     whatsappLinkedAt: string | null;
+    whatsappPendingAssignment: boolean;
     referralCode: string | null;
     referralCreatedAt: string | null;
+    previousReferralCodes: string[];
     affiliateLink: string | null;
     affiliateBaseUrl: string;
     affiliateSubParam: string;
+    affiliateOpaqueParam: string;
+    affiliateWhatsappPlaceholder: string;
     affiliateCompatibilityNote: string;
     commercialNote: string | null;
     updatedAt: string | null;

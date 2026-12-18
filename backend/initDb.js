@@ -271,6 +271,20 @@ const initDb = async () => {
             CONSTRAINT fk_ucp_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
+        // Historial de códigos opacos DreamHost por usuario (conserva códigos rotados para conciliación histórica)
+        await connection.query(`CREATE TABLE IF NOT EXISTS user_dreamhost_referral_codes (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id ${userIdType} NOT NULL,
+            referral_code VARCHAR(40) NOT NULL,
+            is_active TINYINT(1) NOT NULL DEFAULT 1,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            retired_at DATETIME NULL,
+            UNIQUE KEY uq_udrc_referral_code (referral_code),
+            INDEX idx_udrc_user_id (user_id),
+            INDEX idx_udrc_user_active (user_id, is_active),
+            CONSTRAINT fk_udrc_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
         await connection.query(`CREATE TABLE IF NOT EXISTS dreamhost_operations (
             id INT AUTO_INCREMENT PRIMARY KEY,
             user_id ${userIdType} NOT NULL,

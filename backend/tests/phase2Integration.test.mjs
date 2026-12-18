@@ -93,20 +93,34 @@ test('Integración MySQL real Fase 2 (WhatsApp, enlace opaco DreamHost, operacio
       { expiresIn: '1h', algorithm: JWT_ALGORITHM }
     );
 
-    const contactRes = await reqJson(`/api/admin/users/${userId}/commercial-tracking/contact`, {
-      method: 'PUT',
-      token: adminToken,
-      body: { whatsappExternalId: `wa_${suffix}`, commercialNote: 'Prueba integración Fase 2' }
-    });
-    assert.equal(contactRes.status, 200);
+    const waId = `wa_${Math.floor(1000 + Math.random() * 8999)}`;
 
-    const linkRes = await reqJson(`/api/admin/users/${userId}/commercial-tracking/referral-link`, {
+    // 1. Generar enlace sin WhatsApp -> aff_sub=asignar y aff_sub2=amref_*
+    const linkBeforeWa = await reqJson(`/api/admin/users/${userId}/commercial-tracking/referral-link`, {
       method: 'POST',
       token: adminToken,
       body: {}
     });
-    assert.equal(linkRes.status, 200);
-    assert.match(linkRes.json.referralCode, /^amref_[a-f0-9]{12}$/);
+    assert.equal(linkBeforeWa.status, 200);
+    assert.match(linkBeforeWa.json.referralCode, /^amref_[a-f0-9]{12}$/);
+    const opaqueCode = linkBeforeWa.json.referralCode;
+    assert.equal(
+      linkBeforeWa.json.affiliateLink,
+      `https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=AprendeMark&url_id=146&aff_sub=asignar&aff_sub2=${opaqueCode}`
+    );
+
+    // 2. Asignar identificador externo de WhatsApp -> actualiza aff_sub conservando aff_sub2 intacto
+    const contactRes = await reqJson(`/api/admin/users/${userId}/commercial-tracking/contact`, {
+      method: 'PUT',
+      token: adminToken,
+      body: { whatsappExternalId: waId, commercialNote: 'Prueba integración Fase 2' }
+    });
+    assert.equal(contactRes.status, 200);
+    assert.equal(contactRes.json.tracking.profile.referralCode, opaqueCode);
+    assert.equal(
+      contactRes.json.tracking.profile.affiliateLink,
+      `https://click.dreamhost.com/aff_c?offer_id=8&aff_id=3330&source=AprendeMark&url_id=146&aff_sub=${waId}&aff_sub2=${opaqueCode}`
+    );
 
     const txId = `DH-${suffix}`;
     const opRes = await reqJson(`/api/admin/users/${userId}/commercial-tracking/dreamhost-operations`, {
@@ -156,6 +170,7 @@ test('Integración MySQL real Fase 2 (WhatsApp, enlace opaco DreamHost, operacio
   } finally {
     for (const uid of createdUserIds) {
       await pool.query('DELETE FROM dreamhost_operations WHERE user_id = ?', [uid]).catch(() => {});
+      await pool.query('DELETE FROM user_dreamhost_referral_codes WHERE user_id = ?', [uid]).catch(() => {});
       await pool.query('DELETE FROM user_commercial_profiles WHERE user_id = ?', [uid]).catch(() => {});
       await pool.query('DELETE FROM system_activity_logs WHERE user_id = ?', [uid]).catch(() => {});
       await pool.query('DELETE FROM users WHERE id = ?', [uid]).catch(() => {});

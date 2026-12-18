@@ -1962,7 +1962,13 @@ export const api = {
     generateAdminUserDreamhostReferralLink: async (
         userId: string,
         regenerate = false
-    ): Promise<{ referralCode: string; affiliateLink: string; created: boolean; tracking: UserCommercialTracking | null }> => {
+    ): Promise<{
+        referralCode: string;
+        affiliateLink: string;
+        created: boolean;
+        previousReferralCode?: string | null;
+        tracking: UserCommercialTracking | null;
+    }> => {
         const res = await fetchWithFallback(`/admin/users/${userId}/commercial-tracking/referral-link`, {
             method: 'POST',
             headers: getAuthHeaders(),
@@ -1972,6 +1978,7 @@ export const api = {
             referralCode: res?.referralCode,
             affiliateLink: res?.affiliateLink,
             created: Boolean(res?.created),
+            previousReferralCode: res?.previousReferralCode ?? null,
             tracking: (res?.tracking as UserCommercialTracking | null) ?? null
         };
     },

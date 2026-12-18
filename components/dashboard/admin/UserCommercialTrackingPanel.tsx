@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   UserCommercialTracking,
   DreamhostOperation,
@@ -6,6 +6,12 @@ import {
   DreamhostCommissionStatus
 } from '../../../types';
 import { api } from '../../../services/api';
+import {
+  buildDreamhostAffiliateLink,
+  DREAMHOST_WHATSAPP_PARAM,
+  DREAMHOST_OPAQUE_CODE_PARAM,
+  DREAMHOST_WHATSAPP_PENDING_VALUE
+} from '../../../shared/dreamhostAffiliateLink';
 import {
   AlertTriangle,
   Briefcase,
@@ -179,6 +185,29 @@ export const UserCommercialTrackingPanel: React.FC<UserCommercialTrackingPanelPr
     }
   }, [tracking?.userId, tracking?.profile.whatsappExternalId, tracking?.profile.commercialNote]);
 
+  // Construcción centralizada idéntica al backend (aff_sub=WhatsApp/asignar, aff_sub2=código opaco)
+  const resolvedAffiliateLink = useMemo(() => {
+    if (!tracking?.profile.referralCode) return null;
+    try {
+      return buildDreamhostAffiliateLink({
+        referralCode: tracking.profile.referralCode,
+        whatsappExternalId: tracking.profile.whatsappExternalId,
+        baseUrl: tracking.profile.affiliateBaseUrl
+      });
+    } catch {
+      return tracking.profile.affiliateLink || null;
+    }
+  }, [
+    tracking?.profile.referralCode,
+    tracking?.profile.whatsappExternalId,
+    tracking?.profile.affiliateBaseUrl,
+    tracking?.profile.affiliateLink
+  ]);
+
+  useEffect(() => {
+    setCopiedTarget(null);
+  }, [resolvedAffiliateLink]);
+
   const handleCopyText = async (text: string, target: 'link' | 'code') => {
     try {
       await navigator.clipboard.writeText(text);
@@ -200,7 +229,12 @@ export const UserCommercialTrackingPanel: React.FC<UserCommercialTrackingPanelPr
       if (res.tracking) {
         onTrackingUpdated(res.tracking);
       }
-      setContactFeedback({ type: 'ok', msg: 'Identificador de WhatsApp actualizado.' });
+      setContactFeedback({
+        type: 'ok',
+        msg: res.tracking?.profile.referralCode
+          ? 'Identificador de WhatsApp actualizado. Se actualizó aff_sub conservando aff_sub2 intacto.'
+          : 'Identificador de WhatsApp actualizado.'
+      });
     } catch (e: any) {
       setContactFeedback({
         type: 'err',
@@ -400,23 +434,34 @@ export const UserCommercialTrackingPanel: React.FC<UserCommercialTrackingPanelPr
             <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
             Identificación de Contacto WhatsApp (Opcional)
           </h5>
-          {tracking.profile.whatsappLinkedAt && (
-            <span className="text-[11px] text-gray-500">
-              Vinculado el {formatDate(tracking.profile.whatsappLinkedAt)}
-            </span>
-          )}
+          <div className="flex items-center gap-2">
+            {tracking.profile.whatsappExternalId ? (
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                {DREAMHOST_WHATSAPP_PARAM}={tracking.profile.whatsappExternalId}
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                Pendiente de asignación ({DREAMHOST_WHATSAPP_PARAM}={DREAMHOST_WHATSAPP_PENDING_VALUE})
+              </span>
+            )}
+            {tracking.profile.whatsappLinkedAt && (
+              <span className="text-[11px] text-gray-500">
+                Vinculado el {formatDate(tracking.profile.whatsappLinkedAt)}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           <div>
             <label className="block text-[11px] font-semibold text-gray-400 mb-1">
-              Identificador externo de WhatsApp
+              Identificador externo de WhatsApp ({DREAMHOST_WHATSAPP_PARAM})
             </label>
             <input
               type="text"
               value={whatsappInput}
               onChange={(e) => setWhatsappInput(e.target.value)}
-              placeholder="Ej: wa_contact_57300... o ID externo del chat"
+              placeholder="Ej: 132 (identificador interno del contacto, sin teléfono)"
               className="w-full bg-black border border-gray-700 rounded-lg px-3 py-2 text-white font-mono text-xs focus:border-emerald-500 outline-none"
             />
           </div>
@@ -455,7 +500,7 @@ export const UserCommercialTrackingPanel: React.FC<UserCommercialTrackingPanelPr
         </div>
       </div>
 
-      {/* 2. Enlace personalizado de afiliación DreamHost (Código opaco sin PII) */}
+      {/* 2. Enlace personalizado de afiliación DreamHost (aff_sub=WhatsApp/asignar · aff_sub2=Código opaco) */}
       <div className="bg-gray-900/70 border border-gray-800 rounded-xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-800">
           <h5 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
@@ -463,14 +508,22 @@ export const UserCommercialTrackingPanel: React.FC<UserCommercialTrackingPanelPr
             Enlace Personalizado de Afiliación DreamHost
           </h5>
           <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-orange-500/15 text-orange-300 border border-orange-500/30">
-            Sin email ni teléfono · param: {tracking.profile.affiliateSubParam}
+            {tracking.profile.affiliateSubParam || DREAMHOST_WHATSAPP_PARAM}: WhatsApp ·{' '}
+            {tracking.profile.affiliateOpaqueParam || DREAMHOST_OPAQUE_CODE_PARAM}: Código opaco
           </span>
         </div>
 
         {!tracking.profile.referralCode ? (
           <div className="p-4 rounded-lg bg-black/40 border border-gray-800 border-dashed flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="text-xs text-gray-400">
-              Este usuario aún no tiene un identificador opaco asignado para DreamHost.
+            <div className="text-xs text-gray-400 space-y-0.5">
+              <p>Este usuario aún no tiene un código opaco ({DREAMHOST_OPAQUE_CODE_PARAM}) asignado para DreamHost.</p>
+              {!tracking.profile.whatsappExternalId && (
+                <p className="text-[11px] text-amber-300/90">
+                  Identificador de WhatsApp pendiente de asignación: se generará con{' '}
+                  <code className="font-mono">{DREAMHOST_WHATSAPP_PARAM}={DREAMHOST_WHATSAPP_PENDING_VALUE}</code>{' '}
+                  hasta que lo asignes arriba.
+                </p>
+              )}
             </div>
             <button
               type="button"
@@ -484,10 +537,27 @@ export const UserCommercialTrackingPanel: React.FC<UserCommercialTrackingPanelPr
           </div>
         ) : (
           <div className="space-y-2.5">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <div className="bg-black/50 border border-gray-800 rounded-lg p-2.5">
+                <span className="text-[10px] uppercase tracking-wider text-gray-500 block">
+                  {DREAMHOST_WHATSAPP_PARAM}: identificador externo de WhatsApp
+                </span>
+                {tracking.profile.whatsappExternalId ? (
+                  <code className="text-emerald-300 font-mono font-bold text-xs break-all">
+                    {tracking.profile.whatsappExternalId}
+                  </code>
+                ) : (
+                  <span className="text-amber-300 text-xs font-medium">
+                    Pendiente de asignación (<code className="font-mono">{DREAMHOST_WHATSAPP_PENDING_VALUE}</code>)
+                  </span>
+                )}
+              </div>
+
               <div className="bg-black/50 border border-gray-800 rounded-lg p-2.5 flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <span className="text-[10px] uppercase tracking-wider text-gray-500 block">Código opaco</span>
+                  <span className="text-[10px] uppercase tracking-wider text-gray-500 block">
+                    {DREAMHOST_OPAQUE_CODE_PARAM}: código opaco de Aprende.Marketing
+                  </span>
                   <code className="text-orange-300 font-mono font-bold text-xs break-all">
                     {tracking.profile.referralCode}
                   </code>
@@ -496,7 +566,7 @@ export const UserCommercialTrackingPanel: React.FC<UserCommercialTrackingPanelPr
                   type="button"
                   onClick={() => handleCopyText(tracking.profile.referralCode!, 'code')}
                   className="p-1.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-200 shrink-0"
-                  title="Copiar código opaco"
+                  title="Copiar código opaco (aff_sub2)"
                 >
                   {copiedTarget === 'code' ? (
                     <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -505,44 +575,55 @@ export const UserCommercialTrackingPanel: React.FC<UserCommercialTrackingPanelPr
                   )}
                 </button>
               </div>
+            </div>
 
-              <div className="sm:col-span-2 bg-black/50 border border-gray-800 rounded-lg p-2.5 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <span className="text-[10px] uppercase tracking-wider text-gray-500 block">
-                    Enlace personalizado listo para compartir
-                  </span>
-                  <p className="text-gray-200 font-mono text-[11px] break-all">
-                    {tracking.profile.affiliateLink}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleCopyText(tracking.profile.affiliateLink!, 'link')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FF5A1F] hover:bg-[#FF6D2E] text-white text-xs font-bold transition"
-                  >
-                    {copiedTarget === 'link' ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" /> Copiado
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" /> Copiar
-                      </>
-                    )}
-                  </button>
-                  <a
-                    href={tracking.profile.affiliateLink || '#'}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="p-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300"
-                    title="Abrir enlace en nueva pestaña"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                </div>
+            <div className="bg-black/50 border border-gray-800 rounded-lg p-2.5 flex items-center justify-between gap-2 text-xs">
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase tracking-wider text-gray-500 block">
+                  Enlace personalizado listo para compartir
+                </span>
+                <p className="text-gray-200 font-mono text-[11px] break-all">
+                  {resolvedAffiliateLink}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => resolvedAffiliateLink && handleCopyText(resolvedAffiliateLink, 'link')}
+                  disabled={!resolvedAffiliateLink}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FF5A1F] hover:bg-[#FF6D2E] disabled:opacity-50 text-white text-xs font-bold transition"
+                >
+                  {copiedTarget === 'link' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" /> Copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" /> Copiar
+                    </>
+                  )}
+                </button>
+                <a
+                  href={resolvedAffiliateLink || '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300"
+                  title="Abrir enlace en nueva pestaña"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
               </div>
             </div>
+
+            {Array.isArray(tracking.profile.previousReferralCodes) &&
+              tracking.profile.previousReferralCodes.length > 0 && (
+                <div className="text-[11px] text-gray-400 bg-black/30 border border-gray-800/80 rounded-lg px-2.5 py-1.5">
+                  <span className="text-gray-500">Códigos anteriores conservados para conciliación: </span>
+                  <span className="font-mono text-gray-300">
+                    {tracking.profile.previousReferralCodes.join(', ')}
+                  </span>
+                </div>
+              )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-500">
               <span>Generado el {formatDate(tracking.profile.referralCreatedAt)}</span>
@@ -556,7 +637,7 @@ export const UserCommercialTrackingPanel: React.FC<UserCommercialTrackingPanelPr
                 </button>
               ) : (
                 <div className="flex items-center gap-2 bg-amber-950/40 border border-amber-700/50 rounded-lg px-2.5 py-1 text-amber-200">
-                  <span>¿Generar nuevo código? El anterior se mantendrá en operaciones ya registradas.</span>
+                  <span>¿Generar nuevo código? El código anterior seguirá siendo reconocible para conciliar enlaces ya compartidos.</span>
                   <button
                     type="button"
                     onClick={() => handleGenerateReferralLink(true)}
