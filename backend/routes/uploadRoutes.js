@@ -2,6 +2,7 @@ import express from 'express';
 import multer from 'multer';
 import { Storage } from '@google-cloud/storage';
 import path from 'path';
+import pool from '../db.js';
 import { authMiddleware } from '../authMiddleware.js';
 
 const router = express.Router();
@@ -17,6 +18,52 @@ const upload = multer({
     fileSize: 50 * 1024 * 1024, // 50MB limit
   },
 });
+
+const sanitizeSegment = (raw, fallback) => {
+  if (raw === undefined || raw === null) return fallback;
+  const trimmed = String(raw).trim();
+  if (!trimmed || trimmed === 'undefined' || trimmed === 'null') return fallback;
+  const cleaned = trimmed.replace(/[^a-zA-Z0-9_-]/g, '');
+  return cleaned || fallback;
+};
+
+const getUserTempProjectId = (userId) => `temp_user_${sanitizeSegment(userId, '0')}`;
+
+const verifyProjectOwnership = async (projectId, user) => {
+  if (!user) return { allowed: false, status: 401, error: 'Usuario no autenticado' };
+  if (user.role === 'admin') return { allowed: true };
+
+  // Carpeta temporal estrictamente aislada por usuario: temp_user_<userId>
+  const tempUserMatch = String(projectId).match(/^temp_user_(\d+)$/);
+  if (tempUserMatch) {
+    if (tempUserMatch[1] === String(user.id)) {
+      return { allowed: true };
+    }
+    return { allowed: false, status: 403, error: 'No tienes permiso para gestionar archivos temporales de otro usuario' };
+  }
+
+  // Bloquear acceso de usuarios estándar a la carpeta temporal compartida heredada ("temp")
+  if (projectId === 'temp') {
+    return { allowed: false, status: 403, error: 'Acceso no autorizado a carpeta temporal compartida' };
+  }
+
+  if (/^\d+$/.test(String(projectId))) {
+    const [rows] = await pool.query(
+      'SELECT id, user_id, is_master FROM projects WHERE id = ?',
+      [parseInt(String(projectId), 10)]
+    );
+    if (rows.length === 0) {
+      return { allowed: false, status: 404, error: 'Proyecto no encontrado' };
+    }
+    const proj = rows[0];
+    if (proj.is_master || String(proj.user_id) !== String(user.id)) {
+      return { allowed: false, status: 403, error: 'No tienes permiso para gestionar archivos de este proyecto' };
+    }
+    return { allowed: true };
+  }
+
+  return { allowed: false, status: 403, error: 'Identificador de proyecto no autorizado' };
+};
 
 /**
  * Helper para extraer bucketName y blobName desde URLs de GCS
@@ -61,23 +108,30 @@ function extractGcsInfo(inputUrl, defaultBucket) {
   }
 }
 
-router.post('/', upload.single('file'), async (req, res) => {
+router.post('/', authMiddleware, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No file uploaded' });
     }
 
     const file = req.file;
-    const ext = path.extname(file.originalname) || '';
-    const baseName = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_').substring(0, 60);
+    const ext = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '') || '';
+    const baseName = path.basename(file.originalname, path.extname(file.originalname)).replace(/[^a-zA-Z0-9_-]/g, '_').substring(0, 60);
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e4);
     const cleanFileName = baseName ? `${uniqueSuffix}-${baseName}${ext}` : `${uniqueSuffix}${ext}`;
 
     // Estructura: Proyect/{projectId}/{folderType}/{fileName}
-    const rawProjectId = req.body?.projectId || req.query?.projectId;
-    const projectId = (rawProjectId && String(rawProjectId).trim() !== '' && String(rawProjectId).trim() !== 'undefined')
-      ? String(rawProjectId).trim()
-      : 'temp';
+    // Las subidas temporales se aíslan automáticamente por usuario (temp_user_<userId>)
+    const requestedProjectId = sanitizeSegment(req.body?.projectId || req.query?.projectId, 'temp');
+    const projectId = requestedProjectId === 'temp'
+      ? getUserTempProjectId(req.user.id)
+      : requestedProjectId;
+
+    // Validar propiedad del proyecto o de la carpeta temporal del usuario
+    const ownership = await verifyProjectOwnership(projectId, req.user);
+    if (!ownership.allowed) {
+      return res.status(ownership.status).json({ error: ownership.error });
+    }
 
     const rawFolder = req.body?.folderType || req.query?.folderType || 'images';
     const folderType = String(rawFolder).trim().toLowerCase();
@@ -86,16 +140,13 @@ router.post('/', upload.single('file'), async (req, res) => {
     if (folderType.includes('leadmagnet')) {
       destinationBlobName = `Proyect/${projectId}/leadmagnets/${cleanFileName}`;
     } else if (folderType === 'articles') {
-      const rawArticleId = req.body?.articleId || req.query?.articleId || 'temp_article';
-      const articleId = (rawArticleId && String(rawArticleId).trim() !== '' && String(rawArticleId).trim() !== 'undefined')
-        ? String(rawArticleId).trim()
-        : 'temp_article';
+      const articleId = sanitizeSegment(req.body?.articleId || req.query?.articleId, 'temp_article');
       destinationBlobName = `Proyect/${projectId}/images/articles/${articleId}/${cleanFileName}`;
     } else if (folderType === 'carrouseles' || folderType === 'carousels') {
-      const rawCarouselId = req.body?.carouselId || req.query?.carouselId || req.body?.carrouselId || req.query?.carrouselId;
-      const carouselId = (rawCarouselId && String(rawCarouselId).trim() !== '' && String(rawCarouselId).trim() !== 'undefined')
-        ? String(rawCarouselId).trim()
-        : 'temp_carousel';
+      const carouselId = sanitizeSegment(
+        req.body?.carouselId || req.query?.carouselId || req.body?.carrouselId || req.query?.carrouselId,
+        'temp_carousel'
+      );
       destinationBlobName = `Proyect/${projectId}/carrouseles/${carouselId}/${cleanFileName}`;
     } else {
       destinationBlobName = `Proyect/${projectId}/images/${cleanFileName}`;
@@ -154,6 +205,25 @@ const handleDeleteGcsFile = async (req, res) => {
         isExternal: true,
         message: 'La URL es externa y no reside en Google Cloud Storage'
       });
+    }
+
+    // Restringir borrado al bucket configurado y validar propiedad del proyecto si corresponde
+    if (gcsInfo.bucketName && gcsInfo.bucketName !== bucketName) {
+      return res.status(403).json({ error: 'Bucket no autorizado' });
+    }
+    if (gcsInfo.blobName.includes('..')) {
+      return res.status(400).json({ error: 'Ruta de archivo inválida' });
+    }
+
+    const projectMatch = gcsInfo.blobName.match(/^Proyect\/([^/]+)\//);
+    if (projectMatch) {
+      const targetProjectId = projectMatch[1];
+      const ownership = await verifyProjectOwnership(targetProjectId, req.user);
+      if (!ownership.allowed) {
+        return res.status(ownership.status).json({ error: ownership.error });
+      }
+    } else if (req.user?.role !== 'admin') {
+      return res.status(403).json({ error: 'No tienes permiso para eliminar este archivo' });
     }
 
     const targetBucket = storage.bucket(gcsInfo.bucketName || bucketName);

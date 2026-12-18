@@ -3051,7 +3051,7 @@ export const api = {
         }
         return await fetchWithFallback('/gemini', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getAuthHeaders(),
             body: JSON.stringify({
                 contents: prompt,
                 config: config

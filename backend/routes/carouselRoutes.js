@@ -20,15 +20,38 @@ const safeParseJson = (data) => {
     }
 };
 
+const resolveAuthorizedProject = async (projectId, user, { allowMasterRead = false } = {}) => {
+    const [rows] = await pool.query(
+        'SELECT id, user_id, is_master, master_parent_id FROM projects WHERE id = ?',
+        [projectId]
+    );
+    if (rows.length === 0) {
+        return { allowed: false, status: 404, error: 'Proyecto no encontrado' };
+    }
+    const project = rows[0];
+    const isAdmin = user && user.role === 'admin';
+    const isOwner = user && String(project.user_id) === String(user.id);
+    const isMaster = Boolean(project.is_master);
+
+    if (isAdmin) return { allowed: true, project };
+    if (isOwner && !isMaster) return { allowed: true, project };
+    if (allowMasterRead && isMaster) return { allowed: true, project };
+
+    return { allowed: false, status: 403, error: 'No tienes permiso para acceder o modificar recursos de este proyecto' };
+};
+
 /**
  * Obtiene los carruseles asignados a un proyecto
  */
 router.get('/project/:projectId', async (req, res) => {
     const { projectId } = req.params;
     try {
-        const [proj] = await pool.query('SELECT master_parent_id, is_master FROM projects WHERE id = ?', [projectId]);
-        const masterParentId = proj[0]?.master_parent_id;
-        const isMaster = !!proj[0]?.is_master;
+        const access = await resolveAuthorizedProject(projectId, req.user, { allowMasterRead: true });
+        if (!access.allowed) {
+            return res.status(access.status).json({ error: access.error });
+        }
+        const masterParentId = access.project.master_parent_id;
+        const isMaster = Boolean(access.project.is_master);
         const isAdmin = req.user && req.user.role === 'admin';
 
         let effectiveMasterParentId = masterParentId;
@@ -161,7 +184,19 @@ router.get('/library', async (req, res) => {
 
         let effectiveMasterProjectId = masterProjectId;
 
-        if (!effectiveMasterProjectId && projectId) {
+        if (projectId && !isAdmin) {
+            const access = await resolveAuthorizedProject(projectId, req.user, { allowMasterRead: true });
+            if (!access.allowed) {
+                return res.status(access.status).json({ error: access.error });
+            }
+            if (!effectiveMasterProjectId) {
+                if (access.project.master_parent_id) {
+                    effectiveMasterProjectId = access.project.master_parent_id;
+                } else if (access.project.is_master) {
+                    effectiveMasterProjectId = projectId;
+                }
+            }
+        } else if (!effectiveMasterProjectId && projectId) {
             const [projRows] = await pool.query('SELECT master_parent_id, is_master FROM projects WHERE id = ?', [projectId]);
             if (projRows.length > 0) {
                 if (projRows[0].master_parent_id) {
@@ -250,6 +285,11 @@ router.post('/unlock-single', async (req, res) => {
     }
 
     try {
+        const access = await resolveAuthorizedProject(projectId, req.user, { allowMasterRead: false });
+        if (!access.allowed) {
+            return res.status(access.status).json({ error: access.error });
+        }
+
         const effectiveLimits = await getEffectiveLimits(req.user.id);
         const maxAllowed = effectiveLimits.maxCarousels;
         
@@ -270,7 +310,17 @@ router.post('/unlock-single', async (req, res) => {
             }
         }
 
-        const [masterRows] = await pool.query('SELECT * FROM project_carousels WHERE id = ?', [cleanMasterCarouselId]);
+        let masterRows = [];
+        if (req.user.role === 'admin') {
+            [masterRows] = await pool.query('SELECT * FROM project_carousels WHERE id = ?', [cleanMasterCarouselId]);
+        } else {
+            [masterRows] = await pool.query(
+                `SELECT pc.* FROM project_carousels pc
+                 JOIN projects p ON pc.project_id = p.id
+                 WHERE pc.id = ? AND p.is_master = 1`,
+                [cleanMasterCarouselId]
+            );
+        }
         if (masterRows.length === 0) return res.status(404).json({ error: "Carrusel maestro no encontrado" });
         const master = masterRows[0];
 
@@ -309,6 +359,11 @@ router.post('/unlock-multiple', async (req, res) => {
     }
 
     try {
+        const access = await resolveAuthorizedProject(projectId, req.user, { allowMasterRead: false });
+        if (!access.allowed) {
+            return res.status(access.status).json({ error: access.error });
+        }
+
         const effectiveLimits = await getEffectiveLimits(req.user.id);
         const maxAllowed = effectiveLimits.maxCarousels;
         
@@ -329,7 +384,17 @@ router.post('/unlock-multiple', async (req, res) => {
             }
         }
 
-        const [masterRows] = await pool.query('SELECT * FROM project_carousels WHERE id IN (?)', [cleanMasterCarouselIds]);
+        let masterRows = [];
+        if (req.user.role === 'admin') {
+            [masterRows] = await pool.query('SELECT * FROM project_carousels WHERE id IN (?)', [cleanMasterCarouselIds]);
+        } else {
+            [masterRows] = await pool.query(
+                `SELECT pc.* FROM project_carousels pc
+                 JOIN projects p ON pc.project_id = p.id
+                 WHERE pc.id IN (?) AND p.is_master = 1`,
+                [cleanMasterCarouselIds]
+            );
+        }
         if (masterRows.length === 0) return res.status(404).json({ error: "Carruseles maestros no encontrados" });
 
         const results = [];
@@ -355,10 +420,12 @@ router.post('/unlock-multiple', async (req, res) => {
 router.post('/unlock-more/:projectId', async (req, res) => {
     const { projectId } = req.params;
     try {
-        const [projectData] = await pool.query('SELECT master_parent_id FROM projects WHERE id = ?', [projectId]);
-        if (projectData.length === 0) return res.status(404).json({ error: "Proyecto no encontrado" });
+        const access = await resolveAuthorizedProject(projectId, req.user, { allowMasterRead: false });
+        if (!access.allowed) {
+            return res.status(access.status).json({ error: access.error });
+        }
         
-        const masterParentId = projectData[0].master_parent_id;
+        const masterParentId = access.project.master_parent_id;
         if (!masterParentId) return res.status(400).json({ error: "Este proyecto no está vinculado a una biblioteca maestra." });
 
         const effectiveLimits = await getEffectiveLimits(req.user.id);
@@ -466,27 +533,50 @@ router.put('/:id', async (req, res) => {
             values.push(normalizedIsActive);
         }
 
-        if (fields.length > 0) {
-            let masterCarouselId = null;
-            const [existing] = await pool.query('SELECT id, master_carousel_id FROM project_carousels WHERE id = ?', [cleanId]);
-            if (existing.length === 0) {
-                return res.status(404).json({ error: `Carrusel con ID ${cleanId} no encontrado en la base de datos` });
-            }
-            if (existing[0].master_carousel_id) {
-                masterCarouselId = existing[0].master_carousel_id;
-            }
+        const [existing] = await pool.query(
+            `SELECT c.id, c.project_id, c.master_carousel_id, p.user_id AS project_owner_id, p.is_master AS project_is_master
+             FROM project_carousels c
+             JOIN projects p ON c.project_id = p.id
+             WHERE c.id = ?`,
+            [cleanId]
+        );
+        if (existing.length === 0) {
+            return res.status(404).json({ error: `Carrusel con ID ${cleanId} no encontrado en la base de datos` });
+        }
 
-            if (masterCarouselId) {
-                // Sincronizar carrusel clonado, carrusel maestro y otros clones del mismo carrusel
-                await pool.query(
-                    `UPDATE project_carousels SET ${fields.join(', ')} WHERE id = ? OR id = ? OR master_carousel_id = ?`,
-                    [...values, cleanId, masterCarouselId, masterCarouselId]
-                );
+        const targetCarousel = existing[0];
+        const isAdmin = req.user && req.user.role === 'admin';
+        const isOwner = req.user && String(targetCarousel.project_owner_id) === String(req.user.id);
+        const isMasterResource = Boolean(targetCarousel.project_is_master);
+
+        if (!isAdmin && (!isOwner || isMasterResource)) {
+            return res.status(403).json({ error: 'No tienes permiso para modificar este carrusel' });
+        }
+
+        if (fields.length > 0) {
+            if (isAdmin) {
+                // Solo los administradores propagan cambios entre carrusel maestro y clones
+                if (targetCarousel.master_carousel_id) {
+                    await pool.query(
+                        `UPDATE project_carousels SET ${fields.join(', ')} WHERE id = ? OR id = ? OR master_carousel_id = ?`,
+                        [...values, cleanId, targetCarousel.master_carousel_id, targetCarousel.master_carousel_id]
+                    );
+                } else if (isMasterResource) {
+                    await pool.query(
+                        `UPDATE project_carousels SET ${fields.join(', ')} WHERE id = ? OR master_carousel_id = ?`,
+                        [...values, cleanId, cleanId]
+                    );
+                } else {
+                    await pool.query(
+                        `UPDATE project_carousels SET ${fields.join(', ')} WHERE id = ?`,
+                        [...values, cleanId]
+                    );
+                }
             } else {
-                // Sincronizar carrusel maestro y todos los clones que apunten a él
+                // Usuarios estándar únicamente modifican su propio registro aislado
                 await pool.query(
-                    `UPDATE project_carousels SET ${fields.join(', ')} WHERE id = ? OR master_carousel_id = ?`,
-                    [...values, cleanId, cleanId]
+                    `UPDATE project_carousels SET ${fields.join(', ')} WHERE id = ?`,
+                    [...values, cleanId]
                 );
             }
         }
@@ -502,7 +592,15 @@ router.put('/:id', async (req, res) => {
  */
 router.post('/', async (req, res) => {
     const { projectId, title, psychologicalStrategy, contentJson } = req.body;
+    if (!projectId) {
+        return res.status(400).json({ error: 'Falta el ID del proyecto (projectId)' });
+    }
     try {
+        const access = await resolveAuthorizedProject(projectId, req.user, { allowMasterRead: false });
+        if (!access.allowed) {
+            return res.status(access.status).json({ error: access.error });
+        }
+
         const effectiveLimits = await getEffectiveLimits(req.user.id);
         const maxAllowed = effectiveLimits.maxCarousels;
         
@@ -547,22 +645,38 @@ router.delete('/:id', async (req, res) => {
         return res.status(400).json({ error: "ID de carrusel inválido" });
     }
     try {
-        // 1. Obtener el projectId antes de eliminar el registro
-        const [rows] = await pool.query('SELECT project_id FROM project_carousels WHERE id = ?', [cleanId]);
+        // 1. Obtener el carrusel y su proyecto propietario para verificar autorización ANTES de tocar GCS o BD
+        const [rows] = await pool.query(
+            `SELECT c.id, c.project_id, p.user_id AS project_owner_id, p.is_master AS project_is_master
+             FROM project_carousels c
+             JOIN projects p ON c.project_id = p.id
+             WHERE c.id = ?`,
+            [cleanId]
+        );
+        if (rows.length === 0) {
+            return res.status(404).json({ error: `Carrusel con ID ${cleanId} no encontrado` });
+        }
+
+        const targetCarousel = rows[0];
+        const isAdmin = req.user && req.user.role === 'admin';
+        const isOwner = req.user && String(targetCarousel.project_owner_id) === String(req.user.id);
+        const isMasterResource = Boolean(targetCarousel.project_is_master);
+
+        if (!isAdmin && (!isOwner || isMasterResource)) {
+            return res.status(403).json({ error: 'No tienes permiso para eliminar este carrusel' });
+        }
+
+        const projectId = targetCarousel.project_id;
         
-        if (rows.length > 0) {
-            const projectId = rows[0].project_id;
-            
-            // 2. Eliminar físicamente todos los archivos subidos al bucket bajo la subcarpeta del carrusel específico
-            try {
-                const prefix = `Proyect/${projectId}/carrouseles/${cleanId}/`;
-                const bucket = storage.bucket(bucketName);
-                await bucket.deleteFiles({ prefix });
-                console.log(`[GCS Clean] Eliminados todos los archivos bajo el prefijo del carrusel: ${prefix}`);
-            } catch (gcsError) {
-                // No detenemos el flujo si falla GCS para evitar que se bloquee el borrado del carrusel
-                console.error('[GCS Clean Error] Error al eliminar archivos del bucket:', gcsError);
-            }
+        // 2. Eliminar físicamente todos los archivos subidos al bucket bajo la subcarpeta del carrusel específico
+        try {
+            const prefix = `Proyect/${projectId}/carrouseles/${cleanId}/`;
+            const bucket = storage.bucket(bucketName);
+            await bucket.deleteFiles({ prefix });
+            console.log(`[GCS Clean] Eliminados todos los archivos bajo el prefijo del carrusel: ${prefix}`);
+        } catch (gcsError) {
+            // No detenemos el flujo si falla GCS para evitar que se bloquee el borrado del carrusel
+            console.error('[GCS Clean Error] Error al eliminar archivos del bucket:', gcsError);
         }
 
         // 3. Eliminar el registro de la base de datos

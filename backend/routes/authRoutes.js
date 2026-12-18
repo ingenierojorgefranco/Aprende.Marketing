@@ -4,11 +4,11 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import pool from '../db.js';
 import { authMiddleware } from '../authMiddleware.js';
+import { JWT_SECRET, JWT_ALGORITHM } from '../jwtConfig.js';
 import { resolvePlanTracking, formatMySqlDate } from '../planTrackingHelper.js';
 import * as systemeIoService from '../systemeIoService.js';
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'DEV_ONLY_CHANGE_THIS_IN_PROD';
 
 // Default limits for new users (initially seeded, but will be overwritten by DB starter plan limits)
 export let DEFAULT_LIMITS = {
@@ -59,7 +59,7 @@ const createToken = (user) => {
     email: user.email,
     role: user.role || 'user',
   };
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d', algorithm: JWT_ALGORITHM });
 };
 
 const limitsCache = new Map();
@@ -509,8 +509,11 @@ export const logSystemActivity = async (userId, userName, actionType, entityType
 
 // Register Route
 router.post('/register', async (req, res) => {
-  const { name, email, password, role } = req.body;
+  const { name, email, password } = req.body;
   if (!name || !email || !password) return res.status(400).json({ error: 'Faltan datos' });
+
+  // El rol en el registro público siempre lo determina el servidor (principio de mínimo privilegio)
+  const assignedRole = 'user';
 
   try {
     const [existing] = await pool.query('SELECT id FROM users WHERE email = ?', [email]);
@@ -519,12 +522,12 @@ router.post('/register', async (req, res) => {
     const passwordHash = await bcrypt.hash(password, 10);
     const [result] = await pool.query(
       'INSERT INTO users (name, email, password_hash, role, is_active, plan_limits) VALUES (?, ?, ?, ?, 1, NULL)',
-      [name, email, passwordHash, role || 'user']
+      [name, email, passwordHash, assignedRole]
     );
 
     // Consultar dinámicamente de inmediato los límites reales desde la tabla plans para el onboarding
     const dbLimits = await getEffectiveLimits(result.insertId, true);
-    const newUser = { id: result.insertId, name, email, role: role || 'user', planLimits: dbLimits };
+    const newUser = { id: result.insertId, name, email, role: assignedRole, planLimits: dbLimits };
     const token = createToken(newUser);
     
     await logSystemActivity(newUser.id, newUser.name, 'REGISTER', 'user', newUser.id, { email });
@@ -946,7 +949,7 @@ router.get('/subscription-success', async (req, res) => {
         if (authHeader && authHeader.startsWith('Bearer ')) {
             const token = authHeader.split(' ')[1];
             try {
-                const decoded = jwt.verify(token, JWT_SECRET);
+                const decoded = jwt.verify(token, JWT_SECRET, { algorithms: [JWT_ALGORITHM] });
                 tokenUserId = decoded.id;
             } catch (e) {
                 // Token inválido o expirado, continuamos como visitante

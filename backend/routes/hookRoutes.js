@@ -17,15 +17,38 @@ const safeParseJson = (data) => {
     }
 };
 
+const resolveAuthorizedProject = async (projectId, user, { allowMasterRead = false } = {}) => {
+    const [rows] = await pool.query(
+        'SELECT id, user_id, is_master, master_parent_id FROM projects WHERE id = ?',
+        [projectId]
+    );
+    if (rows.length === 0) {
+        return { allowed: false, status: 404, error: 'Proyecto no encontrado' };
+    }
+    const project = rows[0];
+    const isAdmin = user && user.role === 'admin';
+    const isOwner = user && String(project.user_id) === String(user.id);
+    const isMaster = Boolean(project.is_master);
+
+    if (isAdmin) return { allowed: true, project };
+    if (isOwner && !isMaster) return { allowed: true, project };
+    if (allowMasterRead && isMaster) return { allowed: true, project };
+
+    return { allowed: false, status: 403, error: 'No tienes permiso para acceder o modificar recursos de este proyecto' };
+};
+
 /**
  * Obtiene los ganchos asignados a un proyecto
  */
 router.get('/project/:projectId', async (req, res) => {
     const { projectId } = req.params;
     try {
-        const [proj] = await pool.query('SELECT master_parent_id, is_master FROM projects WHERE id = ?', [projectId]);
-        const masterParentId = proj[0]?.master_parent_id;
-        const isMaster = !!proj[0]?.is_master;
+        const access = await resolveAuthorizedProject(projectId, req.user, { allowMasterRead: true });
+        if (!access.allowed) {
+            return res.status(access.status).json({ error: access.error });
+        }
+        const masterParentId = access.project.master_parent_id;
+        const isMaster = Boolean(access.project.is_master);
         const isAdmin = req.user && req.user.role === 'admin';
 
         let effectiveMasterParentId = masterParentId;
@@ -158,7 +181,19 @@ router.get('/library', async (req, res) => {
 
         let effectiveMasterProjectId = masterProjectId;
 
-        if (!effectiveMasterProjectId && projectId) {
+        if (projectId && !isAdmin) {
+            const access = await resolveAuthorizedProject(projectId, req.user, { allowMasterRead: true });
+            if (!access.allowed) {
+                return res.status(access.status).json({ error: access.error });
+            }
+            if (!effectiveMasterProjectId) {
+                if (access.project.master_parent_id) {
+                    effectiveMasterProjectId = access.project.master_parent_id;
+                } else if (access.project.is_master) {
+                    effectiveMasterProjectId = projectId;
+                }
+            }
+        } else if (!effectiveMasterProjectId && projectId) {
             const [projRows] = await pool.query('SELECT master_parent_id, is_master FROM projects WHERE id = ?', [projectId]);
             if (projRows.length > 0) {
                 if (projRows[0].master_parent_id) {
@@ -249,6 +284,11 @@ router.post('/unlock-single', async (req, res) => {
     }
 
     try {
+        const access = await resolveAuthorizedProject(projectId, req.user, { allowMasterRead: false });
+        if (!access.allowed) {
+            return res.status(access.status).json({ error: access.error });
+        }
+
         const effectiveLimits = await getEffectiveLimits(req.user.id);
         const maxAllowed = effectiveLimits.maxHooks;
         
@@ -272,8 +312,19 @@ router.post('/unlock-single', async (req, res) => {
         const isNumeric = !isNaN(parseInt(cleanMasterHookId, 10));
         let master = null;
         if (isNumeric) {
-            const [masterRows] = await pool.query('SELECT * FROM project_hooks WHERE id = ?', [parseInt(cleanMasterHookId, 10)]);
-            if (masterRows.length > 0) master = masterRows[0];
+            const numericMasterId = parseInt(cleanMasterHookId, 10);
+            if (req.user.role === 'admin') {
+                const [masterRows] = await pool.query('SELECT * FROM project_hooks WHERE id = ?', [numericMasterId]);
+                if (masterRows.length > 0) master = masterRows[0];
+            } else {
+                const [masterRows] = await pool.query(
+                    `SELECT ph.* FROM project_hooks ph
+                     JOIN projects p ON ph.project_id = p.id
+                     WHERE ph.id = ? AND p.is_master = 1`,
+                    [numericMasterId]
+                );
+                if (masterRows.length > 0) master = masterRows[0];
+            }
         }
 
         let insertId = null;
@@ -310,6 +361,11 @@ router.post('/unlock-multiple', async (req, res) => {
     }
 
     try {
+        const access = await resolveAuthorizedProject(projectId, req.user, { allowMasterRead: false });
+        if (!access.allowed) {
+            return res.status(access.status).json({ error: access.error });
+        }
+
         const countToUnlock = parseInt(count, 10) || 3;
 
         // 1. Verificar límites del plan del usuario
@@ -334,12 +390,9 @@ router.post('/unlock-multiple', async (req, res) => {
         }
 
         // 2. Determinar el proyecto maestro (masterParentId)
-        const [projRows] = await pool.query('SELECT id, master_parent_id, is_master FROM projects WHERE id = ?', [projectId]);
-        if (projRows.length === 0) return res.status(404).json({ error: "Proyecto no encontrado" });
-        
-        let masterParentId = projRows[0].master_parent_id;
-        if (!masterParentId && projRows[0].is_master) {
-            masterParentId = projRows[0].id;
+        let masterParentId = access.project.master_parent_id;
+        if (!masterParentId && access.project.is_master) {
+            masterParentId = access.project.id;
         }
 
         // 3. Extraer ganchos maestros reales desde la base de datos
@@ -355,8 +408,18 @@ router.post('/unlock-multiple', async (req, res) => {
             .filter(id => !isNaN(id));
 
         if (numericIds.length > 0) {
-            const [rows] = await pool.query('SELECT * FROM project_hooks WHERE id IN (?)', [numericIds]);
-            masterHooksToUnlock = rows;
+            if (req.user.role === 'admin') {
+                const [rows] = await pool.query('SELECT * FROM project_hooks WHERE id IN (?)', [numericIds]);
+                masterHooksToUnlock = rows;
+            } else {
+                const [rows] = await pool.query(
+                    `SELECT ph.* FROM project_hooks ph
+                     JOIN projects p ON ph.project_id = p.id
+                     WHERE ph.id IN (?) AND p.is_master = 1`,
+                    [numericIds]
+                );
+                masterHooksToUnlock = rows;
+            }
         }
 
         // Si no se pasaron IDs numéricos válidos, consultar directamente la biblioteca maestra en BD
@@ -431,10 +494,12 @@ router.post('/unlock-multiple', async (req, res) => {
 router.post('/unlock-more/:projectId', async (req, res) => {
     const { projectId } = req.params;
     try {
-        const [projectData] = await pool.query('SELECT master_parent_id FROM projects WHERE id = ?', [projectId]);
-        if (projectData.length === 0) return res.status(404).json({ error: "Proyecto no encontrado" });
+        const access = await resolveAuthorizedProject(projectId, req.user, { allowMasterRead: false });
+        if (!access.allowed) {
+            return res.status(access.status).json({ error: access.error });
+        }
         
-        const masterParentId = projectData[0].master_parent_id;
+        const masterParentId = access.project.master_parent_id;
         if (!masterParentId) return res.status(400).json({ error: "Este proyecto no está vinculado a una biblioteca maestra." });
 
         const effectiveLimits = await getEffectiveLimits(req.user.id);
@@ -542,27 +607,50 @@ router.put('/:id', async (req, res) => {
             values.push(normalizedIsActive);
         }
 
-        if (fields.length > 0) {
-            let masterHookId = null;
-            const [existing] = await pool.query('SELECT id, master_hook_id FROM project_hooks WHERE id = ?', [cleanId]);
-            if (existing.length === 0) {
-                return res.status(404).json({ error: `Gancho con ID ${cleanId} no encontrado en la base de datos` });
-            }
-            if (existing[0].master_hook_id) {
-                masterHookId = existing[0].master_hook_id;
-            }
+        const [existing] = await pool.query(
+            `SELECT h.id, h.project_id, h.master_hook_id, p.user_id AS project_owner_id, p.is_master AS project_is_master
+             FROM project_hooks h
+             JOIN projects p ON h.project_id = p.id
+             WHERE h.id = ?`,
+            [cleanId]
+        );
+        if (existing.length === 0) {
+            return res.status(404).json({ error: `Gancho con ID ${cleanId} no encontrado en la base de datos` });
+        }
 
-            if (masterHookId) {
-                // Sincronizar gancho clonado, gancho maestro y otros clones del mismo gancho
-                await pool.query(
-                    `UPDATE project_hooks SET ${fields.join(', ')} WHERE id = ? OR id = ? OR master_hook_id = ?`,
-                    [...values, cleanId, masterHookId, masterHookId]
-                );
+        const targetHook = existing[0];
+        const isAdmin = req.user && req.user.role === 'admin';
+        const isOwner = req.user && String(targetHook.project_owner_id) === String(req.user.id);
+        const isMasterResource = Boolean(targetHook.project_is_master);
+
+        if (!isAdmin && (!isOwner || isMasterResource)) {
+            return res.status(403).json({ error: 'No tienes permiso para modificar este gancho' });
+        }
+
+        if (fields.length > 0) {
+            if (isAdmin) {
+                // Solo los administradores propagan cambios entre gancho maestro y clones
+                if (targetHook.master_hook_id) {
+                    await pool.query(
+                        `UPDATE project_hooks SET ${fields.join(', ')} WHERE id = ? OR id = ? OR master_hook_id = ?`,
+                        [...values, cleanId, targetHook.master_hook_id, targetHook.master_hook_id]
+                    );
+                } else if (isMasterResource) {
+                    await pool.query(
+                        `UPDATE project_hooks SET ${fields.join(', ')} WHERE id = ? OR master_hook_id = ?`,
+                        [...values, cleanId, cleanId]
+                    );
+                } else {
+                    await pool.query(
+                        `UPDATE project_hooks SET ${fields.join(', ')} WHERE id = ?`,
+                        [...values, cleanId]
+                    );
+                }
             } else {
-                // Sincronizar gancho maestro y todos los clones que apunten a él
+                // Usuarios estándar únicamente modifican su propio registro aislado
                 await pool.query(
-                    `UPDATE project_hooks SET ${fields.join(', ')} WHERE id = ? OR master_hook_id = ?`,
-                    [...values, cleanId, cleanId]
+                    `UPDATE project_hooks SET ${fields.join(', ')} WHERE id = ?`,
+                    [...values, cleanId]
                 );
             }
         }
@@ -578,7 +666,15 @@ router.put('/:id', async (req, res) => {
  */
 router.post('/', async (req, res) => {
     const { projectId, title, psychologicalStrategy, contentJson } = req.body;
+    if (!projectId) {
+        return res.status(400).json({ error: 'Falta el ID del proyecto (projectId)' });
+    }
     try {
+        const access = await resolveAuthorizedProject(projectId, req.user, { allowMasterRead: false });
+        if (!access.allowed) {
+            return res.status(access.status).json({ error: access.error });
+        }
+
         const effectiveLimits = await getEffectiveLimits(req.user.id);
         const maxAllowed = effectiveLimits.maxHooks;
         
@@ -624,6 +720,26 @@ router.delete('/:id', async (req, res) => {
         return res.status(400).json({ error: "ID de gancho inválido" });
     }
     try {
+        const [existing] = await pool.query(
+            `SELECT h.id, h.project_id, p.user_id AS project_owner_id, p.is_master AS project_is_master
+             FROM project_hooks h
+             JOIN projects p ON h.project_id = p.id
+             WHERE h.id = ?`,
+            [cleanId]
+        );
+        if (existing.length === 0) {
+            return res.status(404).json({ error: `Gancho con ID ${cleanId} no encontrado` });
+        }
+
+        const targetHook = existing[0];
+        const isAdmin = req.user && req.user.role === 'admin';
+        const isOwner = req.user && String(targetHook.project_owner_id) === String(req.user.id);
+        const isMasterResource = Boolean(targetHook.project_is_master);
+
+        if (!isAdmin && (!isOwner || isMasterResource)) {
+            return res.status(403).json({ error: 'No tienes permiso para eliminar este gancho' });
+        }
+
         await pool.query('DELETE FROM project_hooks WHERE id = ?', [cleanId]);
         res.json({ success: true });
     } catch (e) {

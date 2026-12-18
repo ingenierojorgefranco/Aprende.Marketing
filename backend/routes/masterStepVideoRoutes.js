@@ -1,24 +1,30 @@
 import express from 'express';
 import pool from '../db.js';
-import { authMiddleware } from '../authMiddleware.js';
+import { authMiddleware, adminMiddleware } from '../authMiddleware.js';
 
 const router = express.Router();
 
 /**
  * Obtener todos los videos maestros de lecciones por paso o de un paso específico
+ * Acceso: usuarios autenticados (administradores ven todos; usuarios estándar solo activos)
  */
-router.get('/', async (req, res) => {
+router.get('/', authMiddleware, async (req, res) => {
     try {
         const { stepNumber } = req.query;
-        let query = 'SELECT * FROM master_step_videos';
-        let params = [];
+        const isAdmin = req.user?.role === 'admin';
+        const conditions = [];
+        const params = [];
 
         if (stepNumber) {
-            query += ' WHERE step_number = ?';
+            conditions.push('step_number = ?');
             params.push(stepNumber);
         }
+        if (!isAdmin) {
+            conditions.push('(is_active = 1 OR is_active IS NULL)');
+        }
 
-        query += ' ORDER BY step_number ASC, position_order ASC, created_at ASC';
+        const whereClause = conditions.length > 0 ? ` WHERE ${conditions.join(' AND ')}` : '';
+        const query = `SELECT * FROM master_step_videos${whereClause} ORDER BY step_number ASC, position_order ASC, created_at ASC`;
 
         const [rows] = await pool.query(query, params);
 
@@ -114,12 +120,15 @@ router.post('/watched', authMiddleware, async (req, res) => {
 
 /**
  * Obtener videos para un número de paso específico
+ * Acceso: usuarios autenticados (administradores ven todos; usuarios estándar solo activos)
  */
-router.get('/step/:stepNumber', async (req, res) => {
+router.get('/step/:stepNumber', authMiddleware, async (req, res) => {
     try {
         const { stepNumber } = req.params;
+        const isAdmin = req.user?.role === 'admin';
+        const activeFilter = isAdmin ? '' : ' AND (is_active = 1 OR is_active IS NULL)';
         const [rows] = await pool.query(
-            'SELECT * FROM master_step_videos WHERE step_number = ? ORDER BY position_order ASC, created_at ASC',
+            `SELECT * FROM master_step_videos WHERE step_number = ?${activeFilter} ORDER BY position_order ASC, created_at ASC`,
             [stepNumber]
         );
 
@@ -144,9 +153,9 @@ router.get('/step/:stepNumber', async (req, res) => {
 });
 
 /**
- * Crear un nuevo video en master_step_videos
+ * Crear un nuevo video en master_step_videos (Solo administradores)
  */
-router.post('/', async (req, res) => {
+router.post('/', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const {
             id,
@@ -194,9 +203,9 @@ router.post('/', async (req, res) => {
 });
 
 /**
- * Actualizar un video existente en master_step_videos o crearlo si no existe (Soporte para videos estáticos por defecto)
+ * Actualizar un video existente en master_step_videos o crearlo si no existe (Solo administradores)
  */
-router.put('/:id', async (req, res) => {
+router.put('/:id', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const { id } = req.params;
         const {
@@ -295,9 +304,9 @@ router.put('/:id', async (req, res) => {
 });
 
 /**
- * Eliminar un video de master_step_videos
+ * Eliminar un video de master_step_videos (Solo administradores)
  */
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const { id } = req.params;
         await pool.query('DELETE FROM master_step_videos WHERE id = ?', [id]);

@@ -836,7 +836,7 @@ router.get('/public/master-products', async (req, res) => {
 /**
  * Proxy para el motor de Inteligencia Artificial Gemini.
  */
-router.post('/gemini', async (req, res) => {
+router.post('/gemini', authMiddleware, async (req, res) => {
   try {
     const { model, contents, config } = req.body;
     const generatedText = await generateContent(model, contents, config);

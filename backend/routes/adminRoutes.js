@@ -2,23 +2,12 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import pool from '../db.js';
-import { authMiddleware } from '../authMiddleware.js';
+import { authMiddleware, adminMiddleware } from '../authMiddleware.js';
 import { logSystemActivity, DEFAULT_LIMITS, clearLimitsCache } from './authRoutes.js';
 import { adminRouter as courseAdminRouter } from './courseRoutes.js';
 import * as systemeIoService from '../systemeIoService.js';
 
 const router = express.Router();
-
-/**
- * Middleware para verificar permisos de administrador.
- * Se asume que req.user ha sido inyectado previamente por authMiddleware.
- */
-const adminMiddleware = (req, res, next) => {
-    if (req.user.role !== 'admin') {
-        return res.status(403).json({ error: 'Acceso denegado. Se requieren permisos de Administrador.' });
-    }
-    next();
-};
 
 // Aplicar seguridad global a todas las rutas de este router
 router.use(authMiddleware);

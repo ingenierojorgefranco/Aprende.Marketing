@@ -3,11 +3,11 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import pool from '../db.js';
 import { authMiddleware } from '../authMiddleware.js';
+import { JWT_SECRET, JWT_ALGORITHM } from '../jwtConfig.js';
 import { logSystemActivity, DEFAULT_LIMITS, getEffectiveLimits } from './authRoutes.js';
 import * as systemeIoService from '../systemeIoService.js';
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'DEV_ONLY_CHANGE_THIS_IN_PROD';
 
 // ======================================================
 //  HELPERS INTERNOS
@@ -18,7 +18,7 @@ const shouldRecordVisit = (req, page) => {
     if (!authHeader || !authHeader.startsWith('Bearer ')) return true;
     const token = authHeader.replace('Bearer ', '').trim();
     try {
-        const decoded = jwt.verify(token, JWT_SECRET);
+        const decoded = jwt.verify(token, JWT_SECRET, { algorithms: [JWT_ALGORITHM] });
         if (decoded) {
             // Si el usuario logueado es el dueño de la página (afiliado) o un admin, no contamos la visita
             if (String(decoded.id) === String(page.user_id) || decoded.role === 'admin') {

@@ -41,9 +41,14 @@ export const callGeminiBackend = async (
 ) => {
     try {
         const baseUrl = api.getBaseUrl();
+        const token = typeof window !== 'undefined' ? localStorage.getItem('plataformadeventacom_token') : null;
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) {
+            headers['Authorization'] = `Bearer ${token}`;
+        }
         const response = await fetch(`${baseUrl}/gemini`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({
                 model: modelName,
                 contents: prompt,
