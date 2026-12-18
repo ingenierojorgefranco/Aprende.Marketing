@@ -12,6 +12,11 @@ import {
   recordAttributionPersistenceDiagnostic,
   updateUserConsentAttribution
 } from '../attributionService.js';
+import {
+  recordCommercialMilestone,
+  recordFreePlanLimitIfApplicable,
+  ALLOWED_CLIENT_EVENTS
+} from '../commercialActivityService.js';
 
 const router = express.Router();
 
@@ -543,6 +548,7 @@ router.post('/register', async (req, res) => {
     const token = createToken(newUser);
     
     await logSystemActivity(newUser.id, newUser.name, 'REGISTER', 'user', newUser.id, { email });
+    await recordCommercialMilestone(newUser.id, 'user_registered');
 
     // Sincronizar automáticamente en segundo plano con Systeme.io Global
     systemeIoService.syncUserToGlobalSystemeIo(newUser.id, email, name || 'Usuario')
@@ -587,6 +593,34 @@ router.put('/me/consent', authMiddleware, async (req, res) => {
   }
 });
 
+// Registro de eventos comerciales de interfaz permitidos (Fase 1B: solo usuario autenticado, sin PII)
+router.post('/me/commercial-event', authMiddleware, async (req, res) => {
+  try {
+    const rawEvent = typeof req.body?.eventType === 'string' ? req.body.eventType.trim() : '';
+    if (!ALLOWED_CLIENT_EVENTS.has(rawEvent)) {
+      return res.status(400).json({ error: 'Tipo de evento comercial no permitido' });
+    }
+
+    if (rawEvent === 'free_plan_limit_reached') {
+      const resource = typeof req.body?.resource === 'string' ? req.body.resource : 'general';
+      const effectiveLimits = await getEffectiveLimits(req.user.id);
+      const result = await recordFreePlanLimitIfApplicable(req.user.id, effectiveLimits, resource);
+      return res.json({ ok: true, recorded: Boolean(result?.recorded), skipped: Boolean(result?.skipped) });
+    }
+
+    if (rawEvent === 'personalized_support_accessed') {
+      const channel = typeof req.body?.channel === 'string' ? req.body.channel : 'hosting_offer_page';
+      const result = await recordCommercialMilestone(req.user.id, 'personalized_support_accessed', { channel });
+      return res.json({ ok: true, recorded: Boolean(result?.recorded), skipped: Boolean(result?.skipped) });
+    }
+
+    return res.status(400).json({ error: 'Evento no soportado' });
+  } catch (error) {
+    console.warn(`[CommercialActivity] Client event failed for user_id=${req.user?.id}: code=${error?.code || 'UNKNOWN'}`);
+    return res.status(200).json({ ok: false, recorded: false });
+  }
+});
+
 // Login Route
 router.post('/login', async (req, res) => {
   const { email, password } = req.body;
@@ -608,6 +642,7 @@ router.post('/login', async (req, res) => {
     await pool.query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [user.id]);
 
     await logSystemActivity(user.id, user.name, 'LOGIN', 'user', user.id, { ip: req.ip });
+    await recordCommercialMilestone(user.id, 'user_login');
 
     const planLimits = await getEffectiveLimits(user.id);
 
@@ -968,6 +1003,7 @@ router.post('/survey', authMiddleware, async (req, res) => {
             WHERE id = ?`,
             [mainGoal, experienceLevel, budgetRange, mainObstacle, niche, urgencyLevel, surveyJson, createdSurveyAt, userId]
         );
+        await recordCommercialMilestone(userId, 'survey_completed');
         
         res.json({ success: true, message: 'Encuesta guardada correctamente' });
     } catch (error) {

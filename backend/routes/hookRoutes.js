@@ -2,6 +2,11 @@ import express from 'express';
 import pool from '../db.js';
 import { authMiddleware } from '../authMiddleware.js';
 import { DEFAULT_LIMITS, getEffectiveLimits } from './authRoutes.js';
+import {
+    recordCommercialMilestone,
+    recordFreePlanLimitIfApplicable,
+    isGenuineUserContentAction
+} from '../commercialActivityService.js';
 
 const router = express.Router();
 router.use(authMiddleware);
@@ -302,6 +307,7 @@ router.post('/unlock-single', async (req, res) => {
             `, [req.user.id, cycleStartDate]);
             
             if (countRows[0].total >= maxAllowed) {
+                await recordFreePlanLimitIfApplicable(req.user.id, effectiveLimits, 'reels');
                 const msg = effectiveLimits.isRenewable === false
                     ? `Has alcanzado el límite de ${maxAllowed} ganchos de tu plan.`
                     : `Has alcanzado el límite mensual de ${maxAllowed} ganchos de tu plan para este ciclo.`;
@@ -345,6 +351,18 @@ router.post('/unlock-single', async (req, res) => {
             insertId = result.insertId;
         }
 
+        if (
+            isGenuineUserContentAction({
+                isMasterProject: Boolean(access.project.is_master),
+                actorUserId: req.user.id,
+                ownerUserId: access.project.user_id,
+                actorRole: req.user.role,
+                isGenerated: Boolean(isGenerated)
+            })
+        ) {
+            await recordCommercialMilestone(req.user.id, 'reel_generated');
+        }
+
         res.json({ id: String(insertId), success: true });
     } catch (e) {
         res.status(500).json({ error: e.message });
@@ -382,6 +400,7 @@ router.post('/unlock-multiple', async (req, res) => {
             `, [req.user.id, cycleStartDate]);
             
             if (countRows[0].total + countToUnlock > maxAllowed) {
+                await recordFreePlanLimitIfApplicable(req.user.id, effectiveLimits, 'reels');
                 const msg = effectiveLimits.isRenewable === false
                     ? `Esta acción superaría el límite de ${maxAllowed} ganchos de tu plan.`
                     : `Esta acción superaría tu límite mensual de ${maxAllowed} ganchos para este ciclo.`;
@@ -482,6 +501,19 @@ router.post('/unlock-multiple', async (req, res) => {
             });
         }
 
+        if (
+            results.length > 0 &&
+            isGenuineUserContentAction({
+                isMasterProject: Boolean(access.project.is_master),
+                actorUserId: req.user.id,
+                ownerUserId: access.project.user_id,
+                actorRole: req.user.role,
+                isGenerated: Boolean(isGenerated)
+            })
+        ) {
+            await recordCommercialMilestone(req.user.id, 'reel_generated');
+        }
+
         res.json({ success: true, results });
     } catch (e) {
         res.status(500).json({ error: e.message });
@@ -518,6 +550,7 @@ router.post('/unlock-more/:projectId', async (req, res) => {
             const remaining = maxAllowed - countRows[0].total;
             
             if (remaining <= 0) {
+                await recordFreePlanLimitIfApplicable(req.user.id, effectiveLimits, 'reels');
                 const msg = effectiveLimits.isRenewable === false
                     ? `Has alcanzado el límite de ${maxAllowed} ganchos de tu plan.`
                     : `Has alcanzado el límite mensual de ${maxAllowed} ganchos de tu plan para este ciclo.`;
@@ -654,6 +687,18 @@ router.put('/:id', async (req, res) => {
                 );
             }
         }
+        if (
+            normalizedIsGenerated === 1 &&
+            isGenuineUserContentAction({
+                isMasterProject: isMasterResource,
+                actorUserId: req.user.id,
+                ownerUserId: targetHook.project_owner_id,
+                actorRole: req.user.role,
+                isGenerated: true
+            })
+        ) {
+            await recordCommercialMilestone(req.user.id, 'reel_generated');
+        }
         
         res.json({ success: true, id: cleanId, isActive: normalizedIsActive });
     } catch (e) {
@@ -688,6 +733,7 @@ router.post('/', async (req, res) => {
             `, [req.user.id, cycleStartDate]);
             
             if (countRows[0].total >= maxAllowed) {
+                await recordFreePlanLimitIfApplicable(req.user.id, effectiveLimits, 'reels');
                 const msg = effectiveLimits.isRenewable === false
                     ? `Has alcanzado el límite de ${maxAllowed} ganchos de tu plan.`
                     : `Has alcanzado el límite mensual de ${maxAllowed} ganchos de tu plan para este ciclo.`;

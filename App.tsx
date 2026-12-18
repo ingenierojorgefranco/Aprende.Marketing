@@ -25,6 +25,7 @@ import { HostingOfferPage } from "./components/HostingOfferPage";
 import { SmartRedirect } from "./components/SmartRedirect";
 import { TrackingManager } from "./components/TrackingManager";
 import { ConsentBanner } from "./components/ConsentBanner";
+import { trackPersonalizedSupportAccess } from "./services/commercialActivityTracker";
 ////////// Fin de importación - 14/06/2025 01:15 //////////
 
 const AprendeMarketingProjectPageWrapper: React.FC = () => {
@@ -35,10 +36,13 @@ const AprendeMarketingProjectPageWrapper: React.FC = () => {
 const SESION_WHATSAPP_URL =
   "https://wa.me/573146270784?text=Hola%20Jorge%2C%20me%20gustar%C3%ADa%20postularme%20a%20la%20sesi%C3%B3n%20personalizada%20para%20construir%20mi%20negocio%20digital%20a%20trav%C3%A9s%20de%20Aprende.Marketing.%20Env%C3%ADame%20por%20favor%20el%20formulario%20para%20postularme";
 
-const ExternalRedirect: React.FC<{ to: string }> = ({ to }) => {
+const ExternalRedirect: React.FC<{ to: string; trackChannel?: 'sesion_whatsapp_redirect' }> = ({ to, trackChannel }) => {
   useEffect(() => {
+    if (trackChannel) {
+      trackPersonalizedSupportAccess(trackChannel, { keepalive: true });
+    }
     window.location.replace(to);
-  }, [to]);
+  }, [to, trackChannel]);
 
   return (
     <div className="min-h-screen bg-[#0B0B0B] text-white flex flex-col items-center justify-center p-6 text-center">
@@ -411,7 +415,7 @@ const App: React.FC = () => {
         <Route path="/hosting" element={<HostingOfferPage user={user} />} />
 
         {/* REDIRECCIONES EXTERNAS DIRECTAS */}
-        <Route path="/sesion" element={<ExternalRedirect to={SESION_WHATSAPP_URL} />} />
+        <Route path="/sesion" element={<ExternalRedirect to={SESION_WHATSAPP_URL} trackChannel="sesion_whatsapp_redirect" />} />
 
         {/* RUTAS INTELIGENTES UNIVERSALES DE REDIRECCIÓN (/go/:destination) */}
         <Route path="/go/:destination" element={<SmartRedirect />} />

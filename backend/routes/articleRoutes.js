@@ -3,6 +3,11 @@ import express from 'express';
 import pool from '../db.js';
 import { authMiddleware } from '../authMiddleware.js';
 import { logSystemActivity, DEFAULT_LIMITS, getEffectiveLimits } from './authRoutes.js';
+import {
+    recordCommercialMilestone,
+    recordFreePlanLimitIfApplicable,
+    isGenuineUserContentAction
+} from '../commercialActivityService.js';
 
 const router = express.Router();
 
@@ -212,6 +217,7 @@ router.post('/articles/unlock-article', authMiddleware, async (req, res) => {
             const cycleStartDate = effectiveLimits.cycleStartDate || '1970-01-01 00:00:00';
             const [countRows] = await pool.query('SELECT COUNT(*) as total FROM articles WHERE user_id = ? AND created_at >= ?', [req.user.id, cycleStartDate]);
             if (countRows[0].total >= limit) {
+                await recordFreePlanLimitIfApplicable(req.user.id, effectiveLimits, 'articles');
                 const msg = effectiveLimits.isRenewable === false
                     ? `Has alcanzado el límite de ${limit} artículos de tu plan.`
                     : `Has alcanzado el límite mensual de ${limit} artículos de tu plan para este ciclo.`;
@@ -292,6 +298,7 @@ router.post('/articles', authMiddleware, async (req, res) => {
         const cycleStartDate = effectiveLimits.cycleStartDate || '1970-01-01 00:00:00';
         const [countRows] = await pool.query('SELECT COUNT(*) as total FROM articles WHERE user_id = ? AND created_at >= ?', [req.user.id, cycleStartDate]);
         if (countRows[0].total >= limit) {
+            await recordFreePlanLimitIfApplicable(req.user.id, effectiveLimits, 'articles');
             const msg = effectiveLimits.isRenewable === false
                 ? `Has alcanzado el límite de ${limit} artículos de tu plan.`
                 : `Has alcanzado el límite mensual de ${limit} artículos de tu plan para este ciclo.`;
@@ -337,6 +344,20 @@ router.post('/articles', authMiddleware, async (req, res) => {
     );
     
     await logSystemActivity(req.user.id, req.user.email, 'CREATE_ARTICLE', 'article', resDb.insertId, { title: body.title || 'Sin título' });
+
+    const createdIsGenerated = body.is_generated === true || body.is_generated === 1 || body.isGenerated === true || (body.is_generated === undefined && body.isGenerated === undefined && Boolean(body.content_html) && !body.master_article_id && !body.masterArticleId);
+    if (createdIsGenerated) {
+      let isMasterProj = false;
+      const targetProjectId = body.project_id || body.projectId || null;
+      if (targetProjectId) {
+        const [pRows] = await pool.query('SELECT is_master FROM projects WHERE id = ? LIMIT 1', [targetProjectId]);
+        isMasterProj = Boolean(pRows[0]?.is_master);
+      }
+      if (!isMasterProj) {
+        await recordCommercialMilestone(req.user.id, 'article_generated');
+      }
+    }
+
     res.json({ id: resDb.insertId });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -350,7 +371,13 @@ router.put('/articles/:id', authMiddleware, async (req, res) => {
   }
 
   try {
-    const [check] = await pool.query('SELECT id, user_id FROM articles WHERE id = ?', [id]);
+    const [check] = await pool.query(
+      `SELECT a.id, a.user_id, p.is_master AS project_is_master
+       FROM articles a
+       LEFT JOIN projects p ON a.project_id = p.id
+       WHERE a.id = ?`,
+      [id]
+    );
     if (check.length === 0) return res.status(404).json({ error: 'Artículo no encontrado' });
 
     if (check[0].user_id !== req.user.id && req.user.role !== 'admin') {
@@ -421,6 +448,19 @@ router.put('/articles/:id', authMiddleware, async (req, res) => {
         values
       );
     }
+    if (
+      isNowGenerated &&
+      isGenuineUserContentAction({
+        isMasterProject: Boolean(check[0].project_is_master),
+        actorUserId: req.user.id,
+        ownerUserId: check[0].user_id,
+        actorRole: req.user.role,
+        isGenerated: true
+      })
+    ) {
+      await recordCommercialMilestone(req.user.id, 'article_generated');
+    }
+
     res.json({ message: 'Artículo actualizado' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

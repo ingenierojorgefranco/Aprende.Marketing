@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { User, UserSubscription, EmailMessage, Plan, UserAttribution, AttributionDiagnostic } from '../../../types';
+import { User, UserSubscription, EmailMessage, Plan, UserAttribution, AttributionDiagnostic, UserCommercialActivity } from '../../../types';
 import { api } from '../../../services/api';
 import { UserAttributionCard } from './UserAttributionCard';
-import { X, ChevronDown, ChevronUp, Folder, FileText, Globe, Eye, Loader2, Trash2, Mail, Smartphone, Zap, CreditCard, Power, Edit, Check, Calendar, User as UserIcon, Shield, MapPin, Target, Award, Clock, HelpCircle, BookOpen, Megaphone } from 'lucide-react';
+import { UserCommercialActivityCard } from './UserCommercialActivityCard';
+import { X, ChevronDown, ChevronUp, Folder, FileText, Globe, Eye, Loader2, Trash2, Mail, Smartphone, Zap, CreditCard, Power, Edit, Check, Calendar, User as UserIcon, Shield, MapPin, Target, Award, Clock, HelpCircle, BookOpen, Megaphone, Activity } from 'lucide-react';
 
 ////////// Actualización: Creación de archivo independiente para carga dinámica - 05/06/2025 21:30 //////////
 const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdated?: () => void }> = ({ user, onClose, onUserUpdated }) => {
@@ -11,6 +12,9 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
         attributionDiagnostic: AttributionDiagnostic | null;
         attributionLoaded: boolean;
         attributionError: string | null;
+        commercialActivity: UserCommercialActivity | null;
+        commercialLoaded: boolean;
+        commercialError: string | null;
         plans: UserSubscription[] | null;
         systemPlans: Plan[] | null;
         projects: any[] | null;
@@ -20,9 +24,9 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
         whatsapp: any[] | null;
         hooks: any[] | null;
         carousels: any[] | null;
-    }>({ attribution: null, attributionDiagnostic: null, attributionLoaded: false, attributionError: null, plans: null, systemPlans: null, projects: null, pages: null, articles: null, emails: null, whatsapp: null, hooks: null, carousels: null });
+    }>({ attribution: null, attributionDiagnostic: null, attributionLoaded: false, attributionError: null, commercialActivity: null, commercialLoaded: false, commercialError: null, plans: null, systemPlans: null, projects: null, pages: null, articles: null, emails: null, whatsapp: null, hooks: null, carousels: null });
 
-    const [expandedSection, setExpandedSection] = useState<'user-data' | 'attribution' | 'plans' | 'projects' | 'pages' | 'articles' | 'emails' | 'whatsapp' | 'hooks' | 'carousels' | null>(null);
+    const [expandedSection, setExpandedSection] = useState<'user-data' | 'attribution' | 'commercial' | 'plans' | 'projects' | 'pages' | 'articles' | 'emails' | 'whatsapp' | 'hooks' | 'carousels' | null>(null);
     const [loadingSection, setLoadingSection] = useState<string | null>(null);
 
     const formatRelativeTime = (dateInput: any) => {
@@ -56,7 +60,29 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
     const [sequenceMessages, setSequenceMessages] = useState<EmailMessage[]>([]);
     const [loadingMessages, setLoadingMessages] = useState(false);
 
-    const toggleSection = async (section: 'user-data' | 'attribution' | 'plans' | 'projects' | 'pages' | 'articles' | 'emails' | 'whatsapp' | 'hooks' | 'carousels') => {
+    const loadCommercialActivity = async () => {
+        setLoadingSection('commercial');
+        try {
+            const res = await api.getAdminUserCommercialActivity(user.id);
+            setLoadedData(prev => ({
+                ...prev,
+                commercialActivity: res.commercialActivity,
+                commercialLoaded: true,
+                commercialError: null
+            }));
+        } catch (error: any) {
+            console.error('Error loading commercial activity', error);
+            setLoadedData(prev => ({
+                ...prev,
+                commercialLoaded: true,
+                commercialError: error?.message || 'Error al cargar la actividad comercial.'
+            }));
+        } finally {
+            setLoadingSection(null);
+        }
+    };
+
+    const toggleSection = async (section: 'user-data' | 'attribution' | 'commercial' | 'plans' | 'projects' | 'pages' | 'articles' | 'emails' | 'whatsapp' | 'hooks' | 'carousels') => {
         if (expandedSection === section) {
             setExpandedSection(null);
             return;
@@ -84,6 +110,13 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
                 } finally {
                     setLoadingSection(null);
                 }
+            }
+            return;
+        }
+
+        if (section === 'commercial') {
+            if (!loadedData.commercialLoaded) {
+                await loadCommercialActivity();
             }
             return;
         }
@@ -200,7 +233,8 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
             await api.adminUpdateSubscription(sub.id, { status: newStatus });
             setLoadedData(prev => ({
                 ...prev,
-                plans: prev.plans?.map(s => s.id === sub.id ? { ...s, status: newStatus } : s) || null
+                plans: prev.plans?.map(s => s.id === sub.id ? { ...s, status: newStatus } : s) || null,
+                commercialLoaded: false
             }));
             onUserUpdated?.();
         } catch (error) {
@@ -216,7 +250,8 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
             const newSub = await api.adminCreateSubscription!(user.id, planId);
             setLoadedData(prev => ({
                 ...prev,
-                plans: [...(prev.plans || []).filter(s => s.id !== newSub?.id), newSub]
+                plans: [...(prev.plans || []).filter(s => s.id !== newSub?.id), newSub],
+                commercialLoaded: false
             }));
             onUserUpdated?.();
         } catch (error) {
@@ -498,6 +533,30 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
                                     diagnostic={loadedData.attributionDiagnostic}
                                     loading={loadingSection === 'attribution'}
                                     error={loadedData.attributionError}
+                                />
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Actividad Comercial y Activación (Solo lectura - Fase 1B) */}
+                    <div className="border border-gray-700 rounded-xl overflow-hidden">
+                        <button
+                            onClick={() => toggleSection('commercial')}
+                            className="w-full flex items-center justify-between p-4 bg-gray-800 hover:bg-gray-750 transition text-left"
+                        >
+                            <div className="flex items-center gap-3 font-bold text-white">
+                                <Activity className="w-5 h-5 text-[#FF5A1F]" /> Actividad comercial
+                            </div>
+                            {expandedSection === 'commercial' ? <ChevronUp className="w-5 h-5 text-gray-400" /> : <ChevronDown className="w-5 h-5 text-gray-400" />}
+                        </button>
+
+                        {expandedSection === 'commercial' && (
+                            <div className="bg-black/50 p-6 border-t border-gray-700 animate-in slide-in-from-top-2">
+                                <UserCommercialActivityCard
+                                    activity={loadedData.commercialActivity}
+                                    loading={loadingSection === 'commercial'}
+                                    error={loadedData.commercialError}
+                                    onRefresh={loadCommercialActivity}
                                 />
                             </div>
                         )}

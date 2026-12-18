@@ -7,6 +7,11 @@ import { logSystemActivity, DEFAULT_LIMITS, clearLimitsCache } from './authRoute
 import { adminRouter as courseAdminRouter } from './courseRoutes.js';
 import * as systemeIoService from '../systemeIoService.js';
 import { getUserAttributionWithDiagnostic } from '../attributionService.js';
+import {
+    getUserCommercialActivity,
+    recordCommercialMilestone,
+    isProPlanSlug
+} from '../commercialActivityService.js';
 
 const router = express.Router();
 
@@ -58,6 +63,20 @@ router.get('/users/:id/attribution', async (req, res) => {
     } catch (e) {
         console.error(`[ADMIN] Error obteniendo atribución para user_id=${id}: code=${e?.code || 'UNKNOWN'}`);
         res.status(500).json({ error: 'Error al consultar la atribución del usuario' });
+    }
+});
+
+router.get('/users/:id/commercial-activity', async (req, res) => {
+    const { id } = req.params;
+    try {
+        const commercialActivity = await getUserCommercialActivity(id);
+        if (!commercialActivity) {
+            return res.status(404).json({ error: 'Usuario no encontrado' });
+        }
+        res.json({ commercialActivity });
+    } catch (e) {
+        console.error(`[ADMIN] Error obteniendo actividad comercial para user_id=${id}: code=${e?.code || 'UNKNOWN'}`);
+        res.status(500).json({ error: 'Error al consultar la actividad comercial del usuario' });
     }
 });
 
@@ -140,7 +159,18 @@ router.put('/users/:id', async (req, res) => {
         }
 
         const [admin] = await pool.query('SELECT name FROM users WHERE id = ?', [req.user.id]);
-        await logSystemActivity(req.user.id, admin[0]?.name, 'UPDATE_USER', 'user', id, { role, planName: planLimits.planName });
+        await logSystemActivity(req.user.id, admin[0]?.name, 'UPDATE_USER', 'user', id, { role, planName: planLimits?.planName });
+
+        const assignedPlanSlug = planLimits?.planSlug || planLimits?.planName;
+        if (isProPlanSlug(assignedPlanSlug)) {
+            await recordCommercialMilestone(id, 'pro_activated', {
+                source: 'admin_manual',
+                planSlug: assignedPlanSlug,
+                note: 'Asignación manual en perfil',
+                updateLastActivity: false
+            });
+        }
+
         clearLimitsCache(id);
         clearLimitsCache(String(id));
         clearLimitsCache(Number(id));
@@ -462,6 +492,16 @@ router.post('/users/:userId/subscriptions', async (req, res) => {
             recordPayment: Boolean(recordPayment)
         });
 
+        if (!isFreePlan && isProPlanSlug(planSlug) && (status || 'active') === 'active') {
+            await recordCommercialMilestone(userId, 'pro_activated', {
+                source: 'admin_manual',
+                planSlug,
+                note: cleanMethod || finalPeriodicity || 'Admin',
+                occurredAt: startObj,
+                updateLastActivity: false
+            });
+        }
+
         res.json(newSub[0]);
     } catch (e) {
         console.error("Error in adminCreateSubscription:", e);
@@ -573,6 +613,15 @@ router.put('/subscriptions/:id', async (req, res) => {
                 'UPDATE projects SET plan_slug = ? WHERE user_id = ?',
                 [planSlug, userId]
             );
+            if (!isFreePlan && isProPlanSlug(planSlug)) {
+                await recordCommercialMilestone(userId, 'pro_activated', {
+                    source: 'admin_manual',
+                    planSlug,
+                    note: existingTracking?.paymentMethod || resolvedPeriodicity || 'Admin',
+                    occurredAt: startObj,
+                    updateLastActivity: false
+                });
+            }
         } else if (finalStatus === 'inactive' || finalStatus === 'canceled') {
             // Al desactivar, restauramos los límites al plan starter oficial de la DB
             const [starterPlans] = await pool.query("SELECT limits_config FROM plans WHERE slug = 'starter' LIMIT 1");

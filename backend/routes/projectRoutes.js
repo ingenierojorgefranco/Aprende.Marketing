@@ -3,6 +3,11 @@ import pool from '../db.js';
 import { authMiddleware } from '../authMiddleware.js';
 import { logSystemActivity, DEFAULT_LIMITS, getEffectiveLimits, clearLimitsCache } from './authRoutes.js';
 import { generateFullStrategy, analyzeWebsiteContent } from '../geminiService.js';
+import {
+  recordCommercialMilestone,
+  recordFreePlanLimitIfApplicable,
+  isGenuineUserContentAction
+} from '../commercialActivityService.js';
 import https from 'https';
 
 const router = express.Router();
@@ -104,6 +109,7 @@ router.post('/unlock/:id', async (req, res) => {
         const maxProjects = effectiveLimits.maxProjects;
         
         if (req.user.role !== 'admin' && userProjects.length >= maxProjects) {
+            await recordFreePlanLimitIfApplicable(req.user.id, effectiveLimits, 'projects');
             return res.status(403).json({ error: `Has alcanzado el límite de ${maxProjects} proyectos en tu plan.` });
         }
 
@@ -155,6 +161,7 @@ router.post('/unlock/:id', async (req, res) => {
             'INSERT IGNORE INTO unlocked_projects (user_id, project_id, created_at) VALUES (?, ?, NOW())',
             [req.user.id, projectId]
         );
+        await recordCommercialMilestone(req.user.id, 'project_unlocked', { mode: 'unlocked' });
 
         // 4. Invocar internamente a la función generateFullStrategy para que la IA genere avatares y contenidos únicos
         try {
@@ -236,6 +243,7 @@ router.post('/unlock/:id', async (req, res) => {
             
             // Registrar actividad de sistema
             await logSystemActivity(req.user.id, req.user.email, 'UNLOCK_MASTER_STRATEGY_GEN', 'project', newProjectId, { masterName: master.name });
+            await recordCommercialMilestone(req.user.id, 'strategy_configured', { source: 'unlock_ai_generated' });
 
             // Retornar el ID del nuevo proyecto generado
             res.json({ id: String(newProjectId), success: true, message: 'Tu Estrategia Maestra única ha sido generada correctamente.' });
@@ -508,6 +516,7 @@ router.post('/', async (req, res) => {
     const maxProjects = effectiveLimits.maxProjects;
 
     if (userProjects.length >= maxProjects && req.user.role !== 'admin') {
+        await recordFreePlanLimitIfApplicable(req.user.id, effectiveLimits, 'projects');
         return res.status(403).json({ error: `Has alcanzado el límite de ${maxProjects} proyectos en tu plan.` });
     }
 
@@ -532,6 +541,12 @@ router.post('/', async (req, res) => {
       [req.user.id, name, niche, description, targetAudience, brandTone, productName, mainGoal, JSON.stringify(painPoints || []), JSON.stringify(keyBenefits || []), JSON.stringify(finalAffiliateLinks), strategy_json ? JSON.stringify(strategy_json) : null, req.body.multimedia_json ? JSON.stringify(req.body.multimedia_json) : null, fullPrice || 0, commissionRate || 0, leadMagnetType || '', leadMagnetUrl || '', salesPageUrl || '', digitalProductUrl || '', finalWhatsappGroupUrl, isMasterFinal, isActiveFinal, planId, planSlug, finalRating, finalTemperature, finalBlueprint]
     );
     await logSystemActivity(req.user.id, req.user.email, 'CREATE_PROJECT', 'project', result.insertId, { name });
+    if (isMasterFinal === 0) {
+      await recordCommercialMilestone(req.user.id, 'project_created', { mode: 'created' });
+      if (strategy_json) {
+        await recordCommercialMilestone(req.user.id, 'strategy_configured', { source: 'project_created_with_strategy' });
+      }
+    }
     clearLimitsCache(req.user.id);
     res.json({ id: result.insertId });
   } catch (error) { res.status(500).json({ error: 'Error BD' }); }
@@ -604,6 +619,19 @@ router.put('/:id', async (req, res) => {
       `UPDATE projects SET name=?, niche=?, description=?, target_audience=?, brand_tone=?, product_name=?, main_goal=?, pain_points=?, key_benefits=?, affiliate_links=?, strategy_json=?, multimedia_json=?, full_price=?, commission_rate=?, lead_magnet_type=?, lead_magnet_url=?, sales_page_url=?, digital_product_url=?, whatsapp_group_url=?, is_master=?, is_active=?, hotmart_rating=?, hotmart_temperature=?, hotmart_blueprint=?, updated_at=NOW() WHERE id=?`,
       [name, niche, description, targetAudience, brandTone, productName, mainGoal, painPoints, keyBenefits, affiliateLinks, strategy_json, multimedia_json, fullPrice || 0, commissionRate || 0, leadMagnetType || '', leadMagnetUrl || '', salesPageUrl || '', finalDigitalProductUrl, whatsappGroupUrl || '', isMasterFinal, isActiveFinal, hotmartRating, hotmartTemperature, hotmartBlueprint, id]
     );
+
+    if (
+      body.strategy_json !== undefined &&
+      isGenuineUserContentAction({
+        isMasterProject: Boolean(isMasterFinal),
+        actorUserId: req.user.id,
+        ownerUserId: existing.user_id,
+        actorRole: req.user.role,
+        isGenerated: true
+      })
+    ) {
+      await recordCommercialMilestone(req.user.id, 'strategy_configured', { source: 'user_strategy_edit' });
+    }
 
     // Si se actualizó el enlace de whatsapp, sincronizarlo automáticamente con thankyoupage_json de las páginas del proyecto
     if (whatsappGroupUrl !== undefined && whatsappGroupUrl !== null) {
@@ -686,7 +714,7 @@ router.post('/:id/generate-strategy', async (req, res) => {
     try {
         process.stdout.write(`[DB CHECK] Iniciando verificación para Proyecto ID: ${req.params.id}\n`);
         // 2. Log de seguimiento de conexión BD granular
-        const [check] = await pool.query('SELECT user_id FROM projects WHERE id = ?', [req.params.id]);
+        const [check] = await pool.query('SELECT user_id, is_master FROM projects WHERE id = ?', [req.params.id]);
         process.stdout.write(`[DB CHECK] Proyecto encontrado: ${check.length > 0}. Iniciando Pipeline...\n`);
 
         if (check.length === 0 || (check[0].user_id !== req.user.id && req.user.role !== 'admin')) {
@@ -698,6 +726,7 @@ router.post('/:id/generate-strategy', async (req, res) => {
         const effectiveLimits = await getEffectiveLimits(req.user.id);
         const status = (effectiveLimits.projectStatus || {})[req.params.id];
         if (status?.isBlocked && req.user.role !== 'admin') {
+            await recordFreePlanLimitIfApplicable(req.user.id, effectiveLimits, 'projects');
             return res.status(403).json({ error: 'Este proyecto está bloqueado. Mejora tu plan para activarlo.' });
         }
 
@@ -707,6 +736,18 @@ router.post('/:id/generate-strategy', async (req, res) => {
 
         await pool.query('UPDATE projects SET strategy_json = ? WHERE id = ?', [JSON.stringify(strategyJson), req.params.id]);
         process.stdout.write(`[DB UPDATE] Estrategia guardada exitosamente para ID: ${req.params.id}\n`);
+
+        if (
+            isGenuineUserContentAction({
+                isMasterProject: Boolean(check[0].is_master),
+                actorUserId: req.user.id,
+                ownerUserId: check[0].user_id,
+                actorRole: req.user.role,
+                isGenerated: true
+            })
+        ) {
+            await recordCommercialMilestone(req.user.id, 'strategy_configured', { source: 'manual_generate' });
+        }
         
         res.json(strategyJson);
     } catch (e) { 

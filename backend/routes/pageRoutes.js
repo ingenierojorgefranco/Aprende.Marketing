@@ -6,6 +6,10 @@ import { authMiddleware } from '../authMiddleware.js';
 import { JWT_SECRET, JWT_ALGORITHM } from '../jwtConfig.js';
 import { logSystemActivity, DEFAULT_LIMITS, getEffectiveLimits } from './authRoutes.js';
 import * as systemeIoService from '../systemeIoService.js';
+import {
+  recordCommercialMilestone,
+  recordFreePlanLimitIfApplicable
+} from '../commercialActivityService.js';
 
 const router = express.Router();
 
@@ -319,6 +323,7 @@ router.post('/pages', authMiddleware, async (req, res) => {
     
     const [count] = await pool.query('SELECT COUNT(*) as c FROM landing_pages WHERE user_id = ?', [req.user.id]);
     if (count[0].c >= maxLandings && req.user.role !== 'admin') {
+        await recordFreePlanLimitIfApplicable(req.user.id, effectiveLimits, 'landings');
         return res.status(403).json({ error: `Has alcanzado el límite de almacenamiento de ${maxLandings} páginas.` });
     }
 
@@ -415,6 +420,7 @@ router.post('/pages', authMiddleware, async (req, res) => {
     await pool.query('UPDATE landing_pages SET subdomain = ? WHERE id = ?', [finalSubdomain, pageId]);
 
     await logSystemActivity(req.user.id, req.user.email, 'CREATE_PAGE', 'page', pageId, { name, subdomain: finalSubdomain });
+    await recordCommercialMilestone(req.user.id, 'landing_created');
     
     res.json({ id: pageId, subdomain: finalSubdomain, shortCode: code, short_code: code, message: 'Página creada correctamente con ID único en URL' });
   } catch (e) { res.status(500).json({ error: e.message }); }

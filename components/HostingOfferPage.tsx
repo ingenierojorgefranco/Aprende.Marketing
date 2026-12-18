@@ -12,6 +12,7 @@ import {
   HelpCircle,
 } from 'lucide-react';
 import { User } from '../types';
+import { trackPersonalizedSupportAccess } from '../services/commercialActivityTracker';
 
 interface HostingOfferPageProps {
   user: User | null;
@@ -80,6 +81,12 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
     document.title = '¡Hagamos realidad tu negocio digital! | Aprende.Marketing';
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
+
+  useEffect(() => {
+    if (user?.id) {
+      trackPersonalizedSupportAccess('hosting_offer_page', { isPassiveView: true });
+    }
+  }, [user?.id]);
 
   useEffect(() => {
     if (!isHowToBuyOpen) return;
@@ -188,6 +195,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
               href={hostingUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => user?.id && trackPersonalizedSupportAccess('hosting_dreamhost_cta')}
               className="w-full py-4 sm:py-[1.125rem] px-8 rounded-xl bg-[#FF5A1F] hover:bg-[#FF6D2E] active:scale-[0.99] text-white font-extrabold text-base sm:text-lg tracking-tight shadow-[0_14px_38px_rgba(255,90,31,0.35)] hover:shadow-[0_18px_46px_rgba(255,90,31,0.48)] transition-all duration-200 flex items-center justify-center gap-2.5 group"
             >
               <span>Quiero el Hosting</span>
@@ -208,6 +216,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                 href={helpWhatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => user?.id && trackPersonalizedSupportAccess('hosting_whatsapp_help')}
                 className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold text-emerald-300 hover:text-white border border-emerald-500/35 hover:border-emerald-400 bg-emerald-500/[0.07] hover:bg-emerald-500/15 transition-colors"
               >
                 <MessageCircle className="w-4 h-4 text-[#25D366] shrink-0" />
@@ -403,6 +412,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                 href={hostingUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => user?.id && trackPersonalizedSupportAccess('hosting_dreamhost_cta')}
                 className="w-full py-4 sm:py-[1.125rem] px-8 rounded-xl bg-[#FF5A1F] hover:bg-[#FF6D2E] active:scale-[0.99] text-white font-extrabold text-base sm:text-lg tracking-tight shadow-[0_14px_38px_rgba(255,90,31,0.35)] hover:shadow-[0_18px_46px_rgba(255,90,31,0.48)] transition-all duration-200 flex items-center justify-center gap-2.5 group"
               >
                 <span>Quiero el Hosting</span>
@@ -423,6 +433,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                   href={helpWhatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => user?.id && trackPersonalizedSupportAccess('hosting_whatsapp_help')}
                   className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold text-emerald-300 hover:text-white border border-emerald-500/35 hover:border-emerald-400 bg-emerald-500/[0.07] hover:bg-emerald-500/15 transition-colors"
                 >
                   <MessageCircle className="w-4 h-4 text-[#25D366] shrink-0" />
@@ -462,6 +473,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
               href={activateWhatsappUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => user?.id && trackPersonalizedSupportAccess('hosting_whatsapp_activate')}
               className="shrink-0 inline-flex items-center justify-center gap-2.5 py-3.5 px-6 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-bold text-sm sm:text-base shadow-lg shadow-emerald-950/50 transition-all active:scale-[0.98]"
             >
               <MessageCircle className="w-5 h-5 shrink-0" />

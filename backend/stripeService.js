@@ -1,6 +1,7 @@
 
 import Stripe from 'stripe';
 import pool from './db.js';
+import { recordCommercialMilestone, isProPlanSlug } from './commercialActivityService.js';
 
 // Initialize Stripe with Secret Key from Environment
 // Fallback is just for dev safety to prevent crash if not set
@@ -136,6 +137,14 @@ export const handleWebhook = async (event) => {
                 );
             } catch (logErr) {
                 console.error("Error writing system log for purchase:", logErr.message);
+            }
+
+            if (isProPlanSlug(planSlug)) {
+                await recordCommercialMilestone(userId, 'pro_activated', {
+                    source: 'stripe',
+                    planSlug,
+                    note: 'Stripe checkout'
+                });
             }
 
             break;

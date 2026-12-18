@@ -299,6 +299,71 @@ export interface AdminUserAttributionResponse {
   diagnostic: AttributionDiagnostic;
 }
 
+export interface CommercialActivityMilestone {
+  key:
+    | 'user_registered'
+    | 'survey_completed'
+    | 'first_project'
+    | 'first_strategy_configured'
+    | 'first_landing_created'
+    | 'first_reel_generated'
+    | 'first_carousel_generated'
+    | 'first_article_generated'
+    | 'free_plan_limit_reached'
+    | 'personalized_support_accessed'
+    | 'pro_activated'
+    | string;
+  label: string;
+  completed: boolean;
+  occurredAt: string | null;
+  detail: string | null;
+  meta?: Record<string, any> | null;
+  origin: 'tracked' | 'existing_table' | null;
+}
+
+export interface UserCommercialActivity {
+  userId: string;
+  stage: {
+    code: string;
+    label: string;
+  };
+  progress: {
+    completedMilestones: number;
+    totalMilestones: number;
+  };
+  milestones: CommercialActivityMilestone[];
+  counts: {
+    projects: number;
+    landings: number;
+    generatedReels: number;
+    generatedCarousels: number;
+    generatedArticles: number;
+    freePlanLimitHits: number;
+    personalizedSupportHits: number;
+  };
+  proActivation: {
+    isActivePro: boolean;
+    activatedAt: string | null;
+    source: 'hotmart' | 'stripe' | 'admin_manual' | 'other_or_legacy' | null;
+    sourceLabel: string | null;
+    planSlug: string | null;
+    note: string | null;
+    isConfirmedSale: false;
+    disclaimer: string;
+  };
+  lastRelevantActivity: {
+    at: string | null;
+    type: string | null;
+    label: string;
+  };
+  hasDedicatedRecord: boolean;
+  updatedAt: string | null;
+}
+
+export interface AdminUserCommercialActivityResponse {
+  commercialActivity: UserCommercialActivity | null;
+}
+
 export interface User {
   id: string;
   name: string;

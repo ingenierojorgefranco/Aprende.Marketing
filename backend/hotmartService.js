@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import { resolvePlanTracking } from './planTrackingHelper.js';
 import { clearLimitsCache } from './routes/authRoutes.js';
 import * as systemeIoService from './systemeIoService.js';
+import { recordCommercialMilestone, isProPlanSlug } from './commercialActivityService.js';
 
 /**
  * Maneja el Webhook de Hotmart (Postback)
@@ -395,6 +396,15 @@ export const handleWebhook = async (payload, query = {}) => {
             );
         } catch (e) {
             console.error("Error logging hotmart activity:", e.message);
+        }
+
+        if (isProPlanSlug(assignedSlug)) {
+            await recordCommercialMilestone(userId, 'pro_activated', {
+                source: 'hotmart',
+                planSlug: assignedSlug,
+                hotmartPurchaseId: currentTransaction,
+                note: trackingInfo?.periodicity || 'Hotmart'
+            });
         }
     } 
     else if (status === 'refunded' || status === 'canceled' || status === 'expired') {

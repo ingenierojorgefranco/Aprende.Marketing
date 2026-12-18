@@ -220,6 +220,43 @@ const initDb = async () => {
         await addIndexSafe(connection, 'user_attribution', 'idx_ua_last_paid_channel', 'last_paid_touch_channel');
         await addIndexSafe(connection, 'user_attribution', 'idx_ua_last_paid_campaign_id', 'last_paid_campaign_id');
 
+        // 2C. User Commercial Activity (Fase 1B: hitos comerciales y activación sin duplicidades)
+        await connection.query(`CREATE TABLE IF NOT EXISTS user_commercial_activity (
+            user_id INT NOT NULL PRIMARY KEY,
+            registered_at DATETIME NULL,
+            survey_completed_at DATETIME NULL,
+            first_project_at DATETIME NULL,
+            first_project_mode VARCHAR(24) NULL,
+            first_strategy_configured_at DATETIME NULL,
+            first_strategy_source VARCHAR(32) NULL,
+            first_landing_created_at DATETIME NULL,
+            first_reel_generated_at DATETIME NULL,
+            first_carousel_generated_at DATETIME NULL,
+            first_article_generated_at DATETIME NULL,
+            free_plan_limit_reached_at DATETIME NULL,
+            free_plan_limit_resource VARCHAR(32) NULL,
+            free_plan_limit_hits INT NOT NULL DEFAULT 0,
+            free_plan_limit_last_at DATETIME NULL,
+            personalized_support_accessed_at DATETIME NULL,
+            personalized_support_channel VARCHAR(48) NULL,
+            personalized_support_hits INT NOT NULL DEFAULT 0,
+            personalized_support_last_at DATETIME NULL,
+            pro_activated_at DATETIME NULL,
+            pro_activation_source VARCHAR(32) NULL,
+            pro_plan_slug VARCHAR(64) NULL,
+            pro_activation_note VARCHAR(80) NULL,
+            last_relevant_activity_at DATETIME NULL,
+            last_relevant_activity_type VARCHAR(48) NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_uca_last_relevant_activity (last_relevant_activity_at),
+            INDEX idx_uca_pro_activated (pro_activated_at),
+            INDEX idx_uca_free_limit (free_plan_limit_reached_at),
+            INDEX idx_uca_support_access (personalized_support_accessed_at),
+            CONSTRAINT fk_user_commercial_activity_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+
         // --- TABLAS DEL SISTEMA DE CURSOS (LMS) ---
 
         // 3. Courses

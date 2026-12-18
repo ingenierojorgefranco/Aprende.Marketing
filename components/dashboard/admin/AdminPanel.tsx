@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { User, PlanLimits, Plan, UserUsageStats, SupportTicket, UserAttribution, AttributionDiagnostic } from '../../../types';
+import { User, PlanLimits, Plan, UserUsageStats, SupportTicket, UserAttribution, AttributionDiagnostic, UserCommercialActivity } from '../../../types';
 import { api } from '../../../services/api';
 import { UserAttributionCard } from './UserAttributionCard';
+import { UserCommercialActivityCard } from './UserCommercialActivityCard';
 import { Loader2, Shield, Users, Edit, Trash2, Save, AlertTriangle, RefreshCw, CreditCard, ExternalLink, Zap, Eye, X, Rocket, Layout, MessageCircle, Clock, CheckCircle, Wand2, RotateCcw, Calendar } from 'lucide-react';
 
 ////////// Actualización: Implementación de Lazy Load para el componente de auditoría - 05/06/2025 21:30 //////////
@@ -86,9 +87,15 @@ export const AdminPanel: React.FC = () => {
     const [attributionLoaded, setAttributionLoaded] = useState(false);
     const [loadingAttribution, setLoadingAttribution] = useState(false);
     const [attributionError, setAttributionError] = useState<string | null>(null);
+
+    // Commercial Activity State (Lazy Loaded, Read-Only - Phase 1B)
+    const [userCommercialActivity, setUserCommercialActivity] = useState<UserCommercialActivity | null>(null);
+    const [commercialLoaded, setCommercialLoaded] = useState(false);
+    const [loadingCommercial, setLoadingCommercial] = useState(false);
+    const [commercialError, setCommercialError] = useState<string | null>(null);
     
     // Tabs state for modal
-    const [activeTab, setActiveTab] = useState<'profile' | 'plan' | 'usage' | 'payments' | 'attribution'>('profile');
+    const [activeTab, setActiveTab] = useState<'profile' | 'plan' | 'usage' | 'payments' | 'attribution' | 'commercial'>('profile');
 
     // System Settings
     const [redirectUrl, setRedirectUrl] = useState('');
@@ -297,6 +304,9 @@ export const AdminPanel: React.FC = () => {
         setAttributionDiagnostic(null);
         setAttributionLoaded(false);
         setAttributionError(null);
+        setUserCommercialActivity(null);
+        setCommercialLoaded(false);
+        setCommercialError(null);
     };
 
     // Mantener sincronizado el borrador de cada plan cada vez que se modifique un input
@@ -319,9 +329,27 @@ export const AdminPanel: React.FC = () => {
         setAttributionDiagnostic(null);
         setAttributionLoaded(false);
         setAttributionError(null);
+        setUserCommercialActivity(null);
+        setCommercialLoaded(false);
+        setCommercialError(null);
     };
 
-    const handleTabChange = async (tab: 'profile' | 'plan' | 'usage' | 'payments' | 'attribution') => {
+    const loadCommercialActivity = async (userId: string) => {
+        setLoadingCommercial(true);
+        setCommercialError(null);
+        try {
+            const data = await api.getAdminUserCommercialActivity(userId);
+            setUserCommercialActivity(data.commercialActivity);
+            setCommercialLoaded(true);
+        } catch (e: any) {
+            console.error("Failed to load user commercial activity", e);
+            setCommercialError(e?.message || 'No se pudo cargar la actividad comercial de este usuario.');
+        } finally {
+            setLoadingCommercial(false);
+        }
+    };
+
+    const handleTabChange = async (tab: 'profile' | 'plan' | 'usage' | 'payments' | 'attribution' | 'commercial') => {
         setActiveTab(tab);
         if (tab === 'usage' && editingUser && !userStats) {
             // Lazy load stats
@@ -359,6 +387,8 @@ export const AdminPanel: React.FC = () => {
             } finally {
                 setLoadingAttribution(false);
             }
+        } else if (tab === 'commercial' && editingUser && !commercialLoaded) {
+            await loadCommercialActivity(editingUser.id);
         }
     };
 
@@ -1001,12 +1031,13 @@ export const AdminPanel: React.FC = () => {
                         </div>
 
                         {/* Navigation Tabs */}
-                        <div className="flex border-b border-gray-800 bg-gray-900">
-                            <button onClick={() => handleTabChange('profile')} className={`flex-1 py-3 text-sm font-bold border-b-2 transition ${activeTab === 'profile' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Perfil</button>
-                            <button onClick={() => handleTabChange('plan')} className={`flex-1 py-3 text-sm font-bold border-b-2 transition ${activeTab === 'plan' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Plan</button>
-                            <button onClick={() => handleTabChange('usage')} className={`flex-1 py-3 text-sm font-bold border-b-2 transition ${activeTab === 'usage' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Consumo</button>
-                            <button onClick={() => handleTabChange('payments')} className={`flex-1 py-3 text-sm font-bold border-b-2 transition ${activeTab === 'payments' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Pagos</button>
-                            <button onClick={() => handleTabChange('attribution')} className={`flex-1 py-3 text-sm font-bold border-b-2 transition ${activeTab === 'attribution' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Atribución</button>
+                        <div className="flex overflow-x-auto border-b border-gray-800 bg-gray-900">
+                            <button onClick={() => handleTabChange('profile')} className={`flex-1 min-w-[76px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'profile' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Perfil</button>
+                            <button onClick={() => handleTabChange('plan')} className={`flex-1 min-w-[68px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'plan' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Plan</button>
+                            <button onClick={() => handleTabChange('usage')} className={`flex-1 min-w-[84px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'usage' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Consumo</button>
+                            <button onClick={() => handleTabChange('payments')} className={`flex-1 min-w-[74px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'payments' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Pagos</button>
+                            <button onClick={() => handleTabChange('attribution')} className={`flex-1 min-w-[92px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition ${activeTab === 'attribution' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Atribución</button>
+                            <button onClick={() => handleTabChange('commercial')} className={`flex-1 min-w-[132px] py-3 px-2 text-xs sm:text-sm font-bold border-b-2 transition whitespace-nowrap ${activeTab === 'commercial' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Actividad comercial</button>
                         </div>
                         
                         <div className="p-6 space-y-6 overflow-y-auto flex-1 min-h-[400px]">
@@ -1393,6 +1424,18 @@ export const AdminPanel: React.FC = () => {
                                         diagnostic={attributionDiagnostic}
                                         loading={loadingAttribution}
                                         error={attributionError}
+                                    />
+                                </div>
+                            )}
+
+                            {/* TAB: COMMERCIAL ACTIVITY (READ-ONLY - PHASE 1B) */}
+                            {activeTab === 'commercial' && (
+                                <div className="space-y-4 animate-in slide-in-from-right-4 duration-500">
+                                    <UserCommercialActivityCard
+                                        activity={userCommercialActivity}
+                                        loading={loadingCommercial}
+                                        error={commercialError}
+                                        onRefresh={editingUser ? () => loadCommercialActivity(editingUser.id) : undefined}
                                     />
                                 </div>
                             )}

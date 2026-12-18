@@ -8,6 +8,11 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { Plan, User } from '../../types';
+import {
+  inferLimitResourceFromReason,
+  trackFreePlanLimitReached,
+  trackPersonalizedSupportAccess
+} from '../../services/commercialActivityTracker';
 
 interface UpgradeModalProps {
   isOpen: boolean;
@@ -42,6 +47,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   const [openFaq, setOpenFaq] = useState<number | null>(null);
 
   const handleGoToHostingOffer = () => {
+    trackPersonalizedSupportAccess('upgrade_modal_dreamhost');
     onClose?.();
     navigate('/hosting');
   };
@@ -55,6 +61,9 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      if (isUserFreePlan && reason && /l[ií]mite|alcanzad|bloquead|plan gratis|plan gratuito|actualiza/i.test(reason)) {
+        trackFreePlanLimitReached(inferLimitResourceFromReason(reason));
+      }
       // if (initialBillingPeriod) {
       //   setBillingPeriod(initialBillingPeriod);
       // }
