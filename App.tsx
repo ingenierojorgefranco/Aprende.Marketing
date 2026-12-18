@@ -24,6 +24,7 @@ import { AprendeMarketingBienvenida } from "./components/AprendeMarketingBienven
 import { HostingOfferPage } from "./components/HostingOfferPage";
 import { SmartRedirect } from "./components/SmartRedirect";
 import { TrackingManager } from "./components/TrackingManager";
+import { ConsentBanner } from "./components/ConsentBanner";
 ////////// Fin de importación - 14/06/2025 01:15 //////////
 
 const AprendeMarketingProjectPageWrapper: React.FC = () => {
@@ -388,6 +389,7 @@ const App: React.FC = () => {
   return (
     <>
       <TrackingManager user={user} />
+      <ConsentBanner />
       <Routes>
         {/* RUTAS PÚBLICAS */}
         <Route path="/suscripcion/exito" element={<SubscriptionSuccessPage user={user} onLogin={handleLoginSubmit} />} />

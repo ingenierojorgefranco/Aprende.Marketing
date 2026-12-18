@@ -1,7 +1,8 @@
 
-import { LandingPage, Lead, GeneratedPageContent, Article, User, Project, PlanLimits, Course, Comment, CourseLesson, Plan, SystemLog, UserUsageStats, StrategyJSON, CRMContact, CRMActivity, DashboardNews, EmailSequence, EmailMessage, WhatsAppLaunch, SupportTicket, ProjectHook, ProjectCarousel, MasterStepVideo } from "../types";
+import { LandingPage, Lead, GeneratedPageContent, Article, User, Project, PlanLimits, Course, Comment, CourseLesson, Plan, SystemLog, UserUsageStats, StrategyJSON, CRMContact, CRMActivity, DashboardNews, EmailSequence, EmailMessage, WhatsAppLaunch, SupportTicket, ProjectHook, ProjectCarousel, MasterStepVideo, UserAttribution, AdminUserAttributionResponse } from "../types";
 import { MOCK_USER, MOCK_PROJECTS, MOCK_PAGES, MOCK_ARTICLES, MOCK_LEADS, MOCK_CREDENTIALS, MOCK_COURSES, MOCK_COMMENTS, MOCK_CRM_CONTACTS, MOCK_CRM_ACTIVITIES, MOCK_NEWS, MOCK_EMAIL_SEQUENCES, MOCK_EMAIL_MESSAGES, MOCK_MASTER_STRATEGY, MOCK_PROJECT_HOOKS } from "./mockData";
 import { ProjectMasterStrategy } from "./strategySchema";
+import { RegistrationAttributionPayload, consumeAttributionAfterRegistration, clearStoredAttribution } from "./attributionTracker";
 
 // --- HELPER PARA OBTENER BASE URL ---
 const getBaseUrl = () => {
@@ -587,6 +588,7 @@ export const api = {
       if (isMockMode) {
           await new Promise(resolve => setTimeout(resolve, 800));
           if (email === MOCK_CREDENTIALS.email && password === MOCK_CREDENTIALS.password) {
+              clearStoredAttribution();
               return MOCK_USER;
           } else {
               throw new Error("Credenciales inválidas para el Modo Offline Demo.");
@@ -599,11 +601,12 @@ export const api = {
           body: JSON.stringify({ email, password })
       });
       if (user.token) localStorage.setItem('plataformadeventacom_token', user.token);
+      clearStoredAttribution();
       clearCache();
       return user.user;
   },
 
-  register: async (payload: { name: string; email: string; password: string }): Promise<User> => {
+  register: async (payload: { name: string; email: string; password: string; attribution?: RegistrationAttributionPayload }): Promise<User> => {
       const isLocal = window.location.hostname === 'localhost' || window.location.hostname.includes('ais-dev');
       
       if (isMockMode || isLocal) {
@@ -614,6 +617,7 @@ export const api = {
           localArticles = [];
           localCrmContacts = [];
           localCrmActivities = [];
+          consumeAttributionAfterRegistration();
           clearCache();
           return MOCK_USER;
       }
@@ -623,12 +627,14 @@ export const api = {
           body: JSON.stringify(payload)
       });
       if (user.token) localStorage.setItem('plataformadeventacom_token', user.token);
+      consumeAttributionAfterRegistration();
       clearCache();
       return user.user;
   },
 
   logout: async (): Promise<void> => {
       clearCache();
+      clearStoredAttribution();
       try {
         const keysToRemove: string[] = [];
         for (let i = 0; i < sessionStorage.length; i++) {
@@ -1887,6 +1893,34 @@ export const api = {
         const stats = await fetchWithFallback(`/admin/users/${userId}/stats`, { headers: getAuthHeaders() });
         apiCache.userUsageStats[userId] = stats;
         return stats;
+    },
+
+    getAdminUserAttribution: async (userId: string): Promise<AdminUserAttributionResponse> => {
+        if (isMockMode) {
+            return Promise.resolve({
+                attribution: null,
+                diagnostic: {
+                    state: 'legacy_user',
+                    label: 'Usuario anterior a Fase 1A',
+                    description: 'Modo demo local sin registro de atribución en base de datos.',
+                    errorCode: null,
+                    recordedAt: null
+                }
+            });
+        }
+        const res = await fetchWithFallback(`/admin/users/${userId}/attribution`, { headers: getAuthHeaders() });
+        return {
+            attribution: (res?.attribution as UserAttribution | null) ?? null,
+            diagnostic: res?.diagnostic ?? {
+                state: res?.attribution ? 'captured' : 'legacy_user',
+                label: res?.attribution ? 'Atribución capturada' : 'Usuario anterior a Fase 1A',
+                description: res?.attribution
+                    ? 'Origen de adquisición registrado.'
+                    : 'Cuenta creada antes de activar el sistema de atribución.',
+                errorCode: null,
+                recordedAt: res?.attribution?.createdAt ?? null
+            }
+        };
     },
 
     getUserResources: async (type: string, params?: { projectId?: string, page?: number, limit?: number }): Promise<any> => {

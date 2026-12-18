@@ -1,11 +1,16 @@
 import React, { useState } from 'react';
-import { User, UserSubscription, EmailMessage, Plan } from '../../../types';
+import { User, UserSubscription, EmailMessage, Plan, UserAttribution, AttributionDiagnostic } from '../../../types';
 import { api } from '../../../services/api';
+import { UserAttributionCard } from './UserAttributionCard';
 import { X, ChevronDown, ChevronUp, Folder, FileText, Globe, Eye, Loader2, Trash2, Mail, Smartphone, Zap, CreditCard, Power, Edit, Check, Calendar, User as UserIcon, Shield, MapPin, Target, Award, Clock, HelpCircle, BookOpen, Megaphone } from 'lucide-react';
 
 ////////// Actualización: Creación de archivo independiente para carga dinámica - 05/06/2025 21:30 //////////
 const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdated?: () => void }> = ({ user, onClose, onUserUpdated }) => {
     const [loadedData, setLoadedData] = useState<{
+        attribution: UserAttribution | null;
+        attributionDiagnostic: AttributionDiagnostic | null;
+        attributionLoaded: boolean;
+        attributionError: string | null;
         plans: UserSubscription[] | null;
         systemPlans: Plan[] | null;
         projects: any[] | null;
@@ -15,9 +20,9 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
         whatsapp: any[] | null;
         hooks: any[] | null;
         carousels: any[] | null;
-    }>({ plans: null, systemPlans: null, projects: null, pages: null, articles: null, emails: null, whatsapp: null, hooks: null, carousels: null });
+    }>({ attribution: null, attributionDiagnostic: null, attributionLoaded: false, attributionError: null, plans: null, systemPlans: null, projects: null, pages: null, articles: null, emails: null, whatsapp: null, hooks: null, carousels: null });
 
-    const [expandedSection, setExpandedSection] = useState<'user-data' | 'plans' | 'projects' | 'pages' | 'articles' | 'emails' | 'whatsapp' | 'hooks' | 'carousels' | null>(null);
+    const [expandedSection, setExpandedSection] = useState<'user-data' | 'attribution' | 'plans' | 'projects' | 'pages' | 'articles' | 'emails' | 'whatsapp' | 'hooks' | 'carousels' | null>(null);
     const [loadingSection, setLoadingSection] = useState<string | null>(null);
 
     const formatRelativeTime = (dateInput: any) => {
@@ -51,7 +56,7 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
     const [sequenceMessages, setSequenceMessages] = useState<EmailMessage[]>([]);
     const [loadingMessages, setLoadingMessages] = useState(false);
 
-    const toggleSection = async (section: 'user-data' | 'plans' | 'projects' | 'pages' | 'articles' | 'emails' | 'whatsapp' | 'hooks' | 'carousels') => {
+    const toggleSection = async (section: 'user-data' | 'attribution' | 'plans' | 'projects' | 'pages' | 'articles' | 'emails' | 'whatsapp' | 'hooks' | 'carousels') => {
         if (expandedSection === section) {
             setExpandedSection(null);
             return;
@@ -60,6 +65,28 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
         setExpandedSection(section);
 
         if (section === 'user-data') return;
+
+        if (section === 'attribution') {
+            if (!loadedData.attributionLoaded) {
+                setLoadingSection('attribution');
+                try {
+                    const attrRes = await api.getAdminUserAttribution(user.id);
+                    setLoadedData(prev => ({
+                        ...prev,
+                        attribution: attrRes.attribution,
+                        attributionDiagnostic: attrRes.diagnostic,
+                        attributionLoaded: true,
+                        attributionError: null
+                    }));
+                } catch (error: any) {
+                    console.error('Error loading attribution', error);
+                    setLoadedData(prev => ({ ...prev, attributionLoaded: true, attributionError: error?.message || 'Error al cargar la atribución.' }));
+                } finally {
+                    setLoadingSection(null);
+                }
+            }
+            return;
+        }
 
         // Lazy Load if data is null
         if (loadedData[section] === null) {
@@ -448,6 +475,30 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
                                         );
                                     })()}
                                 </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Atribución y Origen de Captación (Solo lectura - Fase 1A) */}
+                    <div className="border border-gray-700 rounded-xl overflow-hidden">
+                        <button
+                            onClick={() => toggleSection('attribution')}
+                            className="w-full flex items-center justify-between p-4 bg-gray-800 hover:bg-gray-750 transition text-left"
+                        >
+                            <div className="flex items-center gap-3 font-bold text-white">
+                                <Megaphone className="w-5 h-5 text-[#FF5A1F]" /> Atribución y Origen de Captación
+                            </div>
+                            {expandedSection === 'attribution' ? <ChevronUp className="w-5 h-5 text-gray-400" /> : <ChevronDown className="w-5 h-5 text-gray-400" />}
+                        </button>
+
+                        {expandedSection === 'attribution' && (
+                            <div className="bg-black/50 p-6 border-t border-gray-700 animate-in slide-in-from-top-2">
+                                <UserAttributionCard
+                                    attribution={loadedData.attribution}
+                                    diagnostic={loadedData.attributionDiagnostic}
+                                    loading={loadingSection === 'attribution'}
+                                    error={loadedData.attributionError}
+                                />
                             </div>
                         )}
                     </div>

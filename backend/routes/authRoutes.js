@@ -7,6 +7,11 @@ import { authMiddleware } from '../authMiddleware.js';
 import { JWT_SECRET, JWT_ALGORITHM } from '../jwtConfig.js';
 import { resolvePlanTracking, formatMySqlDate } from '../planTrackingHelper.js';
 import * as systemeIoService from '../systemeIoService.js';
+import {
+  saveUserAttribution,
+  recordAttributionPersistenceDiagnostic,
+  updateUserConsentAttribution
+} from '../attributionService.js';
 
 const router = express.Router();
 
@@ -509,7 +514,7 @@ export const logSystemActivity = async (userId, userName, actionType, entityType
 
 // Register Route
 router.post('/register', async (req, res) => {
-  const { name, email, password } = req.body;
+  const { name, email, password, attribution } = req.body;
   if (!name || !email || !password) return res.status(400).json({ error: 'Faltan datos' });
 
   // El rol en el registro público siempre lo determina el servidor (principio de mínimo privilegio)
@@ -524,6 +529,13 @@ router.post('/register', async (req, res) => {
       'INSERT INTO users (name, email, password_hash, role, is_active, plan_limits) VALUES (?, ?, ?, ?, 1, NULL)',
       [name, email, passwordHash, assignedRole]
     );
+
+    // Fase 1A: Guardar atribución de adquisición permitida (sin bloquear el registro ante fallos o rechazo)
+    try {
+      await saveUserAttribution(result.insertId, attribution);
+    } catch (attrErr) {
+      await recordAttributionPersistenceDiagnostic(result.insertId, attrErr, attribution);
+    }
 
     // Consultar dinámicamente de inmediato los límites reales desde la tabla plans para el onboarding
     const dbLimits = await getEffectiveLimits(result.insertId, true);
@@ -541,6 +553,37 @@ router.post('/register', async (req, res) => {
   } catch (error) {
     console.error('[AUTH] Error register:', error);
     res.status(500).json({ error: 'Error interno' });
+  }
+});
+
+// Actualización / revocación de consentimiento publicitario post-registro (usuario autenticado)
+router.put('/me/consent', authMiddleware, async (req, res) => {
+  try {
+    const analytics = Boolean(req.body?.analytics);
+    const marketing = Boolean(req.body?.marketing);
+    const policyVersion = typeof req.body?.policyVersion === 'string' ? req.body.policyVersion : null;
+
+    const result = await updateUserConsentAttribution(req.user.id, {
+      marketing,
+      policyVersion
+    });
+
+    await logSystemActivity(req.user.id, null, 'CONSENT_UPDATED', 'user_attribution', String(req.user.id), {
+      analytics,
+      marketing,
+      consentStatus: result.consentStatus,
+      identifiersPurged: result.identifiersPurged
+    });
+
+    res.json({
+      ok: true,
+      consentStatus: result.consentStatus,
+      identifiersPurged: result.identifiersPurged,
+      updatedAt: result.updatedAt
+    });
+  } catch (error) {
+    console.error(`[CONSENT] Error actualizando consentimiento para user_id=${req.user?.id}: code=${error?.code || 'UNKNOWN'}`);
+    res.status(500).json({ error: 'No se pudo actualizar el estado de consentimiento' });
   }
 });
 

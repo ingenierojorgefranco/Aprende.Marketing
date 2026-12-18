@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { User } from '../types';
 import { api } from '../services/api';
+import { getAttributionPayloadForRegistration, consumeAttributionAfterRegistration } from '../services/attributionTracker';
 import { useNavigate } from 'react-router-dom';
 
 interface RegisterProps {
@@ -45,7 +46,13 @@ export const Register: React.FC<RegisterProps> = ({ onLogin }) => {
       const testEmail = 'prueba@ejemplo.com';
       const testPassword = 'password123';
 
-      const user = await api.register({ name: testName, email: testEmail, password: testPassword });
+      const user = await api.register({
+        name: testName,
+        email: testEmail,
+        password: testPassword,
+        attribution: getAttributionPayloadForRegistration()
+      });
+      consumeAttributionAfterRegistration();
 
       const mappedUser: User = {
         ...user,
@@ -92,7 +99,13 @@ export const Register: React.FC<RegisterProps> = ({ onLogin }) => {
       const testEmail = 'prueba@ejemplo.com';
       const testPassword = 'password123';
 
-      const user = await api.register({ name: testName, email: testEmail, password: testPassword });
+      const user = await api.register({
+        name: testName,
+        email: testEmail,
+        password: testPassword,
+        attribution: getAttributionPayloadForRegistration()
+      });
+      consumeAttributionAfterRegistration();
 
       const mappedUser: User = {
         ...user,
@@ -149,7 +162,13 @@ export const Register: React.FC<RegisterProps> = ({ onLogin }) => {
     }
 
     try {
-      const user = await api.register({ name, email, password });
+      const user = await api.register({
+        name,
+        email,
+        password,
+        attribution: getAttributionPayloadForRegistration()
+      });
+      consumeAttributionAfterRegistration();
 
       const mappedUser: User = {
         ...user,

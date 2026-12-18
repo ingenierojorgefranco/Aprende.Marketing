@@ -115,6 +115,111 @@ const initDb = async () => {
             console.warn("[DB Init] Error detectando tipo ID user:", e.message);
         }
 
+        // 2B. TABLA USER_ATTRIBUTION (Fase 1A - Atribución Publicitaria First / Last Paid / Last Touch)
+        await connection.query(`CREATE TABLE IF NOT EXISTS user_attribution (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id ${userIdType} NOT NULL,
+            acquisition_channel VARCHAR(50) NOT NULL DEFAULT 'unknown',
+            first_touch_channel VARCHAR(50) NOT NULL DEFAULT 'unknown',
+            last_touch_channel VARCHAR(50) NOT NULL DEFAULT 'unknown',
+            last_paid_touch_channel VARCHAR(50) NULL,
+            consent_status VARCHAR(30) NOT NULL DEFAULT 'unknown',
+            consent_updated_at DATETIME NULL,
+            consent_policy_version VARCHAR(30) NULL,
+            revoked_at DATETIME NULL,
+            first_utm_source VARCHAR(150) NULL,
+            first_utm_medium VARCHAR(150) NULL,
+            first_utm_campaign VARCHAR(255) NULL,
+            first_utm_content VARCHAR(255) NULL,
+            first_utm_term VARCHAR(255) NULL,
+            first_utm_id VARCHAR(150) NULL,
+            first_campaign_id VARCHAR(150) NULL,
+            first_adgroup_id VARCHAR(150) NULL,
+            first_ad_id VARCHAR(150) NULL,
+            first_gclid VARCHAR(255) NULL,
+            first_gbraid VARCHAR(255) NULL,
+            first_wbraid VARCHAR(255) NULL,
+            first_fbclid VARCHAR(255) NULL,
+            first_landing_page VARCHAR(255) NULL,
+            first_referrer_domain VARCHAR(255) NULL,
+            first_visit_at DATETIME NULL,
+            last_utm_source VARCHAR(150) NULL,
+            last_utm_medium VARCHAR(150) NULL,
+            last_utm_campaign VARCHAR(255) NULL,
+            last_utm_content VARCHAR(255) NULL,
+            last_utm_term VARCHAR(255) NULL,
+            last_utm_id VARCHAR(150) NULL,
+            last_campaign_id VARCHAR(150) NULL,
+            last_adgroup_id VARCHAR(150) NULL,
+            last_ad_id VARCHAR(150) NULL,
+            last_gclid VARCHAR(255) NULL,
+            last_gbraid VARCHAR(255) NULL,
+            last_wbraid VARCHAR(255) NULL,
+            last_fbclid VARCHAR(255) NULL,
+            last_landing_page VARCHAR(255) NULL,
+            last_referrer_domain VARCHAR(255) NULL,
+            last_visit_at DATETIME NULL,
+            last_paid_utm_source VARCHAR(150) NULL,
+            last_paid_utm_medium VARCHAR(150) NULL,
+            last_paid_utm_campaign VARCHAR(255) NULL,
+            last_paid_utm_content VARCHAR(255) NULL,
+            last_paid_utm_term VARCHAR(255) NULL,
+            last_paid_utm_id VARCHAR(150) NULL,
+            last_paid_campaign_id VARCHAR(150) NULL,
+            last_paid_adgroup_id VARCHAR(150) NULL,
+            last_paid_ad_id VARCHAR(150) NULL,
+            last_paid_gclid VARCHAR(255) NULL,
+            last_paid_gbraid VARCHAR(255) NULL,
+            last_paid_wbraid VARCHAR(255) NULL,
+            last_paid_fbclid VARCHAR(255) NULL,
+            last_paid_landing_page VARCHAR(255) NULL,
+            last_paid_referrer_domain VARCHAR(255) NULL,
+            last_paid_visit_at DATETIME NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_user_attribution_user_id (user_id),
+            INDEX idx_ua_acquisition_channel (acquisition_channel),
+            INDEX idx_ua_first_channel (first_touch_channel),
+            INDEX idx_ua_last_channel (last_touch_channel),
+            INDEX idx_ua_last_paid_channel (last_paid_touch_channel),
+            INDEX idx_ua_first_campaign (first_utm_campaign(100)),
+            INDEX idx_ua_last_campaign (last_utm_campaign(100)),
+            INDEX idx_ua_last_paid_campaign (last_paid_utm_campaign(100)),
+            INDEX idx_ua_first_campaign_id (first_campaign_id),
+            INDEX idx_ua_last_campaign_id (last_campaign_id),
+            INDEX idx_ua_last_paid_campaign_id (last_paid_campaign_id),
+            INDEX idx_ua_consent_status (consent_status),
+            INDEX idx_ua_created_at (created_at),
+            CONSTRAINT fk_user_attribution_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+        // Migraciones idempotentes por si user_attribution ya existía antes de añadir Last Paid Touch / revocación
+        const userAttributionAdditiveCols = [
+            'last_paid_touch_channel VARCHAR(50) NULL',
+            'revoked_at DATETIME NULL',
+            'last_paid_utm_source VARCHAR(150) NULL',
+            'last_paid_utm_medium VARCHAR(150) NULL',
+            'last_paid_utm_campaign VARCHAR(255) NULL',
+            'last_paid_utm_content VARCHAR(255) NULL',
+            'last_paid_utm_term VARCHAR(255) NULL',
+            'last_paid_utm_id VARCHAR(150) NULL',
+            'last_paid_campaign_id VARCHAR(150) NULL',
+            'last_paid_adgroup_id VARCHAR(150) NULL',
+            'last_paid_ad_id VARCHAR(150) NULL',
+            'last_paid_gclid VARCHAR(255) NULL',
+            'last_paid_gbraid VARCHAR(255) NULL',
+            'last_paid_wbraid VARCHAR(255) NULL',
+            'last_paid_fbclid VARCHAR(255) NULL',
+            'last_paid_landing_page VARCHAR(255) NULL',
+            'last_paid_referrer_domain VARCHAR(255) NULL',
+            'last_paid_visit_at DATETIME NULL'
+        ];
+        for (const colDef of userAttributionAdditiveCols) {
+            await addColumnSafe(connection, 'user_attribution', colDef);
+        }
+        await addIndexSafe(connection, 'user_attribution', 'idx_ua_last_paid_channel', 'last_paid_touch_channel');
+        await addIndexSafe(connection, 'user_attribution', 'idx_ua_last_paid_campaign_id', 'last_paid_campaign_id');
+
         // --- TABLAS DEL SISTEMA DE CURSOS (LMS) ---
 
         // 3. Courses

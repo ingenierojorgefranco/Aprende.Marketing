@@ -6,6 +6,7 @@ import { authMiddleware, adminMiddleware } from '../authMiddleware.js';
 import { logSystemActivity, DEFAULT_LIMITS, clearLimitsCache } from './authRoutes.js';
 import { adminRouter as courseAdminRouter } from './courseRoutes.js';
 import * as systemeIoService from '../systemeIoService.js';
+import { getUserAttributionWithDiagnostic } from '../attributionService.js';
 
 const router = express.Router();
 
@@ -42,6 +43,21 @@ router.get('/users', async (req, res) => {
         res.json(safeUsers);
     } catch (e) {
         res.status(500).json({ error: e.message });
+    }
+});
+
+router.get('/users/:id/attribution', async (req, res) => {
+    const { id } = req.params;
+    try {
+        const [userRows] = await pool.query('SELECT id FROM users WHERE id = ? LIMIT 1', [id]);
+        if (!userRows || userRows.length === 0) {
+            return res.status(404).json({ error: 'Usuario no encontrado' });
+        }
+        const { attribution, diagnostic } = await getUserAttributionWithDiagnostic(id);
+        res.json({ attribution, diagnostic });
+    } catch (e) {
+        console.error(`[ADMIN] Error obteniendo atribución para user_id=${id}: code=${e?.code || 'UNKNOWN'}`);
+        res.status(500).json({ error: 'Error al consultar la atribución del usuario' });
     }
 });
 

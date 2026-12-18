@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { User, PlanLimits, Plan, UserUsageStats, SupportTicket } from '../../../types';
+import { User, PlanLimits, Plan, UserUsageStats, SupportTicket, UserAttribution, AttributionDiagnostic } from '../../../types';
 import { api } from '../../../services/api';
+import { UserAttributionCard } from './UserAttributionCard';
 import { Loader2, Shield, Users, Edit, Trash2, Save, AlertTriangle, RefreshCw, CreditCard, ExternalLink, Zap, Eye, X, Rocket, Layout, MessageCircle, Clock, CheckCircle, Wand2, RotateCcw, Calendar } from 'lucide-react';
 
 ////////// Actualización: Implementación de Lazy Load para el componente de auditoría - 05/06/2025 21:30 //////////
@@ -78,9 +79,16 @@ export const AdminPanel: React.FC = () => {
     // Payment History State (Lazy Loaded)
     const [paymentHistory, setPaymentHistory] = useState<any[]>([]);
     const [loadingPayments, setLoadingPayments] = useState(false);
+
+    // Attribution State (Lazy Loaded, Read-Only)
+    const [userAttribution, setUserAttribution] = useState<UserAttribution | null>(null);
+    const [attributionDiagnostic, setAttributionDiagnostic] = useState<AttributionDiagnostic | null>(null);
+    const [attributionLoaded, setAttributionLoaded] = useState(false);
+    const [loadingAttribution, setLoadingAttribution] = useState(false);
+    const [attributionError, setAttributionError] = useState<string | null>(null);
     
     // Tabs state for modal
-    const [activeTab, setActiveTab] = useState<'profile' | 'plan' | 'usage' | 'payments'>('profile');
+    const [activeTab, setActiveTab] = useState<'profile' | 'plan' | 'usage' | 'payments' | 'attribution'>('profile');
 
     // System Settings
     const [redirectUrl, setRedirectUrl] = useState('');
@@ -285,6 +293,10 @@ export const AdminPanel: React.FC = () => {
         setActiveTab('profile'); // Reset tab
         setUserStats(null); // Clear previous stats
         setPaymentHistory([]);
+        setUserAttribution(null);
+        setAttributionDiagnostic(null);
+        setAttributionLoaded(false);
+        setAttributionError(null);
     };
 
     // Mantener sincronizado el borrador de cada plan cada vez que se modifique un input
@@ -303,9 +315,13 @@ export const AdminPanel: React.FC = () => {
         setTempPlanLimits(null);
         setUserOriginalLimits(null);
         setPlanDrafts({});
+        setUserAttribution(null);
+        setAttributionDiagnostic(null);
+        setAttributionLoaded(false);
+        setAttributionError(null);
     };
 
-    const handleTabChange = async (tab: 'profile' | 'plan' | 'usage' | 'payments') => {
+    const handleTabChange = async (tab: 'profile' | 'plan' | 'usage' | 'payments' | 'attribution') => {
         setActiveTab(tab);
         if (tab === 'usage' && editingUser && !userStats) {
             // Lazy load stats
@@ -328,6 +344,20 @@ export const AdminPanel: React.FC = () => {
                 console.error("Failed to load payments", e);
             } finally {
                 setLoadingPayments(false);
+            }
+        } else if (tab === 'attribution' && editingUser && !attributionLoaded) {
+            setLoadingAttribution(true);
+            setAttributionError(null);
+            try {
+                const data = await api.getAdminUserAttribution(editingUser.id);
+                setUserAttribution(data.attribution);
+                setAttributionDiagnostic(data.diagnostic);
+                setAttributionLoaded(true);
+            } catch (e: any) {
+                console.error("Failed to load user attribution", e);
+                setAttributionError(e?.message || 'No se pudo cargar la atribución de este usuario.');
+            } finally {
+                setLoadingAttribution(false);
             }
         }
     };
@@ -976,6 +1006,7 @@ export const AdminPanel: React.FC = () => {
                             <button onClick={() => handleTabChange('plan')} className={`flex-1 py-3 text-sm font-bold border-b-2 transition ${activeTab === 'plan' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Plan</button>
                             <button onClick={() => handleTabChange('usage')} className={`flex-1 py-3 text-sm font-bold border-b-2 transition ${activeTab === 'usage' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Consumo</button>
                             <button onClick={() => handleTabChange('payments')} className={`flex-1 py-3 text-sm font-bold border-b-2 transition ${activeTab === 'payments' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Pagos</button>
+                            <button onClick={() => handleTabChange('attribution')} className={`flex-1 py-3 text-sm font-bold border-b-2 transition ${activeTab === 'attribution' ? 'border-primary text-white' : 'border-transparent text-gray-500'}`}>Atribución</button>
                         </div>
                         
                         <div className="p-6 space-y-6 overflow-y-auto flex-1 min-h-[400px]">
@@ -1351,6 +1382,18 @@ export const AdminPanel: React.FC = () => {
                                             <p className="text-gray-500 text-sm">No hay registros de pagos para este usuario.</p>
                                         </div>
                                     )}
+                                </div>
+                            )}
+
+                            {/* TAB: ATTRIBUTION (READ-ONLY) */}
+                            {activeTab === 'attribution' && (
+                                <div className="space-y-4 animate-in slide-in-from-right-4 duration-500">
+                                    <UserAttributionCard
+                                        attribution={userAttribution}
+                                        diagnostic={attributionDiagnostic}
+                                        loading={loadingAttribution}
+                                        error={attributionError}
+                                    />
                                 </div>
                             )}
                         </div>

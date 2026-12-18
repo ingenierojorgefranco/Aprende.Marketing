@@ -1,0 +1,467 @@
+import { AttributionTouch } from '../types';
+import {
+  CONSENT_POLICY_VERSION,
+  ConsentPreferences,
+  getConsentPreferences,
+  hasMarketingConsent,
+  subscribeConsentChange
+} from './consentManager';
+
+/**
+ * Motor cliente de captura y persistencia de atribución publicitaria (Fase 1A).
+ *
+ * Garantías:
+ * 1. Lista blanca estricta de 13 parámetros + ruta de entrada (pathname) + dominio referente + fecha.
+ * 2. Nunca almacena URLs completas ni parámetros sensibles (correos, tokens, etc.).
+ * 3. Privacidad por defecto: sin consentimiento publicitario ('marketing: true'), NO escribe en storage.
+ * 4. Coexistencia de First Touch (inmutable), Last Paid Touch (solo publicidad pagada, nunca borrado
+ *    por orgánico/WhatsApp/directo) y Last Touch (último origen identificable, nunca borrado por directo).
+ * 5. Aislamiento en navegadores compartidos: se consume/limpia automáticamente al completar registro,
+ *    login o logout para evitar contaminar a otra persona que use el mismo navegador.
+ */
+
+export const ATTRIBUTION_STORAGE_KEY = 'am_attribution_v1';
+export const ATTRIBUTION_TTL_DAYS = 90;
+
+export const ALLOWED_ATTRIBUTION_PARAMS = [
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_content',
+  'utm_term',
+  'utm_id',
+  'campaign_id',
+  'adgroup_id',
+  'ad_id',
+  'gclid',
+  'gbraid',
+  'wbraid',
+  'fbclid'
+] as const;
+
+export type AllowedAttributionParam = (typeof ALLOWED_ATTRIBUTION_PARAMS)[number];
+
+const AD_CLICK_ID_SET = new Set<string>(['gclid', 'gbraid', 'wbraid', 'fbclid']);
+const EMAIL_LIKE_REGEX = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+const CONTROL_CHARS_REGEX = /[\x00-\x1F\x7F]/g;
+const SAFE_CLICK_ID_REGEX = /^[A-Za-z0-9._~:/+-]+$/;
+
+const INTERNAL_DOMAINS = [
+  'aprende.marketing',
+  'plataformadeventa.com',
+  'generatorlanding.com',
+  'localhost',
+  '127.0.0.1'
+];
+
+const PAID_MEDIUM_EXACT = new Set([
+  'cpc',
+  'ppc',
+  'paid',
+  'paid_social',
+  'paidsocial',
+  'paid-social',
+  'paid_video',
+  'paidvideo',
+  'paid-video',
+  'video_ads',
+  'videoads',
+  'display',
+  'cpm',
+  'cpv',
+  'ads',
+  'ad',
+  'sponsored',
+  'retargeting',
+  'performance',
+  'pmax',
+  'youtube_ads',
+  'youtubeads',
+  'google_ads',
+  'googleads',
+  'meta_ads',
+  'metaads',
+  'fb_ads',
+  'facebook_ads',
+  'ig_ads',
+  'instagram_ads'
+]);
+
+export interface StoredAttributionState {
+  firstTouch: AttributionTouch;
+  lastPaidTouch: AttributionTouch | null;
+  lastTouch: AttributionTouch;
+  storedAt: string;
+  expiresAt: string;
+}
+
+export interface RegistrationAttributionPayload {
+  consentStatus: 'granted' | 'denied' | 'pending' | 'unknown';
+  consentUpdatedAt: string | null;
+  consentPolicyVersion: string;
+  firstTouch: AttributionTouch | null;
+  lastPaidTouch: AttributionTouch | null;
+  lastTouch: AttributionTouch | null;
+}
+
+let pendingInMemoryTouch: AttributionTouch | null = null;
+let consentListenerRegistered = false;
+
+const getSafeStorage = (): Storage | null => {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+};
+
+export const sanitizeClientParam = (key: AllowedAttributionParam, raw: string | null): string | null => {
+  if (!raw) return null;
+  let clean = raw.replace(CONTROL_CHARS_REGEX, '').trim();
+  if (!clean) return null;
+
+  if (/^https?:\/\//i.test(clean) || clean.includes('://') || EMAIL_LIKE_REGEX.test(clean) || clean.includes('@')) {
+    return null;
+  }
+
+  if (AD_CLICK_ID_SET.has(key)) {
+    if (!SAFE_CLICK_ID_REGEX.test(clean)) return null;
+  } else {
+    clean = clean.replace(/[<>"]/g, '').trim();
+  }
+
+  if (!clean) return null;
+  return clean.slice(0, 255);
+};
+
+export const sanitizeClientLandingPage = (rawPath: string): string | null => {
+  if (!rawPath) return '/';
+  let clean = rawPath.replace(CONTROL_CHARS_REGEX, '').split('?')[0].split('#')[0].trim();
+  if (!clean) return '/';
+  if (!clean.startsWith('/')) clean = `/${clean}`;
+  clean = clean.replace(/\/{2,}/g, '/');
+  if (EMAIL_LIKE_REGEX.test(clean) || clean.includes('@')) return null;
+  return clean.slice(0, 255);
+};
+
+export const extractSafeReferrerDomain = (
+  rawReferrer: string,
+  currentHostname?: string
+): string | null => {
+  if (!rawReferrer || !rawReferrer.trim()) return null;
+  try {
+    const parsed = new URL(rawReferrer);
+    const hostname = (parsed.hostname || '').toLowerCase().replace(/^www\./, '').trim();
+    if (!hostname) return null;
+
+    const cleanCurrent = (currentHostname || '').toLowerCase().replace(/^www\./, '').trim();
+    if (cleanCurrent && (hostname === cleanCurrent || hostname.endsWith(`.${cleanCurrent}`))) {
+      return null;
+    }
+    if (INTERNAL_DOMAINS.some((d) => hostname === d || hostname.endsWith(`.${d}`))) {
+      return null;
+    }
+    return hostname.slice(0, 255);
+  } catch {
+    return null;
+  }
+};
+
+export const touchHasIdentifiableSignals = (touch: AttributionTouch | null | undefined): boolean => {
+  if (!touch) return false;
+  if (touch.referrer_domain) return true;
+  return ALLOWED_ATTRIBUTION_PARAMS.some((k) => Boolean(touch[k]));
+};
+
+const isPaidMediumClient = (medium: string): boolean => {
+  if (!medium) return false;
+  if (PAID_MEDIUM_EXACT.has(medium)) return true;
+  return (
+    medium.includes('paid') ||
+    medium.includes('cpc') ||
+    medium.includes('ppc') ||
+    medium.includes('cpv') ||
+    medium.includes('cpm') ||
+    medium.endsWith('_ads') ||
+    medium.endsWith('-ads')
+  );
+};
+
+/**
+ * Determina si un toque corresponde a un canal publicitario de pago (reglas alineadas con el servidor).
+ * Un fbclid aislado SIN señal pagada explícita NO se considera pago.
+ */
+export const isPaidTouchClient = (touch: AttributionTouch | null | undefined): boolean => {
+  if (!touch) return false;
+  const source = (touch.utm_source || '').toLowerCase().trim();
+  const medium = (touch.utm_medium || '').toLowerCase().trim();
+  const ref = (touch.referrer_domain || '').toLowerCase().trim();
+  const hasGoogleClickId = Boolean(touch.gclid || touch.gbraid || touch.wbraid);
+  const hasFbClickId = Boolean(touch.fbclid);
+  const paidMedium = isPaidMediumClient(medium);
+  const paidSource =
+    source.endsWith('_ads') ||
+    source.endsWith('-ads') ||
+    source === 'googleads' ||
+    source === 'adwords' ||
+    source === 'gads' ||
+    source === 'metaads' ||
+    source === 'youtubeads';
+
+  // Google Ads / YouTube Ads
+  if (hasGoogleClickId) return true;
+  if (
+    ['youtube', 'yt', 'youtube_ads', 'youtube-ads', 'yt_ads', 'yt-ads', 'youtube.com', 'youtu.be', 'google', 'google_ads', 'google-ads', 'googleads', 'adwords', 'gads'].includes(source) &&
+    (paidMedium || paidSource)
+  ) {
+    return true;
+  }
+
+  // Instagram Ads / Facebook Ads (requieren señal de pago explícita; nunca solo fbclid)
+  if (
+    ['instagram', 'ig', 'insta', 'instagram_ads', 'instagram-ads', 'ig_ads', 'ig-ads', 'instagram.com', 'facebook', 'fb', 'facebook_ads', 'facebook-ads', 'fb_ads', 'fb-ads', 'meta', 'meta_ads', 'meta-ads', 'facebook.com', 'fb.com'].includes(source) &&
+    (paidMedium || paidSource)
+  ) {
+    return true;
+  }
+
+  if (
+    hasFbClickId &&
+    paidMedium &&
+    (ref === 'facebook.com' ||
+      ref === 'fb.com' ||
+      ref.endsWith('.facebook.com') ||
+      ref.endsWith('.fb.com') ||
+      ref === 'instagram.com' ||
+      ref.endsWith('.instagram.com'))
+  ) {
+    return true;
+  }
+
+  return false;
+};
+
+/**
+ * Extrae únicamente los campos permitidos de la visita actual (sin almacenar nada todavía).
+ */
+export const extractTouchFromLocation = (input?: {
+  pathname?: string;
+  search?: string;
+  referrer?: string;
+  hostname?: string;
+  nowIso?: string;
+}): AttributionTouch => {
+  const pathname = input?.pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '/');
+  const search = input?.search ?? (typeof window !== 'undefined' ? window.location.search : '');
+  const referrer = input?.referrer ?? (typeof document !== 'undefined' ? document.referrer : '');
+  const hostname = input?.hostname ?? (typeof window !== 'undefined' ? window.location.hostname : '');
+  const nowIso = input?.nowIso ?? new Date().toISOString();
+
+  const searchParams = new URLSearchParams(search);
+  const lowerMap = new Map<string, string>();
+  searchParams.forEach((value, key) => {
+    const k = key.toLowerCase().trim();
+    if (!lowerMap.has(k)) {
+      lowerMap.set(k, value);
+    }
+  });
+
+  const touch: AttributionTouch = {
+    landing_page: sanitizeClientLandingPage(pathname),
+    referrer_domain: extractSafeReferrerDomain(referrer, hostname),
+    visited_at: nowIso
+  };
+
+  for (const param of ALLOWED_ATTRIBUTION_PARAMS) {
+    const val = sanitizeClientParam(param, lowerMap.get(param) ?? null);
+    touch[param] = val;
+  }
+
+  return touch;
+};
+
+/**
+ * Combina el estado previo con una nueva visita conservando coexistencia de:
+ * - firstTouch (inmutable)
+ * - lastPaidTouch (solo actualizado por canales publicitarios de pago; nunca borrado por WhatsApp/orgánico/directo)
+ * - lastTouch (actualizado por cualquier origen identificable; nunca borrado por directo)
+ */
+export const mergeAttributionState = (
+  existing: StoredAttributionState | null,
+  incomingTouch: AttributionTouch,
+  nowIso = new Date().toISOString()
+): StoredAttributionState => {
+  const expiresAt = new Date(
+    new Date(nowIso).getTime() + ATTRIBUTION_TTL_DAYS * 24 * 60 * 60 * 1000
+  ).toISOString();
+
+  const incomingIsPaid = isPaidTouchClient(incomingTouch);
+
+  if (!existing || !existing.firstTouch) {
+    return {
+      firstTouch: { ...incomingTouch },
+      lastPaidTouch: incomingIsPaid ? { ...incomingTouch } : null,
+      lastTouch: { ...incomingTouch },
+      storedAt: nowIso,
+      expiresAt
+    };
+  }
+
+  const nextLastTouch = touchHasIdentifiableSignals(incomingTouch)
+    ? { ...incomingTouch }
+    : existing.lastTouch || existing.firstTouch;
+
+  const existingPaid =
+    existing.lastPaidTouch ||
+    (isPaidTouchClient(existing.lastTouch) ? existing.lastTouch : null) ||
+    (isPaidTouchClient(existing.firstTouch) ? existing.firstTouch : null);
+
+  const nextLastPaidTouch = incomingIsPaid ? { ...incomingTouch } : existingPaid;
+
+  return {
+    firstTouch: existing.firstTouch,
+    lastPaidTouch: nextLastPaidTouch,
+    lastTouch: nextLastTouch,
+    storedAt: existing.storedAt || nowIso,
+    expiresAt
+  };
+};
+
+export const readStoredAttribution = (): StoredAttributionState | null => {
+  if (!hasMarketingConsent()) return null;
+  const storage = getSafeStorage();
+  if (!storage) return null;
+
+  try {
+    const raw = storage.getItem(ATTRIBUTION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredAttributionState;
+    if (!parsed || typeof parsed !== 'object' || !parsed.firstTouch) return null;
+
+    if (parsed.expiresAt && new Date(parsed.expiresAt).getTime() < Date.now()) {
+      storage.removeItem(ATTRIBUTION_STORAGE_KEY);
+      return null;
+    }
+    return {
+      ...parsed,
+      lastPaidTouch: parsed.lastPaidTouch ?? null
+    };
+  } catch {
+    return null;
+  }
+};
+
+export const clearStoredAttribution = (): void => {
+  pendingInMemoryTouch = null;
+  const storage = getSafeStorage();
+  if (storage) {
+    try {
+      storage.removeItem(ATTRIBUTION_STORAGE_KEY);
+    } catch {
+      // noop
+    }
+  }
+};
+
+/**
+ * Consume y limpia de inmediato los datos de atribución tras completar un registro exitoso,
+ * evitando que otra persona que utilice el mismo navegador herede el origen de la cuenta anterior.
+ */
+export const consumeAttributionAfterRegistration = (): void => {
+  clearStoredAttribution();
+};
+
+const writeStoredAttribution = (state: StoredAttributionState): void => {
+  if (!hasMarketingConsent()) return;
+  const storage = getSafeStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(ATTRIBUTION_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // noop
+  }
+};
+
+const handleConsentUpdated = (prefs: ConsentPreferences): void => {
+  if (prefs.status === 'granted' && prefs.marketing) {
+    const touchToPersist = pendingInMemoryTouch || extractTouchFromLocation();
+    const existing = readStoredAttribution();
+    const merged = mergeAttributionState(existing, touchToPersist);
+    writeStoredAttribution(merged);
+    pendingInMemoryTouch = null;
+  } else {
+    clearStoredAttribution();
+  }
+};
+
+const ensureConsentSubscription = (): void => {
+  if (consentListenerRegistered || typeof window === 'undefined') return;
+  consentListenerRegistered = true;
+  subscribeConsentChange(handleConsentUpdated);
+};
+
+/**
+ * Registra la visita actual respetando estrictamente el estado de consentimiento.
+ */
+export const captureCurrentVisit = (override?: {
+  pathname?: string;
+  search?: string;
+  referrer?: string;
+  hostname?: string;
+}): StoredAttributionState | null => {
+  ensureConsentSubscription();
+  const prefs = getConsentPreferences();
+  const incomingTouch = extractTouchFromLocation(override);
+
+  if (prefs.status === 'denied' || (prefs.status === 'granted' && !prefs.marketing)) {
+    clearStoredAttribution();
+    return null;
+  }
+
+  if (prefs.status === 'pending') {
+    if (!pendingInMemoryTouch || touchHasIdentifiableSignals(incomingTouch)) {
+      pendingInMemoryTouch =
+        pendingInMemoryTouch && !touchHasIdentifiableSignals(incomingTouch)
+          ? pendingInMemoryTouch
+          : incomingTouch;
+    }
+    return null;
+  }
+
+  const existing = readStoredAttribution();
+  const merged = mergeAttributionState(existing, incomingTouch);
+  writeStoredAttribution(merged);
+  return merged;
+};
+
+/**
+ * Construye el payload seguro de atribución que se adjunta al registro (`POST /api/auth/register`).
+ */
+export const getAttributionPayloadForRegistration = (): RegistrationAttributionPayload => {
+  const prefs = getConsentPreferences();
+  const marketingAllowed = prefs.status === 'granted' && prefs.marketing;
+
+  if (!marketingAllowed) {
+    return {
+      consentStatus: prefs.status === 'granted' ? 'denied' : prefs.status,
+      consentUpdatedAt: prefs.updatedAt,
+      consentPolicyVersion: prefs.policyVersion || CONSENT_POLICY_VERSION,
+      firstTouch: null,
+      lastPaidTouch: null,
+      lastTouch: null
+    };
+  }
+
+  const stored = readStoredAttribution() || captureCurrentVisit();
+  return {
+    consentStatus: 'granted',
+    consentUpdatedAt: prefs.updatedAt,
+    consentPolicyVersion: prefs.policyVersion || CONSENT_POLICY_VERSION,
+    firstTouch: stored?.firstTouch || null,
+    lastPaidTouch: stored?.lastPaidTouch || null,
+    lastTouch: stored?.lastTouch || null
+  };
+};

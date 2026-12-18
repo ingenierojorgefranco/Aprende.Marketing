@@ -1,6 +1,7 @@
 import React from 'react';
-import { ArrowLeft, Facebook, Instagram, Youtube, ChevronRight } from 'lucide-react';
+import { ArrowLeft, Facebook, Instagram, Youtube, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { openConsentPreferencesModal } from '../services/consentManager';
 
 ////////// Actualización de página de política de privacidad - 27/05/2025 02:15 //////////
 export const PrivacyPage: React.FC = () => {
@@ -61,12 +62,35 @@ export const PrivacyPage: React.FC = () => {
             </section>
 
             <section>
-              <h2 className="text-2xl font-bold text-[#0B0B0B]">5. Sus Derechos (GDPR/LGPD)</h2>
-              <p>Usted tiene derecho a acceder, rectificar o solicitar la eliminación de sus datos personales. Puede ejercer estos derechos contactando a nuestro equipo de soporte.</p>
+              <h2 className="text-2xl font-bold text-[#0B0B0B]">5. Atribución Publicitaria, Consentimiento y Conservación</h2>
+              <p>
+                Con su consentimiento explícito para cookies y tecnologías de publicidad/medición, podemos almacenar de forma temporal en su navegador (máximo 90 días) parámetros de campaña permitidos (<code>utm_*</code>, <code>campaign_id</code>, <code>adgroup_id</code>, <code>ad_id</code>, <code>gclid</code>, <code>gbraid</code>, <code>wbraid</code>, <code>fbclid</code>), la ruta de entrada y el dominio referente —nunca URLs completas con datos sensibles— con el único fin de medir la eficacia de nuestras campañas y el coste de adquisición al completar el registro.
+              </p>
+              <p className="mt-3">
+                Si rechaza el seguimiento o no otorga consentimiento, la plataforma no persiste identificadores publicitarios ni activa etiquetas de terceros (Google Analytics o Meta Pixel) y usted puede registrarse y utilizar el servicio con total normalidad.
+              </p>
+              <p className="mt-3">
+                <strong>Plazo de conservación y eliminación:</strong> Los registros de atribución vinculados a su cuenta se conservan durante un máximo de 24 meses con fines analíticos y contables de campañas, o hasta que usted solicite su eliminación o elimine su cuenta (momento en el cual se borran automáticamente en cascada de nuestra base de datos).
+              </p>
+              <div className="mt-4">
+                <button
+                  type="button"
+                  onClick={() => openConsentPreferencesModal()}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B0B0B] hover:bg-[#FF5A1F] text-white text-sm font-bold transition-colors cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  Gestionar preferencias de privacidad y cookies
+                </button>
+              </div>
+            </section>
+
+            <section>
+              <h2 className="text-2xl font-bold text-[#0B0B0B]">6. Sus Derechos (GDPR/LGPD)</h2>
+              <p>Usted tiene derecho a acceder, rectificar, retirar su consentimiento en cualquier momento o solicitar la eliminación de sus datos personales y de atribución. Puede ejercer estos derechos desde las preferencias de privacidad o contactando a nuestro equipo de soporte.</p>
             </section>
 
             <section className="bg-gray-50 p-8 rounded-2xl border border-gray-100 italic">
-              <p className="mb-0 text-sm">Esta política cumple con los estándares internacionales de protección de datos. Última revisión: 27 de mayo de 2025.</p>
+              <p className="mb-0 text-sm">Esta política cumple con los estándares internacionales de protección de datos. Última revisión: Fase 1A (Atribución y Consentimiento).</p>
             </section>
           </div>
         </div>

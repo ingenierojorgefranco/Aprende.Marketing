@@ -1,4 +1,5 @@
 // services/auth.ts
+import { clearStoredAttribution, consumeAttributionAfterRegistration } from './attributionTracker';
 
 // Helper robusto para obtener la URL base del backend
 const getApiBaseUrl = (): string => {
@@ -76,8 +77,9 @@ export const login = async (
 
   const data = (await res.json()) as LoginResponse;
 
-  // Guardar token en localStorage
+  // Guardar token en localStorage y limpiar atribución residual del navegador compartido
   authStorage.setToken(data.token);
+  clearStoredAttribution();
 
   return data;
 };
@@ -105,6 +107,7 @@ export const register = async (payload: {
   const data = (await res.json()) as LoginResponse;
 
   authStorage.setToken(data.token);
+  consumeAttributionAfterRegistration();
 
   return data;
 };
@@ -137,6 +140,7 @@ export const getCurrentUser = async (): Promise<AuthUser | null> => {
 // -----------------------------
 export const logout = () => {
   authStorage.clearToken();
+  clearStoredAttribution();
   try {
     const keysToRemove: string[] = [];
     for (let i = 0; i < sessionStorage.length; i++) {

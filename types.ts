@@ -238,6 +238,67 @@ export interface UserSubscription {
     trackingParams?: Record<string, any>;
 }
 
+export interface AttributionTouch {
+  utm_source?: string | null;
+  utm_medium?: string | null;
+  utm_campaign?: string | null;
+  utm_content?: string | null;
+  utm_term?: string | null;
+  utm_id?: string | null;
+  campaign_id?: string | null;
+  adgroup_id?: string | null;
+  ad_id?: string | null;
+  gclid?: string | null;
+  gbraid?: string | null;
+  wbraid?: string | null;
+  fbclid?: string | null;
+  landing_page?: string | null;
+  referrer_domain?: string | null;
+  visited_at?: string | null;
+}
+
+export interface UserAttribution {
+  id: number;
+  userId: string | number;
+  acquisitionChannel: string;
+  acquisitionChannelLabel: string;
+  firstTouchChannel: string;
+  firstTouchChannelLabel: string;
+  lastTouchChannel: string;
+  lastTouchChannelLabel: string;
+  lastPaidTouchChannel?: string | null;
+  lastPaidTouchChannelLabel?: string | null;
+  consentStatus: 'granted' | 'denied' | 'pending' | 'unknown' | string;
+  consentUpdatedAt?: string | null;
+  consentPolicyVersion?: string | null;
+  revokedAt?: string | null;
+  firstTouch: AttributionTouch;
+  lastPaidTouch?: AttributionTouch | null;
+  lastTouch: AttributionTouch;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export type AttributionDiagnosticState =
+  | 'captured'
+  | 'no_consent'
+  | 'no_attribution'
+  | 'persistence_error'
+  | 'legacy_user';
+
+export interface AttributionDiagnostic {
+  state: AttributionDiagnosticState;
+  label: string;
+  description: string;
+  errorCode?: string | null;
+  recordedAt?: string | null;
+}
+
+export interface AdminUserAttributionResponse {
+  attribution: UserAttribution | null;
+  diagnostic: AttributionDiagnostic;
+}
+
 export interface User {
   id: string;
   name: string;
