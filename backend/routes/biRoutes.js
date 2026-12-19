@@ -22,6 +22,11 @@ import {
   getBiUserProfile,
   lookupBiUserIdByEmail
 } from '../biUserProfileService.js';
+import {
+  getBiMasterProjectsCatalog,
+  getBiMasterProjectsPerformance,
+  getBiUserProjects
+} from '../biMasterProjectsService.js';
 
 /**
  * Fase 3 & Fase 4 — Rutas de la API Empresarial BI de Solo Lectura (`/api/bi/v1/*`).
@@ -285,7 +290,97 @@ export const createBiRouter = ({
   });
 
   // ============================================================================
-  // LOS 6 ENDPOINTS EMPRESARIALES BI EXISTENTES (INTACTOS — BI_API_SERVICE_TOKEN)
+  // EXTENSIÓN CONTROLADA 3: PROYECTOS INDIVIDUALES DE UN USUARIO (TOKEN INDEPENDIENTE)
+  // Aislado bajo BI_PROFILE_SERVICE_TOKEN (solo lectura, único usuario no-admin, sin PII).
+  // ============================================================================
+  const userProjectsAuthMiddleware = createBiProfileAuthMiddleware({
+    envProvider,
+    rateLimitPerMin: profileRateLimitPerMin,
+    auditLogger: profileAuditLogger,
+    allowedMethods: ['GET', 'HEAD'],
+    endpoint: '/api/bi/v1/users/:id/projects',
+    auditEvent: 'bi_user_projects_access',
+    rateLimitBucketPrefix: 'profile_projects',
+    profileScope: 'single-user-projects'
+  });
+
+  router.all('/users/:id/projects', userProjectsAuthMiddleware, async (req, res) => {
+    const auditCtx = req.biProfileAuditContext || {};
+    const logAudit = (payload) =>
+      emitBiProfileAuditLog(
+        {
+          event: auditCtx.event || 'bi_user_projects_access',
+          endpoint: auditCtx.endpoint || '/api/bi/v1/users/:id/projects',
+          requestId: auditCtx.requestId,
+          method: req.method,
+          targetUserId: auditCtx.targetUserId,
+          clientIpHash: auditCtx.clientIpHash,
+          durationMs: auditCtx.startedAt ? Date.now() - auditCtx.startedAt : 0,
+          ...payload
+        },
+        auditCtx.auditLogger
+      );
+
+    try {
+      const response = await getBiUserProjects({
+        rawUserId: req.params.id,
+        query: req.query,
+        dbPool
+      });
+
+      if (!response.found) {
+        logAudit({
+          targetUserId: response.auditMeta.targetUserId,
+          outcome: 'not_found',
+          statusCode: 404,
+          reason: 'user_not_found'
+        });
+        return res.status(404).json({
+          error: 'Usuario no encontrado.',
+          code: 'BI_PROFILE_USER_NOT_FOUND'
+        });
+      }
+
+      logAudit({
+        targetUserId: response.auditMeta.targetUserId,
+        outcome: 'granted',
+        statusCode: 200,
+        reason: 'ok'
+      });
+
+      return res.status(200).json(response.result);
+    } catch (err) {
+      if (err instanceof BiProfileValidationError) {
+        logAudit({
+          outcome: 'rejected',
+          statusCode: err.statusCode || 400,
+          reason: err.code || 'invalid_parameter'
+        });
+        return res.status(err.statusCode || 400).json({
+          error: err.message,
+          code: err.code || 'BI_PROFILE_INVALID_PARAMETER'
+        });
+      }
+
+      logAudit({
+        outcome: 'error',
+        statusCode: 500,
+        reason: err?.code || err?.name || 'INTERNAL_ERROR'
+      });
+      console.error(
+        `[BI PROFILE API ${BI_API_VERSION}] Error interno en /users/:id/projects:`,
+        err?.code || err?.name || 'UNKNOWN_ERROR'
+      );
+      return res.status(500).json({
+        error: 'Error interno al consultar los proyectos individuales del usuario.',
+        code: 'BI_PROFILE_INTERNAL_ERROR'
+      });
+    }
+  });
+
+  // ============================================================================
+  // LOS 6 ENDPOINTS EMPRESARIALES BI EXISTENTES + CATÁLOGO/RENDIMIENTO MAESTROS
+  // (TODOS BAJO BI_API_SERVICE_TOKEN)
   // ============================================================================
   router.use(createBiAuthMiddleware({ envProvider, rateLimitPerMin }));
 
@@ -343,6 +438,24 @@ export const createBiRouter = ({
     }
   });
 
+  router.get('/master-projects', async (req, res) => {
+    try {
+      const data = await getBiMasterProjectsCatalog(req.query, dbPool);
+      return res.json(data);
+    } catch (err) {
+      return handleBiError(res, err, '/master-projects');
+    }
+  });
+
+  router.get('/master-projects/performance', async (req, res) => {
+    try {
+      const data = await getBiMasterProjectsPerformance(req.query, dbPool);
+      return res.json(data);
+    } catch (err) {
+      return handleBiError(res, err, '/master-projects/performance');
+    }
+  });
+
   // Fallback 404 específico dentro de /api/bi/v1/*
   router.use((_req, res) => {
     return res.status(404).json({
@@ -354,7 +467,9 @@ export const createBiRouter = ({
         '/api/bi/v1/users',
         '/api/bi/v1/acquisition',
         '/api/bi/v1/activation',
-        '/api/bi/v1/dreamhost'
+        '/api/bi/v1/dreamhost',
+        '/api/bi/v1/master-projects',
+        '/api/bi/v1/master-projects/performance'
       ]
     });
   });

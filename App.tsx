@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import {
   Routes,
   Route,
@@ -27,6 +27,17 @@ import { TrackingManager } from "./components/TrackingManager";
 import { ConsentBanner } from "./components/ConsentBanner";
 import { trackPersonalizedSupportAccess } from "./services/commercialActivityTracker";
 ////////// Fin de importación - 14/06/2025 01:15 //////////
+
+// Landings de campañas Google Ads (/empieza/*) cargadas con code-splitting
+const AfiliadosHotmartPage = React.lazy(() => import("./components/campaigns/empieza/AfiliadosHotmartPage"));
+const PrimerasVentasPage = React.lazy(() => import("./components/campaigns/empieza/PrimerasVentasPage"));
+const DesdeCeroPage = React.lazy(() => import("./components/campaigns/empieza/DesdeCeroPage"));
+
+const EmpiezaRouteFallback: React.FC = () => (
+  <div className="min-h-screen bg-[#0B0B0B] text-white flex items-center justify-center">
+    <div className="h-8 w-8 rounded-full border-2 border-[#FF5A1F] border-t-transparent animate-spin" />
+  </div>
+);
 
 const AprendeMarketingProjectPageWrapper: React.FC = () => {
   const { lang } = useParams() as { lang?: string };
@@ -413,6 +424,33 @@ const App: React.FC = () => {
         <Route path="/bienvenida" element={<Navigate to="/aprendemarketing/bienvenida" replace />} />
         <Route path="/aprendemarketing" element={<Navigate to="/aprendemarketing/bienvenida" replace />} />
         <Route path="/hosting" element={<HostingOfferPage user={user} />} />
+
+        {/* LANDINGS DE CAMPAÑAS GOOGLE ADS (/empieza/*) */}
+        <Route
+          path="/empieza/afiliados-hotmart"
+          element={
+            <Suspense fallback={<EmpiezaRouteFallback />}>
+              <AfiliadosHotmartPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/empieza/primeras-ventas"
+          element={
+            <Suspense fallback={<EmpiezaRouteFallback />}>
+              <PrimerasVentasPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/empieza/desde-cero"
+          element={
+            <Suspense fallback={<EmpiezaRouteFallback />}>
+              <DesdeCeroPage />
+            </Suspense>
+          }
+        />
+        <Route path="/empieza" element={<Navigate to="/empieza/desde-cero" replace />} />
 
         {/* REDIRECCIONES EXTERNAS DIRECTAS */}
         <Route path="/sesion" element={<ExternalRedirect to={SESION_WHATSAPP_URL} trackChannel="sesion_whatsapp_redirect" />} />
