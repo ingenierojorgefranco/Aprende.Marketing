@@ -7,12 +7,15 @@ import jwt from 'jsonwebtoken';
 import { createBiRouter } from '../routes/biRoutes.js';
 import { resetBiRateLimitStore } from '../biAuthMiddleware.js';
 import {
+  DEFAULT_BI_PROFILE_LOOKUP_RATE_LIMIT_PER_MIN,
   getBiProfileAuthConfig,
   resetBiProfileRateLimitStore
 } from '../biProfileAuthMiddleware.js';
 import {
+  LOOKUP_MAX_BODY_BYTES,
   parseProfileUserId,
   parseProfileQueryOptions,
+  parseLookupEmailPayload,
   BiProfileValidationError
 } from '../biUserProfileService.js';
 import { JWT_SECRET } from '../jwtConfig.js';
@@ -35,12 +38,20 @@ const FORBIDDEN_SECRET_TRAPS = [
   PROFILE_TOKEN
 ];
 
+const mysqlUnicodeCiKey = (val) =>
+  String(val || '')
+    .replace(/\s+$/, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
 const createProfileMockPool = ({
   users = [],
   profiles = [],
   subscriptions = [],
   uca = [],
-  logs = []
+  logs = [],
+  failLookupWithError = null
 } = {}) => {
   const executedQueries = [];
 
@@ -76,6 +87,23 @@ const createProfileMockPool = ({
             'system_activity_logs'
           ].map((table_name) => ({ table_name }))
         ];
+      }
+
+      // Consulta de lookup exacto por correo: SELECT id, email FROM users WHERE email = ? ...
+      if (/SELECT\s+id,\s*email\s+FROM\s+users\s+WHERE\s+email\s*=\s*\?/i.test(normalizedSql)) {
+        if (failLookupWithError) {
+          throw failLookupWithError;
+        }
+        const targetKey = mysqlUnicodeCiKey(params[0]);
+        const matched = users
+          .filter(
+            (u) =>
+              String(u.role || 'user').toLowerCase() !== 'admin' &&
+              mysqlUnicodeCiKey(u.email) === targetKey
+          )
+          .slice(0, 2)
+          .map((u) => ({ id: u.id, email: u.email }));
+        return [matched];
       }
 
       // Consulta principal de perfil individual: SELECT ... FROM users u WHERE u.id = ? ...
@@ -323,11 +351,19 @@ const startServer = ({
   dbPool,
   rateLimitPerMin = 120,
   profileRateLimitPerMin = 30,
-  profileAuditLogger = () => {}
+  lookupRateLimitPerMin = null,
+  profileAuditLogger = () => {},
+  mountGlobalJson = false,
+  trustProxy = false
 } = {}) => {
   return new Promise((resolve) => {
     const app = express();
-    app.use(express.json());
+    if (trustProxy !== false) {
+      app.set('trust proxy', trustProxy);
+    }
+    if (mountGlobalJson) {
+      app.use(express.json());
+    }
     app.use(
       '/api/bi/v1',
       createBiRouter({
@@ -335,6 +371,7 @@ const startServer = ({
         envProvider: () => env,
         rateLimitPerMin,
         profileRateLimitPerMin,
+        lookupRateLimitPerMin,
         profileAuditLogger
       })
     );
@@ -792,3 +829,735 @@ test('Fase 4 BI Profile — Bloquea consultas multiusuario/masivas (400), oculta
   assert.equal(auditText.includes('admin.privado@aprende.test'), false);
   assert.ok(auditLogs.some((l) => l.statusCode === 429 && l.outcome === 'rate_limited'));
 });
+
+// ============================================================================
+// 5. POST /api/bi/v1/users/lookup — COINCIDENCIA EXACTA, COLLATION Y MINIMALISMO
+// ============================================================================
+
+test('Fase 4 BI Lookup — Coincidencia exacta (mayúsculas/tildes bajo utf8mb4_unicode_ci), respuesta minimalista {userId} y exclusión de admin', async () => {
+  resetBiRateLimitStore();
+  resetBiProfileRateLimitStore();
+
+  const dataset = createSampleDataset();
+  // Usuario registrado desde /register preservando mayúsculas mixtas
+  dataset.users.push({
+    id: 623,
+    name: 'Elena Registro Mixto',
+    email: 'Elena.Navarro@Cliente-Real.Test',
+    phone: '+34611222333',
+    role: 'user',
+    is_active: 1,
+    created_at: new Date().toISOString()
+  });
+  // Usuario con tilde para verificar defensa frente a insensibilidad a acentos de utf8mb4_unicode_ci
+  dataset.users.push({
+    id: 624,
+    name: 'Jose Con Tilde',
+    email: 'josé.acento@cliente-real.test',
+    phone: null,
+    role: 'user',
+    is_active: 1,
+    created_at: new Date().toISOString()
+  });
+
+  const auditLogs = [];
+  const mockPool = createProfileMockPool(dataset);
+  const srv = await startServer({
+    env: {
+      BI_API_SERVICE_TOKEN: REPORTING_TOKEN,
+      BI_PROFILE_SERVICE_TOKEN: PROFILE_TOKEN
+    },
+    dbPool: mockPool,
+    lookupRateLimitPerMin: 50,
+    profileAuditLogger: (e) => auditLogs.push(e)
+  });
+
+  try {
+    // 1. Coincidencia exacta estándar (minúsculas)
+    const exactRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${PROFILE_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+    });
+    assert.equal(exactRes.status, 200);
+    assertNoCacheAndSecurityHeaders(exactRes, 'lookup-200-exact');
+    assert.equal(exactRes.headers.get('x-bi-profile-scope'), 'single-user-lookup');
+    const exactBody = await exactRes.json();
+    assert.deepEqual(exactBody, { userId: 620 });
+    assert.deepEqual(Object.keys(exactBody), ['userId']);
+
+    // 2. Usuario registrado con mayúsculas mixtas en /register + consulta con espacios laterales y mayúsculas
+    const mixedCaseRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+      method: 'POST',
+      headers: {
+        'X-BI-Profile-Token': PROFILE_TOKEN,
+        'Content-Type': 'application/json; charset=utf-8'
+      },
+      body: JSON.stringify({ email: '  ELENA.NAVARRO@CLIENTE-REAL.TEST  ' })
+    });
+    assert.equal(mixedCaseRes.status, 200);
+    assert.deepEqual(await mixedCaseRes.json(), { userId: 623 });
+
+    // 3. Defensa frente a utf8mb4_unicode_ci: buscar sin tilde NO debe coincidir con correo con tilde
+    const noAccentRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${PROFILE_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ email: 'jose.acento@cliente-real.test' })
+    });
+    assert.equal(noAccentRes.status, 404);
+    const noAccentBody = await noAccentRes.json();
+    assert.equal(noAccentBody.code, 'BI_PROFILE_USER_NOT_FOUND');
+
+    // Buscar exactamente CON tilde sí resuelve el ID correcto
+    const withAccentRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${PROFILE_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ email: 'josé.acento@cliente-real.test' })
+    });
+    assert.equal(withAccentRes.status, 200);
+    assert.deepEqual(await withAccentRes.json(), { userId: 624 });
+
+    // 4. Cuenta admin -> 404 exactamente idéntico a correo inexistente
+    const adminRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${PROFILE_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ email: 'admin.privado@aprende.test' })
+    });
+    assert.equal(adminRes.status, 404);
+    const adminBody = await adminRes.json();
+
+    const missingRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${PROFILE_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ email: 'inexistente.total@cliente-real.test' })
+    });
+    assert.equal(missingRes.status, 404);
+    const missingBody = await missingRes.json();
+    assert.deepEqual(adminBody, missingBody);
+
+    // 5. Verificar SQL 100 % parametrizado, exacto (= ?), sin LIKE ni IN, solo SELECT
+    const lookupQueries = mockPool.executedQueries.filter((q) =>
+      /FROM\s+users\s+WHERE\s+email\s*=\s*\?/i.test(q.sql)
+    );
+    assert.equal(lookupQueries.length, 6);
+    for (const q of lookupQueries) {
+      assert.equal(/\bLIKE\b/i.test(q.sql), false);
+      assert.equal(/\bIN\s*\(/i.test(q.sql), false);
+      assert.equal(/LIMIT\s+2\b/i.test(q.sql), true);
+      assert.equal(q.params.length, 1);
+    }
+
+    // 6. Los 7 endpoints previos siguen intactos
+    const profileRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/620/profile`, {
+      headers: { Authorization: `Bearer ${PROFILE_TOKEN}` }
+    });
+    assert.equal(profileRes.status, 200);
+
+    const healthRes = await fetch(`${srv.baseUrl}/api/bi/v1/health`, {
+      headers: { Authorization: `Bearer ${REPORTING_TOKEN}` }
+    });
+    assert.equal(healthRes.status, 200);
+  } finally {
+    await srv.close();
+  }
+});
+
+// ============================================================================
+// 6. POST /api/bi/v1/users/lookup — ANTI-PARCIALES, ANTI-MASIVO, VALIDACIÓN Y 405
+// ============================================================================
+
+test('Fase 4 BI Lookup — Rechaza búsquedas parciales, lotes, parámetros en URL, JSON inválido, >1024B y métodos distintos de POST', async () => {
+  resetBiRateLimitStore();
+  resetBiProfileRateLimitStore();
+
+  // Pruebas unitarias directas de parseLookupEmailPayload
+  assert.equal(
+    parseLookupEmailPayload({
+      body: { email: '  Usuario.Test@Dominio.Org  ' },
+      query: {},
+      contentType: 'application/json'
+    }),
+    'usuario.test@dominio.org'
+  );
+
+  for (const invalidEmail of [
+    '',
+    'laura',
+    '@cliente-real.test',
+    'laura@',
+    'laura@localhost',
+    'laura%@cliente-real.test',
+    'laura*@cliente-real.test',
+    'laura.mendez@cliente-real.test,carlos.free@cliente-real.test',
+    'laura.mendez@cliente-real.test;carlos.free@cliente-real.test',
+    'laura mendez@cliente-real.test',
+    'laura..mendez@cliente-real.test',
+    '.laura@cliente-real.test',
+    'laura.@cliente-real.test',
+    'laura@-cliente.test',
+    'laura@cliente-.test',
+    'laura@cliente-real.test\r\nX-Injected: 1',
+    `a${'b'.repeat(250)}@cliente-real.test`
+  ]) {
+    assert.throws(
+      () =>
+        parseLookupEmailPayload({
+          body: { email: invalidEmail },
+          query: {},
+          contentType: 'application/json'
+        }),
+      BiProfileValidationError,
+      `Debe rechazar correo inválido/parcial: ${JSON.stringify(invalidEmail)}`
+    );
+  }
+
+  const auditLogs = [];
+  const mockPool = createProfileMockPool(createSampleDataset());
+  const srv = await startServer({
+    env: {
+      BI_API_SERVICE_TOKEN: REPORTING_TOKEN,
+      BI_PROFILE_SERVICE_TOKEN: PROFILE_TOKEN
+    },
+    dbPool: mockPool,
+    lookupRateLimitPerMin: 100,
+    profileAuditLogger: (e) => auditLogs.push(e)
+  });
+
+  try {
+    // 1. Métodos no permitidos -> 405 con Allow: POST
+    for (const method of ['GET', 'HEAD', 'PUT', 'PATCH', 'DELETE']) {
+      const mRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+        method,
+        headers: { Authorization: `Bearer ${PROFILE_TOKEN}` }
+      });
+      assert.equal(mRes.status, 405, `Método ${method} debe devolver 405`);
+      assert.equal(mRes.headers.get('allow'), 'POST');
+      assertNoCacheAndSecurityHeaders(mRes, `lookup-405-${method}`);
+    }
+
+    // 2. Parámetro en URL (?email=... o cualquier otro) -> 400
+    for (const qs of ['?email=laura.mendez@cliente-real.test', '?limit=10', '?includeEmail=true']) {
+      const qsRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup${qs}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${PROFILE_TOKEN}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+      });
+      assert.equal(qsRes.status, 400);
+      const qsBody = await qsRes.json();
+      assert.equal(qsBody.code, 'BI_PROFILE_UNSUPPORTED_PARAMETER');
+      assert.equal(JSON.stringify(qsBody).includes('laura.mendez@cliente-real.test'), false);
+    }
+
+    // 3. Content-Type distinto de application/json -> 400
+    const badCtRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${PROFILE_TOKEN}`,
+        'Content-Type': 'text/plain'
+      },
+      body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+    });
+    assert.equal(badCtRes.status, 400);
+    assert.equal((await badCtRes.json()).code, 'BI_PROFILE_INVALID_CONTENT_TYPE');
+
+    // 4. Lotes / claves extra / tipos inválidos -> 400 sin reflejar datos
+    const badPayloads = [
+      [{ email: 'laura.mendez@cliente-real.test' }],
+      { emails: ['laura.mendez@cliente-real.test', 'carlos.free@cliente-real.test'] },
+      { email: ['laura.mendez@cliente-real.test'] },
+      { email: 'laura.mendez@cliente-real.test', limit: 10 },
+      { email: '%@cliente-real.test' },
+      { email: 'cliente-real.test' },
+      {}
+    ];
+    for (const payload of badPayloads) {
+      const res = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${PROFILE_TOKEN}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+      assert.equal(res.status, 400);
+      const body = await res.json();
+      assert.equal(JSON.stringify(body).includes('laura.mendez'), false);
+      assert.equal(JSON.stringify(body).includes('cliente-real.test'), false);
+    }
+
+    // 5. JSON malformado -> 400 BI_PROFILE_INVALID_PAYLOAD sin volcar cuerpo
+    const malformedRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${PROFILE_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: '{"email": "secreto.malformado@cliente-real.test'
+    });
+    assert.equal(malformedRes.status, 400);
+    const malformedBody = await malformedRes.json();
+    assert.equal(malformedBody.code, 'BI_PROFILE_INVALID_PAYLOAD');
+    assert.equal(JSON.stringify(malformedBody).includes('secreto.malformado'), false);
+
+    // 6. Payload > 1024 bytes -> 400 BI_PROFILE_PAYLOAD_TOO_LARGE
+    const oversizedBody = JSON.stringify({
+      email: 'laura.mendez@cliente-real.test',
+      padding: 'x'.repeat(LOOKUP_MAX_BODY_BYTES + 128)
+    });
+    const largeRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${PROFILE_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: oversizedBody
+    });
+    assert.equal(largeRes.status, 400);
+    assert.equal((await largeRes.json()).code, 'BI_PROFILE_PAYLOAD_TOO_LARGE');
+
+    // Ninguna de las peticiones rechazadas debe haber tocado MySQL
+    assert.equal(mockPool.executedQueries.length, 0);
+  } finally {
+    await srv.close();
+  }
+});
+
+// ============================================================================
+// 7. POST /api/bi/v1/users/lookup — AISLAMIENTO DE CREDENCIALES Y RATE LIMIT (15/MIN)
+// ============================================================================
+
+test('Fase 4 BI Lookup — Exige BI_PROFILE_SERVICE_TOKEN (rechaza BI_API_SERVICE_TOKEN y JWT admin), fail-closed 503 y rate limit default de 15 req/min independiente', async () => {
+  resetBiRateLimitStore();
+  resetBiProfileRateLimitStore();
+
+  // A. Fail-closed (503) cuando falta BI_PROFILE_SERVICE_TOKEN o coincide con BI_API_SERVICE_TOKEN
+  for (const envCase of [
+    { BI_API_SERVICE_TOKEN: REPORTING_TOKEN },
+    { BI_API_SERVICE_TOKEN: REPORTING_TOKEN, BI_PROFILE_SERVICE_TOKEN: REPORTING_TOKEN }
+  ]) {
+    const srvDisabled = await startServer({
+      env: envCase,
+      dbPool: createProfileMockPool(createSampleDataset())
+    });
+    try {
+      const res = await fetch(`${srvDisabled.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${PROFILE_TOKEN}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+      });
+      assert.equal(res.status, 503);
+      assertNoCacheAndSecurityHeaders(res, 'lookup-503');
+    } finally {
+      await srvDisabled.close();
+    }
+  }
+
+  // B. Rechazo de credenciales ajenas (401) + límite predeterminado exacto de 15 req/min
+  resetBiRateLimitStore();
+  resetBiProfileRateLimitStore();
+
+  const adminJwt = jwt.sign({ id: 1, email: 'admin.privado@aprende.test', role: 'admin' }, JWT_SECRET, {
+    expiresIn: '1h'
+  });
+
+  const srv = await startServer({
+    env: {
+      BI_API_SERVICE_TOKEN: REPORTING_TOKEN,
+      BI_PROFILE_SERVICE_TOKEN: PROFILE_TOKEN
+    },
+    dbPool: createProfileMockPool(createSampleDataset()),
+    // Sin override: valida exactamente DEFAULT_BI_PROFILE_LOOKUP_RATE_LIMIT_PER_MIN === 15
+    lookupRateLimitPerMin: null,
+    profileRateLimitPerMin: 30,
+    rateLimitPerMin: 120
+  });
+
+  try {
+    assert.equal(DEFAULT_BI_PROFILE_LOOKUP_RATE_LIMIT_PER_MIN, 15);
+
+    // 3 intentos con credenciales indebidas -> 401 (también consumen cuota de lookup para frenar fuerza bruta)
+    const unauthHeadersList = [
+      { Authorization: `Bearer ${REPORTING_TOKEN}`, 'Content-Type': 'application/json' },
+      { 'X-BI-Service-Token': PROFILE_TOKEN, 'Content-Type': 'application/json' },
+      { Authorization: `Bearer ${adminJwt}`, 'Content-Type': 'application/json' }
+    ];
+    for (const headers of unauthHeadersList) {
+      const res = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+      });
+      assert.equal(res.status, 401);
+      assertNoCacheAndSecurityHeaders(res, 'lookup-401');
+    }
+
+    // Completar hasta 15 peticiones dentro de la ventana (quedan 12)
+    for (let i = 0; i < 12; i += 1) {
+      const okRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${PROFILE_TOKEN}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+      });
+      assert.equal(okRes.status, 200);
+      assert.equal(okRes.headers.get('x-ratelimit-limit'), '15');
+    }
+
+    // Petición #16 dentro del mismo minuto -> 429 con Retry-After
+    const limitedRes = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${PROFILE_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+    });
+    assert.equal(limitedRes.status, 429);
+    assert.equal(limitedRes.headers.get('x-ratelimit-limit'), '15');
+    assert.equal(limitedRes.headers.get('x-ratelimit-remaining'), '0');
+    assert.ok(limitedRes.headers.get('retry-after'));
+    assertNoCacheAndSecurityHeaders(limitedRes, 'lookup-429');
+
+    // Aislamiento de cubetas: GET /users/:id/profile y GET /health siguen en 200
+    const profileStillOk = await fetch(`${srv.baseUrl}/api/bi/v1/users/620/profile`, {
+      headers: { Authorization: `Bearer ${PROFILE_TOKEN}` }
+    });
+    assert.equal(profileStillOk.status, 200);
+
+    const reportingStillOk = await fetch(`${srv.baseUrl}/api/bi/v1/health`, {
+      headers: { Authorization: `Bearer ${REPORTING_TOKEN}` }
+    });
+    assert.equal(reportingStillOk.status, 200);
+  } finally {
+    await srv.close();
+  }
+});
+
+// ============================================================================
+// 8. POST /api/bi/v1/users/lookup — CERO CORREOS Y CERO CUERPOS EN LOGS
+// ============================================================================
+
+test('Fase 4 BI Lookup — Garantía estricta de cero correos y cero cuerpos en logs de auditoría y consola (200/400/404/405/429/500)', async () => {
+  resetBiRateLimitStore();
+  resetBiProfileRateLimitStore();
+
+  const CANARY_SECRETS = [
+    'laura.mendez@cliente-real.test',
+    'canario.noexiste@secreto-log.test',
+    'canario.malformado@secreto-log.test',
+    'canario.oversize@secreto-log.test',
+    'canario.dberror@secreto-log.test',
+    'secreto-log.test',
+    'super_secret_payload_marker',
+    PROFILE_TOKEN,
+    REPORTING_TOKEN
+  ];
+
+  const auditLogs = [];
+  const capturedConsole = [];
+  const origInfo = console.info;
+  const origError = console.error;
+  const origWarn = console.warn;
+  const origLog = console.log;
+
+  const capture = (...args) => {
+    capturedConsole.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+  };
+
+  console.info = capture;
+  console.error = capture;
+  console.warn = capture;
+  console.log = capture;
+
+  try {
+    // Escenarios 200, 404, 400 (malformado, oversize, query), 405 y 429
+    const srv = await startServer({
+      env: {
+        BI_API_SERVICE_TOKEN: REPORTING_TOKEN,
+        BI_PROFILE_SERVICE_TOKEN: PROFILE_TOKEN
+      },
+      dbPool: createProfileMockPool(createSampleDataset()),
+      lookupRateLimitPerMin: 5,
+      profileAuditLogger: (e) => auditLogs.push(e)
+    });
+
+    try {
+      // 405
+      await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${PROFILE_TOKEN}` }
+      });
+      // 200
+      await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${PROFILE_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+      });
+      // 404
+      await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${PROFILE_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'canario.noexiste@secreto-log.test' })
+      });
+      // 400 JSON malformado con correo trampa
+      await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${PROFILE_TOKEN}`, 'Content-Type': 'application/json' },
+        body: '{"email": "canario.malformado@secreto-log.test", "extra": "super_secret_payload_marker'
+      });
+      // 400 Oversize con correo trampa
+      await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${PROFILE_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'canario.oversize@secreto-log.test',
+          pad: 'super_secret_payload_marker'.repeat(60)
+        })
+      });
+      // 400 Query string
+      await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup?email=canario.noexiste@secreto-log.test`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${PROFILE_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'canario.noexiste@secreto-log.test' })
+      });
+      // 429
+      await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${PROFILE_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'canario.noexiste@secreto-log.test' })
+      });
+    } finally {
+      await srv.close();
+    }
+
+    // Escenario 500 simulando error SQL cuyo `message` incluye el correo (solo debe registrarse `err.code`)
+    resetBiProfileRateLimitStore();
+    const dbErr = new Error("Simulated SQL failure mentioning 'canario.dberror@secreto-log.test'");
+    dbErr.code = 'ECONNRESET';
+    const srvErr = await startServer({
+      env: {
+        BI_API_SERVICE_TOKEN: REPORTING_TOKEN,
+        BI_PROFILE_SERVICE_TOKEN: PROFILE_TOKEN
+      },
+      dbPool: createProfileMockPool({
+        ...createSampleDataset(),
+        failLookupWithError: dbErr
+      }),
+      lookupRateLimitPerMin: 10,
+      profileAuditLogger: (e) => auditLogs.push(e)
+    });
+
+    try {
+      const errRes = await fetch(`${srvErr.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${PROFILE_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'canario.dberror@secreto-log.test' })
+      });
+      assert.equal(errRes.status, 500);
+      const errBody = await errRes.json();
+      assert.equal(errBody.code, 'BI_PROFILE_INTERNAL_ERROR');
+      assert.equal(JSON.stringify(errBody).includes('canario.dberror'), false);
+    } finally {
+      await srvErr.close();
+    }
+  } finally {
+    console.info = origInfo;
+    console.error = origError;
+    console.warn = origWarn;
+    console.log = origLog;
+  }
+
+  const allAuditText = JSON.stringify(auditLogs);
+  const allConsoleText = capturedConsole.join('\n');
+
+  for (const secret of CANARY_SECRETS) {
+    assert.equal(allAuditText.includes(secret), false, `El log de auditoría filtró un dato prohibido: ${secret}`);
+    assert.equal(allConsoleText.includes(secret), false, `La salida de consola filtró un dato prohibido: ${secret}`);
+  }
+
+  // Confirmar estructura técnica de auditoría (solo metadatos seguros)
+  assert.ok(auditLogs.some((l) => l.event === 'bi_user_email_lookup' && l.statusCode === 200 && l.matched === true && l.targetUserId === 620));
+  assert.ok(auditLogs.some((l) => l.event === 'bi_user_email_lookup' && l.statusCode === 404 && l.matched === false && l.targetUserId === null));
+  assert.ok(auditLogs.some((l) => l.event === 'bi_user_email_lookup' && l.statusCode === 400 && l.reason === 'BI_PROFILE_INVALID_PAYLOAD'));
+  assert.ok(auditLogs.some((l) => l.event === 'bi_user_email_lookup' && l.statusCode === 400 && l.reason === 'BI_PROFILE_PAYLOAD_TOO_LARGE'));
+  assert.ok(auditLogs.some((l) => l.event === 'bi_user_email_lookup' && l.statusCode === 429 && l.outcome === 'rate_limited'));
+  assert.ok(auditLogs.some((l) => l.event === 'bi_user_email_lookup' && l.statusCode === 500 && l.reason === 'ECONNRESET'));
+});
+
+// ============================================================================
+// 9. POST /api/bi/v1/users/lookup — IMPOSIBILIDAD DE EVADIR RATE LIMIT CON X-FORWARDED-FOR
+// ============================================================================
+
+test('Fase 4 BI Lookup — X-Forwarded-For rotado no permite eludir el rate limiting (con trust proxy=1, trust proxy=true o sin proxy)', async () => {
+  // Escenario A: Detrás de Google Cloud Run (trust proxy = 1 y también defensa en profundidad con trust proxy = true).
+  // Un atacante sin token rota el primer IP de X-Forwarded-For mientras GFE añade la IP real a la derecha.
+  for (const trustProxySetting of [1, true]) {
+    resetBiRateLimitStore();
+    resetBiProfileRateLimitStore();
+
+    const srv = await startServer({
+      env: {
+        BI_API_SERVICE_TOKEN: REPORTING_TOKEN,
+        BI_PROFILE_SERVICE_TOKEN: PROFILE_TOKEN
+      },
+      dbPool: createProfileMockPool(createSampleDataset()),
+      lookupRateLimitPerMin: null, // 15 req/min default
+      trustProxy: trustProxySetting
+    });
+
+    try {
+      for (let i = 1; i <= 15; i += 1) {
+        const res = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer token_invalido_intento_fuerza_bruta',
+            'Content-Type': 'application/json',
+            'X-Forwarded-For': `198.51.100.${i}, 203.0.113.9`
+          },
+          body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+        });
+        assert.equal(res.status, 401, `trustProxy=${trustProxySetting} intento ${i} debe dar 401`);
+      }
+
+      // Intento #16 del mismo atacante rotando X-Forwarded-For -> DEBE ser 429
+      const blockedAttacker = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer token_invalido_intento_fuerza_bruta',
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '198.51.100.99, 203.0.113.9'
+        },
+        body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+      });
+      assert.equal(blockedAttacker.status, 429);
+      assert.ok(blockedAttacker.headers.get('retry-after'));
+
+      // El tráfico no autenticado desde otra IP NO agotó la cuota del token válido
+      const legitClient = await fetch(`${srv.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${PROFILE_TOKEN}`,
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '203.0.113.55'
+        },
+        body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+      });
+      assert.equal(legitClient.status, 200);
+      assert.deepEqual(await legitClient.json(), { userId: 620 });
+    } finally {
+      await srv.close();
+    }
+  }
+
+  // Escenario B: Cliente autenticado que cambia por completo su IP/X-Forwarded-For en cada petición
+  // -> la cubeta vinculada al token impide superar las 15 req/min bajo cualquier circunstancia.
+  resetBiRateLimitStore();
+  resetBiProfileRateLimitStore();
+
+  const srvAuth = await startServer({
+    env: {
+      BI_API_SERVICE_TOKEN: REPORTING_TOKEN,
+      BI_PROFILE_SERVICE_TOKEN: PROFILE_TOKEN
+    },
+    dbPool: createProfileMockPool(createSampleDataset()),
+    lookupRateLimitPerMin: null,
+    trustProxy: 1
+  });
+
+  try {
+    for (let i = 1; i <= 15; i += 1) {
+      const res = await fetch(`${srvAuth.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${PROFILE_TOKEN}`,
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': `192.0.2.${i}`
+        },
+        body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+      });
+      assert.equal(res.status, 200);
+    }
+
+    const blocked16 = await fetch(`${srvAuth.baseUrl}/api/bi/v1/users/lookup`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${PROFILE_TOKEN}`,
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '192.0.2.250'
+      },
+      body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+    });
+    assert.equal(blocked16.status, 429);
+    assert.equal(blocked16.headers.get('x-ratelimit-remaining'), '0');
+    assert.ok(blocked16.headers.get('retry-after'));
+  } finally {
+    await srvAuth.close();
+  }
+
+  // Escenario C: Conexión directa sin proxy (trust proxy = false) -> X-Forwarded-For se ignora por completo.
+  resetBiRateLimitStore();
+  resetBiProfileRateLimitStore();
+
+  const srvDirect = await startServer({
+    env: {
+      BI_API_SERVICE_TOKEN: REPORTING_TOKEN,
+      BI_PROFILE_SERVICE_TOKEN: PROFILE_TOKEN
+    },
+    dbPool: createProfileMockPool(createSampleDataset()),
+    lookupRateLimitPerMin: null,
+    trustProxy: false
+  });
+
+  try {
+    for (let i = 1; i <= 15; i += 1) {
+      const res = await fetch(`${srvDirect.baseUrl}/api/bi/v1/users/lookup`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer token_invalido_directo',
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': `198.51.100.${i}`
+        },
+        body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+      });
+      assert.equal(res.status, 401);
+    }
+
+    const blockedDirect16 = await fetch(`${srvDirect.baseUrl}/api/bi/v1/users/lookup`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer token_invalido_directo',
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.200'
+      },
+      body: JSON.stringify({ email: 'laura.mendez@cliente-real.test' })
+    });
+    assert.equal(blockedDirect16.status, 429);
+  } finally {
+    await srvDirect.close();
+  }
+});
+
+

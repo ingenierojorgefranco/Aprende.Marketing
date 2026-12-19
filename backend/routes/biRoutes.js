@@ -3,7 +3,9 @@ import pool from '../db.js';
 import { createBiAuthMiddleware, BI_API_VERSION } from '../biAuthMiddleware.js';
 import {
   createBiProfileAuthMiddleware,
-  emitBiProfileAuditLog
+  emitBiProfileAuditLog,
+  DEFAULT_BI_PROFILE_LOOKUP_RATE_LIMIT_PER_MIN,
+  MAX_BI_PROFILE_LOOKUP_RATE_LIMIT_PER_MIN
 } from '../biProfileAuthMiddleware.js';
 import {
   BiValidationError,
@@ -16,7 +18,9 @@ import {
 } from '../biReportingService.js';
 import {
   BiProfileValidationError,
-  getBiUserProfile
+  LOOKUP_MAX_BODY_BYTES,
+  getBiUserProfile,
+  lookupBiUserIdByEmail
 } from '../biUserProfileService.js';
 
 /**
@@ -24,9 +28,9 @@ import {
  *
  * - Los 6 endpoints de reporting (`/health`, `/summary`, `/users`, `/acquisition`, `/activation`, `/dreamhost`)
  *   exigen exclusivamente `BI_API_SERVICE_TOKEN` y nunca exponen PII ni secretos.
- * - La extensión controlada de perfil individual (`GET /api/bi/v1/users/:id/profile`)
- *   exige exclusivamente el token independiente `BI_PROFILE_SERVICE_TOKEN`, aplica minimización
- *   estricta, cabeceras anti-caché y auditoría técnica sin PII.
+ * - Las extensiones controladas del servicio de perfiles (`GET /api/bi/v1/users/:id/profile` y
+ *   `POST /api/bi/v1/users/lookup`) exigen exclusivamente el token independiente `BI_PROFILE_SERVICE_TOKEN`,
+ *   aplican minimización estricta, cabeceras anti-caché y auditoría técnica sin PII.
  */
 
 const handleBiError = (res, err, endpointName) => {
@@ -49,12 +53,151 @@ export const createBiRouter = ({
   envProvider = () => process.env,
   rateLimitPerMin = null,
   profileRateLimitPerMin = null,
+  lookupRateLimitPerMin = null,
   profileAuditLogger = null
 } = {}) => {
   const router = express.Router();
 
   // ============================================================================
-  // EXTENSIÓN CONTROLADA: PERFIL INDIVIDUAL DE USUARIO (TOKEN INDEPENDIENTE)
+  // EXTENSIÓN CONTROLADA 1: BÚSQUEDA EXACTA POR CORREO (TOKEN INDEPENDIENTE)
+  // POST de solo lectura para evitar correos en URLs/logs HTTP. Devuelve solo { userId }.
+  // ============================================================================
+  const lookupAuthMiddleware = createBiProfileAuthMiddleware({
+    envProvider,
+    rateLimitPerMin: lookupRateLimitPerMin,
+    auditLogger: profileAuditLogger,
+    allowedMethods: ['POST'],
+    endpoint: '/api/bi/v1/users/lookup',
+    auditEvent: 'bi_user_email_lookup',
+    rateLimitEnvVar: 'BI_PROFILE_LOOKUP_RATE_LIMIT_PER_MIN',
+    defaultRateLimitPerMin: DEFAULT_BI_PROFILE_LOOKUP_RATE_LIMIT_PER_MIN,
+    maxRateLimitPerMin: MAX_BI_PROFILE_LOOKUP_RATE_LIMIT_PER_MIN,
+    rateLimitBucketPrefix: 'profile_lookup',
+    profileScope: 'single-user-lookup'
+  });
+
+  // Parser JSON estricto (<= 1024 bytes) ejecutado SOLO tras pasar método, token y rate limit.
+  // Si el JSON está malformado o excede el límite, el manejador dedicado devuelve 400
+  // sin registrar jamás `err.message`, `err.body` ni el stack en consola/logs.
+  const lookupJsonParser = express.json({
+    limit: LOOKUP_MAX_BODY_BYTES,
+    strict: false,
+    type: 'application/json'
+  });
+
+  const lookupJsonErrorHandler = (err, req, res, next) => {
+    if (!err) return next();
+    const auditCtx = req.biProfileAuditContext || {};
+    const isTooLarge = err?.type === 'entity.too.large' || err?.status === 413;
+    const code = isTooLarge ? 'BI_PROFILE_PAYLOAD_TOO_LARGE' : 'BI_PROFILE_INVALID_PAYLOAD';
+    const message = isTooLarge
+      ? 'El cuerpo de la petición excede el tamaño máximo permitido.'
+      : 'El cuerpo JSON proporcionado no es válido.';
+
+    emitBiProfileAuditLog(
+      {
+        event: auditCtx.event || 'bi_user_email_lookup',
+        endpoint: auditCtx.endpoint || '/api/bi/v1/users/lookup',
+        requestId: auditCtx.requestId,
+        method: req.method,
+        targetUserId: null,
+        matched: false,
+        outcome: 'rejected',
+        statusCode: 400,
+        reason: code,
+        clientIpHash: auditCtx.clientIpHash,
+        durationMs: auditCtx.startedAt ? Date.now() - auditCtx.startedAt : 0
+      },
+      auditCtx.auditLogger
+    );
+
+    return res.status(400).json({ error: message, code });
+  };
+
+  router.all('/users/lookup', lookupAuthMiddleware, lookupJsonParser, lookupJsonErrorHandler, async (req, res) => {
+    const auditCtx = req.biProfileAuditContext || {};
+    const logAudit = (payload) =>
+      emitBiProfileAuditLog(
+        {
+          event: auditCtx.event || 'bi_user_email_lookup',
+          endpoint: auditCtx.endpoint || '/api/bi/v1/users/lookup',
+          requestId: auditCtx.requestId,
+          method: req.method,
+          targetUserId: null,
+          clientIpHash: auditCtx.clientIpHash,
+          durationMs: auditCtx.startedAt ? Date.now() - auditCtx.startedAt : 0,
+          ...payload
+        },
+        auditCtx.auditLogger
+      );
+
+    try {
+      const lookup = await lookupBiUserIdByEmail({
+        body: req.body,
+        query: req.query,
+        contentType: req.headers?.['content-type'] || '',
+        contentLength: req.headers?.['content-length'] ?? null,
+        dbPool
+      });
+
+      if (!lookup.found) {
+        logAudit({
+          targetUserId: null,
+          matched: false,
+          outcome: 'not_found',
+          statusCode: 404,
+          reason: 'user_not_found'
+        });
+        return res.status(404).json({
+          error: 'Usuario no encontrado.',
+          code: 'BI_PROFILE_USER_NOT_FOUND'
+        });
+      }
+
+      logAudit({
+        targetUserId: lookup.auditMeta.targetUserId,
+        matched: true,
+        outcome: 'granted',
+        statusCode: 200,
+        reason: 'ok'
+      });
+
+      return res.status(200).json(lookup.result);
+    } catch (err) {
+      if (err instanceof BiProfileValidationError) {
+        logAudit({
+          targetUserId: null,
+          matched: false,
+          outcome: 'rejected',
+          statusCode: err.statusCode || 400,
+          reason: err.code || 'invalid_parameter'
+        });
+        return res.status(err.statusCode || 400).json({
+          error: err.message,
+          code: err.code || 'BI_PROFILE_INVALID_PARAMETER'
+        });
+      }
+
+      logAudit({
+        targetUserId: null,
+        matched: false,
+        outcome: 'error',
+        statusCode: 500,
+        reason: err?.code || err?.name || 'INTERNAL_ERROR'
+      });
+      console.error(
+        `[BI PROFILE API ${BI_API_VERSION}] Error interno en /users/lookup:`,
+        err?.code || err?.name || 'UNKNOWN_ERROR'
+      );
+      return res.status(500).json({
+        error: 'Error interno al consultar el usuario por correo electrónico.',
+        code: 'BI_PROFILE_INTERNAL_ERROR'
+      });
+    }
+  });
+
+  // ============================================================================
+  // EXTENSIÓN CONTROLADA 2: PERFIL INDIVIDUAL DE USUARIO (TOKEN INDEPENDIENTE)
   // Montado ANTES del middleware de reporting para aislamiento total de credenciales.
   // `router.all` asegura que POST/PUT/PATCH/DELETE a esta ruta pasen por el middleware
   // de perfil (405 + auditoría) y nunca caigan al router de reporting.

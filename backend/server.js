@@ -33,7 +33,9 @@ const PORT = process.env.PORT || 8080;
 const BASE_DOMAIN = process.env.BASE_DOMAIN || 'aprende.marketing';
 const SERVER_VERSION = 'v29_clean_modular'; 
 
-app.enable('trust proxy');
+// En Google Cloud Run hay 1 salto de proxy gestionado (GFE); usar `1` en lugar de `true`
+// evita que cabeceras X-Forwarded-For inyectadas por el cliente a la izquierda suplanten req.ip.
+app.set('trust proxy', 1);
 app.use(cors());
 
 // ======================================================
@@ -46,10 +48,19 @@ app.use('/api', webhookRoutes);
 // ======================================================
 //  GLOBAL MIDDLEWARE (Body Parsers)
 // ======================================================
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
-app.use(bodyParser.json({ limit: '50mb' }));
-app.use(bodyParser.urlencoded({ limit: '50mb', extended: true }));
+// Evita parsear cuerpos en `/api/bi/v1/*` con el parser global de 50 MB:
+// los 7 endpoints GET no admiten cuerpo y `POST /api/bi/v1/users/lookup`
+// aplica su propio parser JSON estricto (<= 1 KB) tras autenticación y sin volcar cuerpos en logs.
+const skipForBiApi = (middleware) => (req, res, next) => {
+  if (req.path === '/api/bi/v1' || req.path.startsWith('/api/bi/v1/')) {
+    return next();
+  }
+  return middleware(req, res, next);
+};
+app.use(skipForBiApi(express.json({ limit: '50mb' })));
+app.use(skipForBiApi(express.urlencoded({ limit: '50mb', extended: true })));
+app.use(skipForBiApi(bodyParser.json({ limit: '50mb' })));
+app.use(skipForBiApi(bodyParser.urlencoded({ limit: '50mb', extended: true })));
 
 // ======================================================
 //  REDIRECCIÓN WWW → DOMINIO RAÍZ (GENÉRICO)

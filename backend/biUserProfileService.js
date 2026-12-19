@@ -463,3 +463,228 @@ export const getBiUserProfile = async ({
     }
   };
 };
+
+// ============================================================================
+// BÚSQUEDA INDIVIDUAL EXACTA POR CORREO ELECTRÓNICO (`POST /api/bi/v1/users/lookup`)
+// ============================================================================
+
+export const LOOKUP_MAX_BODY_BYTES = 1024;
+
+const STRICT_SINGLE_EMAIL_REGEX =
+  /^[^\s@,;:%*"'<>\\]{1,64}@[^\s@,;:%*"'<>\\]{1,251}\.[^\s@,;:%*"'<>\\]{2,63}$/;
+
+/**
+ * Valida estrictamente el payload JSON de búsqueda exacta por correo.
+ * - Rechaza cualquier parámetro en URL (`query`) para evitar correos en logs HTTP.
+ * - Exige `Content-Type: application/json`, objeto plano con una única clave `email`
+ *   y tamaño acotado (<= 1024 bytes).
+ * - Rechaza búsquedas parciales, comodines, listas, espacios internos o caracteres de control.
+ * - Nunca incluye el correo recibido ni valores crudos del cuerpo en mensajes de error.
+ */
+export const parseLookupEmailPayload = ({
+  body,
+  query = {},
+  contentType = '',
+  contentLength = null
+} = {}) => {
+  if (query && typeof query === 'object' && Object.keys(query).length > 0) {
+    throw new BiProfileValidationError(
+      'No se admiten parámetros en la URL para la búsqueda por correo electrónico.',
+      400,
+      'BI_PROFILE_UNSUPPORTED_PARAMETER'
+    );
+  }
+
+  const ct = typeof contentType === 'string' ? contentType.toLowerCase() : '';
+  if (!ct.includes('application/json')) {
+    throw new BiProfileValidationError(
+      'La cabecera Content-Type debe ser application/json.',
+      400,
+      'BI_PROFILE_INVALID_CONTENT_TYPE'
+    );
+  }
+
+  if (contentLength !== null && contentLength !== undefined && String(contentLength).trim() !== '') {
+    const parsedLen = Number(contentLength);
+    if (Number.isFinite(parsedLen) && parsedLen > LOOKUP_MAX_BODY_BYTES) {
+      throw new BiProfileValidationError(
+        'El cuerpo de la petición excede el tamaño máximo permitido.',
+        400,
+        'BI_PROFILE_PAYLOAD_TOO_LARGE'
+      );
+    }
+  }
+
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new BiProfileValidationError(
+      'El cuerpo de la petición debe ser un objeto JSON con una única propiedad "email".',
+      400,
+      'BI_PROFILE_INVALID_PAYLOAD'
+    );
+  }
+
+  let serializedSize = 0;
+  try {
+    serializedSize = Buffer.byteLength(JSON.stringify(body), 'utf8');
+  } catch {
+    throw new BiProfileValidationError(
+      'El cuerpo JSON proporcionado no es válido.',
+      400,
+      'BI_PROFILE_INVALID_PAYLOAD'
+    );
+  }
+  if (serializedSize > LOOKUP_MAX_BODY_BYTES) {
+    throw new BiProfileValidationError(
+      'El cuerpo de la petición excede el tamaño máximo permitido.',
+      400,
+      'BI_PROFILE_PAYLOAD_TOO_LARGE'
+    );
+  }
+
+  const keys = Object.keys(body);
+  if (keys.length !== 1 || keys[0] !== 'email') {
+    throw new BiProfileValidationError(
+      'El cuerpo JSON debe contener exclusivamente la propiedad "email".',
+      400,
+      'BI_PROFILE_UNSUPPORTED_PARAMETER'
+    );
+  }
+
+  const rawEmail = body.email;
+  if (typeof rawEmail !== 'string') {
+    throw new BiProfileValidationError(
+      'El correo electrónico debe ser una cadena de texto única.',
+      400,
+      'BI_PROFILE_INVALID_EMAIL'
+    );
+  }
+
+  // Rechazar caracteres de control (inyección de logs / saltos de línea)
+  if (/[\r\n\t\x00-\x1f\x7f]/.test(rawEmail)) {
+    throw new BiProfileValidationError(
+      'El correo electrónico contiene caracteres no permitidos.',
+      400,
+      'BI_PROFILE_INVALID_EMAIL'
+    );
+  }
+
+  const normalized = rawEmail.trim().toLowerCase();
+  if (normalized.length < 5 || normalized.length > 254) {
+    throw new BiProfileValidationError(
+      'El correo electrónico proporcionado no es válido.',
+      400,
+      'BI_PROFILE_INVALID_EMAIL'
+    );
+  }
+
+  if (!STRICT_SINGLE_EMAIL_REGEX.test(normalized)) {
+    throw new BiProfileValidationError(
+      'El correo electrónico proporcionado no es válido.',
+      400,
+      'BI_PROFILE_INVALID_EMAIL'
+    );
+  }
+
+  const parts = normalized.split('@');
+  if (parts.length !== 2) {
+    throw new BiProfileValidationError(
+      'El correo electrónico proporcionado no es válido.',
+      400,
+      'BI_PROFILE_INVALID_EMAIL'
+    );
+  }
+
+  const [localPart, domainPart] = parts;
+  const domainLabels = domainPart.split('.');
+  if (
+    !localPart ||
+    !domainPart ||
+    localPart.startsWith('.') ||
+    localPart.endsWith('.') ||
+    localPart.includes('..') ||
+    domainLabels.length < 2 ||
+    domainLabels.some((label) => !label || label.startsWith('-') || label.endsWith('-'))
+  ) {
+    throw new BiProfileValidationError(
+      'El correo electrónico proporcionado no es válido.',
+      400,
+      'BI_PROFILE_INVALID_EMAIL'
+    );
+  }
+
+  return normalized;
+};
+
+/**
+ * Resuelve exclusivamente el identificador interno (`userId`) de un único usuario
+ * no administrador mediante coincidencia exacta de correo electrónico.
+ *
+ * Consideraciones de MySQL (`utf8mb4_unicode_ci` + índice UNIQUE en `users.email`):
+ * - `WHERE email = ?` aprovecha directamente el índice `UNIQUE` y contempla registros
+ *   guardados con mayúsculas en `/register` así como correos en minúsculas de `/activate-hotmart`.
+ * - La verificación posterior `String(row.email).trim().toLowerCase() === normalizedEmail`
+ *   descarta falsas coincidencias por insensibilidad a tildes de `utf8mb4_unicode_ci`
+ *   (por ejemplo `jose@` vs `josé@`) sin renunciar al uso del índice.
+ * - Nunca devuelve ni registra el correo electrónico.
+ */
+export const lookupBiUserIdByEmail = async ({
+  body,
+  query = {},
+  contentType = '',
+  contentLength = null,
+  dbPool = pool
+} = {}) => {
+  const normalizedEmail = parseLookupEmailPayload({
+    body,
+    query,
+    contentType,
+    contentLength
+  });
+
+  const [rows] = await dbPool.query(
+    `SELECT id, email
+     FROM users
+     WHERE email = ?
+       AND LOWER(COALESCE(role, 'user')) != 'admin'
+     LIMIT 2`,
+    [normalizedEmail]
+  );
+
+  const exactMatches = (Array.isArray(rows) ? rows : []).filter(
+    (row) => typeof row?.email === 'string' && row.email.trim().toLowerCase() === normalizedEmail
+  );
+
+  if (exactMatches.length !== 1) {
+    return {
+      found: false,
+      result: null,
+      auditMeta: {
+        targetUserId: null,
+        matched: false
+      }
+    };
+  }
+
+  const matchedUserId = Number(exactMatches[0].id);
+  if (!Number.isSafeInteger(matchedUserId) || matchedUserId <= 0) {
+    return {
+      found: false,
+      result: null,
+      auditMeta: {
+        targetUserId: null,
+        matched: false
+      }
+    };
+  }
+
+  return {
+    found: true,
+    result: {
+      userId: matchedUserId
+    },
+    auditMeta: {
+      targetUserId: matchedUserId,
+      matched: true
+    }
+  };
+};

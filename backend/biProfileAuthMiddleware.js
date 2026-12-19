@@ -25,7 +25,9 @@ import {
  */
 
 export const DEFAULT_BI_PROFILE_RATE_LIMIT_PER_MIN = 30;
+export const DEFAULT_BI_PROFILE_LOOKUP_RATE_LIMIT_PER_MIN = 15;
 const MAX_PROFILE_RATE_LIMIT_PER_MIN = 300;
+const MAX_LOOKUP_RATE_LIMIT_PER_MIN = 120;
 const MAX_PROFILE_RATE_LIMIT_BUCKETS = 2000;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 
@@ -145,9 +147,37 @@ export const extractBiProfileServiceToken = (req) => {
   return null;
 };
 
-const resolveClientIpRaw = (req) => {
-  const ip = req?.ip || req?.socket?.remoteAddress || 'unknown';
-  return String(ip).slice(0, 100);
+const normalizeIpToken = (raw) => {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/^::ffff:/i, '').slice(0, 100);
+};
+
+/**
+ * Extrae la IP de origen resistente a suplantación de `X-Forwarded-For`:
+ * - Sin proxy de confianza (`trust proxy` desactivado): usa únicamente `req.socket.remoteAddress`
+ *   e ignora por completo `X-Forwarded-For`.
+ * - Detrás de proxy (Google Cloud Run GFE): toma SIEMPRE la última entrada (extremo derecho)
+ *   de `X-Forwarded-For`, que es la añadida por el balanceador gestionado, ignorando cualquier
+ *   IP falsa inyectada por el cliente al inicio de la cabecera (incluso si `trust proxy` fuera `true`).
+ */
+export const resolveClientIpRaw = (req) => {
+  const remoteAddr = normalizeIpToken(req?.socket?.remoteAddress || '');
+  const trustProxy = typeof req?.app?.get === 'function' ? req.app.get('trust proxy') : false;
+
+  if (trustProxy) {
+    const xff = req?.headers?.['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim()) {
+      const hops = xff
+        .split(',')
+        .map((part) => normalizeIpToken(part))
+        .filter(Boolean);
+      if (hops.length > 0) {
+        return hops[hops.length - 1];
+      }
+    }
+  }
+
+  return remoteAddr || normalizeIpToken(req?.ip || '') || 'unknown';
 };
 
 export const hashClientIdentifier = (value) => {
@@ -158,15 +188,21 @@ export const hashClientIdentifier = (value) => {
     .slice(0, 16);
 };
 
-const parseProfileRateLimitPerMin = (env = process.env, override = null) => {
+const parseBoundedRateLimitPerMin = ({
+  env = process.env,
+  envVarName = 'BI_PROFILE_RATE_LIMIT_PER_MIN',
+  override = null,
+  defaultVal = DEFAULT_BI_PROFILE_RATE_LIMIT_PER_MIN,
+  maxVal = MAX_PROFILE_RATE_LIMIT_PER_MIN
+} = {}) => {
   const candidate =
     override !== null && override !== undefined
       ? Number(override)
-      : Number(env?.BI_PROFILE_RATE_LIMIT_PER_MIN);
-  if (Number.isInteger(candidate) && candidate >= 1 && candidate <= MAX_PROFILE_RATE_LIMIT_PER_MIN) {
+      : Number(env?.[envVarName]);
+  if (Number.isInteger(candidate) && candidate >= 1 && candidate <= maxVal) {
     return candidate;
   }
-  return DEFAULT_BI_PROFILE_RATE_LIMIT_PER_MIN;
+  return defaultVal;
 };
 
 const checkProfileRateLimit = (clientKey, maxPerMin, nowMs = Date.now()) => {
@@ -203,10 +239,12 @@ const parseSafeAuditUserId = (raw) => {
 
 /**
  * Emite un registro de auditoría técnica en formato JSON sin ningún dato personal
- * (sin nombre, email, teléfono, WhatsApp ID, tokens ni parámetros crudos no validados).
+ * (sin nombre, email, teléfono, WhatsApp ID, cuerpo JSON, tokens ni parámetros crudos).
  */
 export const emitBiProfileAuditLog = (
   {
+    event = 'bi_user_profile_access',
+    endpoint = '/api/bi/v1/users/:id/profile',
     requestId,
     method,
     targetUserId = null,
@@ -215,37 +253,43 @@ export const emitBiProfileAuditLog = (
     reason = 'ok',
     requestedFields = null,
     returnedFields = null,
+    matched = undefined,
     clientIpHash = null,
     durationMs = 0
   },
   auditLogger = null
 ) => {
   const safeRecord = {
-    event: 'bi_user_profile_access',
+    event: String(event || 'bi_user_profile_access').slice(0, 48),
     apiVersion: BI_API_VERSION,
     timestamp: new Date().toISOString(),
     requestId: typeof requestId === 'string' ? requestId.slice(0, 64) : crypto.randomUUID(),
     method: String(method || 'GET').toUpperCase().slice(0, 12),
-    endpoint: '/api/bi/v1/users/:id/profile',
+    endpoint: String(endpoint || '/api/bi/v1/users/:id/profile').slice(0, 80),
     targetUserId: parseSafeAuditUserId(targetUserId),
     outcome: String(outcome || 'unknown').slice(0, 32),
     statusCode: Number.isInteger(statusCode) ? statusCode : 500,
     reason: String(reason || 'unknown').slice(0, 64),
-    requestedFields: requestedFields
+    clientIpHash: typeof clientIpHash === 'string' ? clientIpHash.slice(0, 32) : null,
+    durationMs: Math.max(0, Math.round(Number(durationMs) || 0))
+  };
+
+  if (matched !== undefined) {
+    safeRecord.matched = Boolean(matched);
+  } else {
+    safeRecord.requestedFields = requestedFields
       ? {
           email: Boolean(requestedFields.email),
           phone: Boolean(requestedFields.phone)
         }
-      : { email: false, phone: false },
-    returnedFields: returnedFields
+      : { email: false, phone: false };
+    safeRecord.returnedFields = returnedFields
       ? {
           email: Boolean(returnedFields.email),
           phone: Boolean(returnedFields.phone)
         }
-      : { email: false, phone: false },
-    clientIpHash: typeof clientIpHash === 'string' ? clientIpHash.slice(0, 32) : null,
-    durationMs: Math.max(0, Math.round(Number(durationMs) || 0))
-  };
+      : { email: false, phone: false };
+  }
 
   try {
     if (typeof auditLogger === 'function') {
@@ -261,9 +305,9 @@ export const emitBiProfileAuditLog = (
 };
 
 /**
- * Aplica cabeceras estrictas anti-caché y de seguridad para respuestas con perfil individual.
+ * Aplica cabeceras estrictas anti-caché y de seguridad para respuestas del servicio de perfiles BI.
  */
-export const applyBiProfileSecurityHeaders = (res) => {
+export const applyBiProfileSecurityHeaders = (res, { scope = 'single-user' } = {}) => {
   res.removeHeader('Access-Control-Allow-Origin');
   res.removeHeader('Access-Control-Allow-Credentials');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private, max-age=0');
@@ -276,28 +320,47 @@ export const applyBiProfileSecurityHeaders = (res) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-BI-API-Version', BI_API_VERSION);
   res.setHeader('X-BI-API-Mode', 'read-only');
-  res.setHeader('X-BI-Profile-Scope', 'single-user');
+  res.setHeader('X-BI-Profile-Scope', scope);
 };
 
 /**
- * Middleware Express exclusivo para `GET /api/bi/v1/users/:id/profile`.
+ * Middleware Express exclusivo para rutas protegidas por `BI_PROFILE_SERVICE_TOKEN`
+ * (`GET /api/bi/v1/users/:id/profile` y `POST /api/bi/v1/users/lookup`).
  */
 export const createBiProfileAuthMiddleware = ({
   envProvider = () => process.env,
   rateLimitPerMin = null,
-  auditLogger = null
+  auditLogger = null,
+  allowedMethods = ['GET', 'HEAD'],
+  endpoint = '/api/bi/v1/users/:id/profile',
+  auditEvent = 'bi_user_profile_access',
+  rateLimitEnvVar = 'BI_PROFILE_RATE_LIMIT_PER_MIN',
+  defaultRateLimitPerMin = DEFAULT_BI_PROFILE_RATE_LIMIT_PER_MIN,
+  maxRateLimitPerMin = MAX_PROFILE_RATE_LIMIT_PER_MIN,
+  rateLimitBucketPrefix = 'profile',
+  profileScope = 'single-user'
 } = {}) => {
+  const normalizedAllowedMethods = new Set(
+    (Array.isArray(allowedMethods) && allowedMethods.length > 0 ? allowedMethods : ['GET', 'HEAD']).map((m) =>
+      String(m).toUpperCase()
+    )
+  );
+  const allowHeaderValue = Array.from(normalizedAllowedMethods).join(', ');
+  const isLookup = rateLimitBucketPrefix === 'profile_lookup';
+
   return (req, res, next) => {
     const startedAt = Date.now();
     const requestId = crypto.randomUUID();
     const clientIpRaw = resolveClientIpRaw(req);
     const clientIpHash = hashClientIdentifier(clientIpRaw);
-    const safeTargetId = parseSafeAuditUserId(req?.params?.id);
+    const safeTargetId = isLookup ? null : parseSafeAuditUserId(req?.params?.id);
 
-    applyBiProfileSecurityHeaders(res);
+    applyBiProfileSecurityHeaders(res, { scope: profileScope });
     res.setHeader('X-Request-Id', requestId);
 
     req.biProfileAuditContext = {
+      event: auditEvent,
+      endpoint,
       requestId,
       startedAt,
       clientIpHash,
@@ -308,12 +371,15 @@ export const createBiProfileAuthMiddleware = ({
     const auditDeny = (statusCode, outcome, reason) => {
       emitBiProfileAuditLog(
         {
+          event: auditEvent,
+          endpoint,
           requestId,
           method: req.method,
           targetUserId: safeTargetId,
           outcome,
           statusCode,
           reason,
+          ...(isLookup ? { matched: false } : {}),
           clientIpHash,
           durationMs: Date.now() - startedAt
         },
@@ -321,13 +387,15 @@ export const createBiProfileAuthMiddleware = ({
       );
     };
 
-    // 1. Solo lectura estricta (GET / HEAD)
+    // 1. Control estricto de método HTTP permitido
     const method = String(req.method || '').toUpperCase();
-    if (method !== 'GET' && method !== 'HEAD') {
-      res.setHeader('Allow', 'GET, HEAD');
+    if (!normalizedAllowedMethods.has(method)) {
+      res.setHeader('Allow', allowHeaderValue);
       auditDeny(405, 'denied', 'method_not_allowed');
       return res.status(405).json({
-        error: 'El endpoint de perfil individual BI es estrictamente de solo lectura (solo GET).',
+        error: isLookup
+          ? 'El endpoint de búsqueda exacta por correo solo acepta POST (consulta de solo lectura sin correo en URL).'
+          : 'El endpoint de perfil individual BI es estrictamente de solo lectura (solo GET).',
         code: 'BI_PROFILE_METHOD_NOT_ALLOWED'
       });
     }
@@ -340,25 +408,32 @@ export const createBiProfileAuthMiddleware = ({
       const isConflict = config.reason === 'token_must_be_distinct';
       return res.status(503).json({
         error: isConflict
-          ? 'El endpoint de perfil individual BI está deshabilitado porque BI_PROFILE_SERVICE_TOKEN debe ser distinto de BI_API_SERVICE_TOKEN.'
-          : 'El endpoint de perfil individual BI está deshabilitado porque no hay un token BI_PROFILE_SERVICE_TOKEN válido configurado.',
+          ? 'El servicio de perfil individual BI está deshabilitado porque BI_PROFILE_SERVICE_TOKEN debe ser distinto de BI_API_SERVICE_TOKEN.'
+          : 'El servicio de perfil individual BI está deshabilitado porque no hay un token BI_PROFILE_SERVICE_TOKEN válido configurado.',
         code: isConflict ? 'BI_PROFILE_TOKEN_CONFLICT' : 'BI_PROFILE_API_DISABLED'
       });
     }
 
-    // 3. Límite de tasa independiente y estricto
-    const limitPerMin = parseProfileRateLimitPerMin(env, rateLimitPerMin);
-    const rate = checkProfileRateLimit(`profile:${clientIpRaw}`, limitPerMin);
-    res.setHeader('X-RateLimit-Limit', String(rate.limit));
-    res.setHeader('X-RateLimit-Remaining', String(rate.remaining));
-    if (!rate.allowed) {
-      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+    // 3. Límite de tasa por IP origen (resistente a X-Forwarded-For inyectado)
+    // Contención de fuerza bruta sin permitir que tráfico no autenticado agote la cuota del token válido.
+    const limitPerMin = parseBoundedRateLimitPerMin({
+      env,
+      envVarName: rateLimitEnvVar,
+      override: rateLimitPerMin,
+      defaultVal: defaultRateLimitPerMin,
+      maxVal: maxRateLimitPerMin
+    });
+    const ipRate = checkProfileRateLimit(`${rateLimitBucketPrefix}:ip:${clientIpRaw}`, limitPerMin);
+    res.setHeader('X-RateLimit-Limit', String(ipRate.limit));
+    res.setHeader('X-RateLimit-Remaining', String(ipRate.remaining));
+    if (!ipRate.allowed) {
+      res.setHeader('Retry-After', String(ipRate.retryAfterSeconds));
       auditDeny(429, 'rate_limited', 'rate_limit_exceeded');
       return res.status(429).json({
         error:
-          'Se ha superado el límite temporal de consultas al endpoint de perfil individual BI. Intenta nuevamente en unos segundos.',
+          'Se ha superado el límite temporal de consultas al servicio de perfil individual BI. Intenta nuevamente en unos segundos.',
         code: 'BI_PROFILE_RATE_LIMIT_EXCEEDED',
-        retryAfterSeconds: rate.retryAfterSeconds
+        retryAfterSeconds: ipRate.retryAfterSeconds
       });
     }
 
@@ -373,13 +448,30 @@ export const createBiProfileAuthMiddleware = ({
       });
     }
 
+    // 5. Límite de tasa vinculado al token autenticado (independiente de IP y de X-Forwarded-For):
+    // impide eludir la cuota rotando cabeceras de proxy o múltiples IPs de origen.
+    const tokenRate = checkProfileRateLimit(`${rateLimitBucketPrefix}:token`, limitPerMin);
+    res.setHeader('X-RateLimit-Remaining', String(Math.min(ipRate.remaining, tokenRate.remaining)));
+    if (!tokenRate.allowed) {
+      res.setHeader('Retry-After', String(tokenRate.retryAfterSeconds));
+      auditDeny(429, 'rate_limited', 'rate_limit_exceeded');
+      return res.status(429).json({
+        error:
+          'Se ha superado el límite temporal de consultas al servicio de perfil individual BI. Intenta nuevamente en unos segundos.',
+        code: 'BI_PROFILE_RATE_LIMIT_EXCEEDED',
+        retryAfterSeconds: tokenRate.retryAfterSeconds
+      });
+    }
+
     req.biProfileClient = Object.freeze({
       authenticated: true,
       readOnly: true,
-      scope: 'single_user_profile',
+      scope: profileScope,
       apiVersion: BI_API_VERSION
     });
 
     return next();
   };
 };
+
+export const MAX_BI_PROFILE_LOOKUP_RATE_LIMIT_PER_MIN = MAX_LOOKUP_RATE_LIMIT_PER_MIN;
