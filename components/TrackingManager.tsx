@@ -7,7 +7,7 @@ import {
   initGoogleConsentModeDefault,
   subscribeConsentChange
 } from '../services/consentManager';
-import { captureCurrentVisit } from '../services/attributionTracker';
+import { captureCurrentVisit, sanitizeClientLandingPage } from '../services/attributionTracker';
 import {
   extractFacebookPixelId,
   extractGoogleAdsConversionTarget,
@@ -90,8 +90,15 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
   const initializedAds = useRef<string | null>(null);
   const initializedGt = useRef<string | null>(null);
   const initializedFb = useRef<string | null>(null);
-  const lastTrackedPath = useRef<string | null>(null);
+  const lastEmittedGtmPath = useRef<string | null>(null);
+  const lastDirectGaPath = useRef<string | null>(null);
+  const lastMetaPixelPath = useRef<string | null>(null);
+  const currentPathnameRef = useRef<string>(location.pathname);
+  const initRequestSeqRef = useRef<number>(0);
+  const [readyGtmId, setReadyGtmId] = useState<string | null>(null);
   const [consent, setConsent] = useState<ConsentPreferences>(() => getConsentPreferences());
+
+  currentPathnameRef.current = location.pathname;
 
   // 1. Inicializar Google Consent Mode v2 básico con valor por defecto 'denied' antes de cargar cualquier tag
   useEffect(() => {
@@ -113,15 +120,23 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
   const marketingAllowed = consent.status === 'granted' && consent.marketing;
 
   // 3. Carga condicionada y diferenciada de GA4 directo, GTM, Google Ads y Meta Pixel
-  //    Nunca carga etiquetas antes del consentimiento correspondiente.
+  //    Nunca carga etiquetas antes del consentimiento correspondiente y descarta respuestas asíncronas obsoletas.
   useEffect(() => {
+    const requestSeq = ++initRequestSeqRef.current;
+
     if (!analyticsAllowed && !marketingAllowed) {
       return;
     }
 
+    let cancelled = false;
+
     const initTracking = async () => {
       try {
         const settings = await api.getTrackingSettings();
+        if (cancelled || requestSeq !== initRequestSeqRef.current) {
+          return;
+        }
+
         const gaId = extractGoogleAnalyticsId(settings?.googleAnalyticsId);
         const fbId = extractFacebookPixelId(settings?.facebookPixelId);
         const { gtmId, adsId, gtId } = extractGoogleTagIds(settings?.googleTagManagerId);
@@ -139,18 +154,24 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
           googleAdsConversionTarget: conversionTarget
         });
 
+        const activePath = sanitizeClientLandingPage(currentPathnameRef.current) || '/';
+
         // 3A. Google Analytics directo (G-... / UA-...) — requiere consentimiento de analítica
         if (analyticsAllowed && isDirectGaId(gaId) && gaId && initializedGa.current !== gaId) {
           initializedGa.current = gaId;
+          lastDirectGaPath.current = activePath;
           ensureGtagScriptLoaded(gaId);
-          window.gtag?.('config', gaId, { page_path: window.location.pathname });
+          window.gtag?.('config', gaId, { page_path: activePath });
         }
 
         // 3B. Google Tag Manager (GTM-XXXXXXX) — requiere consentimiento publicitario/marketing
         //     para garantizar que ninguna etiqueta publicitaria dentro de GTM cargue antes del consentimiento.
-        if (marketingAllowed && gtmId && initializedGtm.current !== gtmId) {
-          initializedGtm.current = gtmId;
-          ensureGtmContainerLoaded(gtmId);
+        if (marketingAllowed && gtmId) {
+          if (initializedGtm.current !== gtmId) {
+            initializedGtm.current = gtmId;
+            ensureGtmContainerLoaded(gtmId);
+          }
+          setReadyGtmId((prev) => (prev === gtmId ? prev : gtmId));
         }
 
         // 3C. Google Ads directo (AW-XXXXXXXXX) y Google Tag (GT-XXXXXXX) — solo si no están delegados a GTM
@@ -169,6 +190,7 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
         // 3D. Meta Pixel — requiere consentimiento publicitario/marketing
         if (marketingAllowed && fbId && initializedFb.current !== fbId) {
           initializedFb.current = fbId;
+          lastMetaPixelPath.current = activePath;
 
           if (!document.getElementById('fb-pixel-script')) {
             (function (f: any, b: any, e: any, v: any, n?: any, t?: any, s?: any) {
@@ -201,11 +223,17 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
           }
         }
       } catch (err) {
-        console.error('[TrackingManager Error] No se pudieron cargar las etiquetas de seguimiento:', err);
+        if (!cancelled) {
+          console.error('[TrackingManager Error] No se pudieron cargar las etiquetas de seguimiento:', err);
+        }
       }
     };
 
     initTracking();
+
+    return () => {
+      cancelled = true;
+    };
   }, [analyticsAllowed, marketingAllowed]);
 
   // 4. Si el usuario revoca consentimiento tras haber cargado etiquetas, silenciar de inmediato GA4 y Meta Pixel
@@ -219,30 +247,49 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
     }
   }, [analyticsAllowed, marketingAllowed]);
 
-  // 5. Seguimiento de cambio de páginas (SPA PageView) en GA4 directo, GTM y Meta Pixel solo con consentimiento
+  // 5A. Emisión deduplicada de virtual_page_view en GTM (primera visita tras inicialización + navegación SPA efectiva)
   useEffect(() => {
-    const currentFullPath = `${location.pathname}${location.search}`;
-    const isInitialMount = lastTrackedPath.current === null;
-    lastTrackedPath.current = currentFullPath;
+    if (!marketingAllowed || !readyGtmId) {
+      lastEmittedGtmPath.current = null;
+      return;
+    }
 
-    if (
-      !isInitialMount &&
-      analyticsAllowed &&
+    const normalizedPath = sanitizeClientLandingPage(location.pathname) || '/';
+    if (lastEmittedGtmPath.current === normalizedPath) {
+      return;
+    }
+
+    lastEmittedGtmPath.current = normalizedPath;
+    pushVirtualPageView({ pagePath: normalizedPath });
+  }, [location.pathname, marketingAllowed, readyGtmId]);
+
+  // 5B. Seguimiento de navegación SPA en GA4 directo y Meta Pixel solo con consentimiento y sin duplicados por ruta
+  useEffect(() => {
+    const normalizedPath = sanitizeClientLandingPage(location.pathname) || '/';
+
+    if (!analyticsAllowed) {
+      lastDirectGaPath.current = null;
+    } else if (
       window.gtag &&
       initializedGa.current &&
-      isDirectGaId(initializedGa.current)
+      isDirectGaId(initializedGa.current) &&
+      lastDirectGaPath.current !== normalizedPath
     ) {
-      window.gtag('config', initializedGa.current, { page_path: location.pathname });
+      lastDirectGaPath.current = normalizedPath;
+      window.gtag('config', initializedGa.current, { page_path: normalizedPath });
     }
 
-    if (!isInitialMount && marketingAllowed && initializedGtm.current) {
-      pushVirtualPageView({ pagePath: location.pathname });
-    }
-
-    if (!isInitialMount && marketingAllowed && window.fbq && initializedFb.current) {
+    if (!marketingAllowed) {
+      lastMetaPixelPath.current = null;
+    } else if (
+      window.fbq &&
+      initializedFb.current &&
+      lastMetaPixelPath.current !== normalizedPath
+    ) {
+      lastMetaPixelPath.current = normalizedPath;
       window.fbq('track', 'PageView');
     }
-  }, [location.pathname, location.search, analyticsAllowed, marketingAllowed]);
+  }, [location.pathname, analyticsAllowed, marketingAllowed]);
 
   // Prop `user` preservada en la interfaz por compatibilidad con App.tsx sin exponer PII a etiquetas externas
   void user;
