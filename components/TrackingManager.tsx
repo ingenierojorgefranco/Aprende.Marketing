@@ -24,12 +24,17 @@ declare global {
     fbq?: (...args: any[]) => void;
     _fbq?: any;
     __amGtagJsInitialized?: boolean;
+    __amGtmStartPushed?: boolean;
   }
 }
 
 interface TrackingManagerProps {
   user?: { id: string | number; email?: string } | null;
 }
+
+const isGtmId = (id?: string | null): boolean => Boolean(id && /^GTM-[A-Z0-9]{4,20}$/i.test(id));
+const isDirectGaId = (id?: string | null): boolean =>
+  Boolean(id && /^(G-[A-Z0-9]{4,20}|UA-\d{4,12}-\d{1,4})$/i.test(id));
 
 const ensureGtagFunction = () => {
   window.dataLayer = window.dataLayer || [];
@@ -55,6 +60,29 @@ const ensureGtagScriptLoaded = (primaryId: string) => {
   }
 };
 
+const ensureGtmContainerLoaded = (gtmId: string) => {
+  if (!isGtmId(gtmId)) return;
+  ensureGtagFunction();
+
+  if (!window.__amGtmStartPushed) {
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({
+      'gtm.start': new Date().getTime(),
+      event: 'gtm.js'
+    });
+    window.__amGtmStartPushed = true;
+  }
+
+  const scriptDomId = `gtm-container-script-${gtmId}`;
+  if (!document.getElementById(scriptDomId)) {
+    const gtmScript = document.createElement('script');
+    gtmScript.id = scriptDomId;
+    gtmScript.async = true;
+    gtmScript.src = `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(gtmId)}`;
+    document.head.appendChild(gtmScript);
+  }
+};
+
 export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
   const location = useLocation();
   const initializedGa = useRef<string | null>(null);
@@ -65,7 +93,7 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
   const lastTrackedPath = useRef<string | null>(null);
   const [consent, setConsent] = useState<ConsentPreferences>(() => getConsentPreferences());
 
-  // 1. Inicializar Google Consent Mode v2 con valor por defecto 'denied' antes de cargar cualquier tag
+  // 1. Inicializar Google Consent Mode v2 básico con valor por defecto 'denied' antes de cargar cualquier tag
   useEffect(() => {
     initGoogleConsentModeDefault();
     return subscribeConsentChange((nextConsent) => {
@@ -84,7 +112,8 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
   const analyticsAllowed = consent.status === 'granted' && consent.analytics;
   const marketingAllowed = consent.status === 'granted' && consent.marketing;
 
-  // 3. Carga condicionada de GA4, Google Tag Manager, Google Ads y Meta Pixel únicamente con consentimiento otorgado
+  // 3. Carga condicionada y diferenciada de GA4 directo, GTM, Google Ads y Meta Pixel
+  //    Nunca carga etiquetas antes del consentimiento correspondiente.
   useEffect(() => {
     if (!analyticsAllowed && !marketingAllowed) {
       return;
@@ -110,61 +139,34 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
           googleAdsConversionTarget: conversionTarget
         });
 
-        // 3A. Google Analytics 4 / UA (requiere consentimiento de analítica)
-        if (analyticsAllowed && gaId && initializedGa.current !== gaId) {
+        // 3A. Google Analytics directo (G-... / UA-...) — requiere consentimiento de analítica
+        if (analyticsAllowed && isDirectGaId(gaId) && gaId && initializedGa.current !== gaId) {
           initializedGa.current = gaId;
           ensureGtagScriptLoaded(gaId);
-
-          const configParams: Record<string, any> = { page_path: window.location.pathname };
-          if (user?.id) {
-            configParams.user_id = String(user.id);
-            window.gtag?.('set', 'user_id', String(user.id));
-          }
-          window.gtag?.('config', gaId, configParams);
+          window.gtag?.('config', gaId, { page_path: window.location.pathname });
         }
 
-        // 3B. Google Tag Manager (GTM-XXXXXXX) — respeta Google Consent Mode v2 ya inicializado
-        if (
-          (analyticsAllowed || marketingAllowed) &&
-          gtmId &&
-          initializedGtm.current !== gtmId
-        ) {
+        // 3B. Google Tag Manager (GTM-XXXXXXX) — requiere consentimiento publicitario/marketing
+        //     para garantizar que ninguna etiqueta publicitaria dentro de GTM cargue antes del consentimiento.
+        if (marketingAllowed && gtmId && initializedGtm.current !== gtmId) {
           initializedGtm.current = gtmId;
-          ensureGtagFunction();
-
-          if (!document.getElementById('gtm-container-script')) {
-            window.dataLayer = window.dataLayer || [];
-            window.dataLayer.push({
-              'gtm.start': new Date().getTime(),
-              event: 'gtm.js'
-            });
-            if (!window.__amGtagJsInitialized) {
-              window.gtag?.('js', new Date());
-              window.__amGtagJsInitialized = true;
-            }
-
-            const gtmScript = document.createElement('script');
-            gtmScript.id = 'gtm-container-script';
-            gtmScript.async = true;
-            gtmScript.src = `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(gtmId)}`;
-            document.head.appendChild(gtmScript);
-          }
+          ensureGtmContainerLoaded(gtmId);
         }
 
-        // 3C. Google Ads (AW-XXXXXXXXX) y Google Tag (GT-XXXXXXX) — requiere consentimiento de marketing
-        if (marketingAllowed && adsId && initializedAds.current !== adsId) {
+        // 3C. Google Ads directo (AW-XXXXXXXXX) y Google Tag (GT-XXXXXXX) — solo si no están delegados a GTM
+        if (marketingAllowed && !gtmId && adsId && initializedAds.current !== adsId) {
           initializedAds.current = adsId;
           ensureGtagScriptLoaded(adsId);
           window.gtag?.('config', adsId);
         }
 
-        if (marketingAllowed && gtId && initializedGt.current !== gtId) {
+        if (marketingAllowed && !gtmId && gtId && initializedGt.current !== gtId) {
           initializedGt.current = gtId;
           ensureGtagScriptLoaded(gtId);
           window.gtag?.('config', gtId);
         }
 
-        // 3D. Meta Pixel (requiere consentimiento publicitario/marketing)
+        // 3D. Meta Pixel — requiere consentimiento publicitario/marketing
         if (marketingAllowed && fbId && initializedFb.current !== fbId) {
           initializedFb.current = fbId;
 
@@ -193,11 +195,7 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
 
             if (window.fbq) {
               window.fbq('consent', 'grant');
-              if (user?.id) {
-                window.fbq('init', fbId, { external_id: String(user.id) });
-              } else {
-                window.fbq('init', fbId);
-              }
+              window.fbq('init', fbId);
               window.fbq('track', 'PageView');
             }
           }
@@ -213,7 +211,7 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
   // 4. Si el usuario revoca consentimiento tras haber cargado etiquetas, silenciar de inmediato GA4 y Meta Pixel
   useEffect(() => {
     const w = window as any;
-    if (initializedGa.current) {
+    if (initializedGa.current && isDirectGaId(initializedGa.current)) {
       w[`ga-disable-${initializedGa.current}`] = !analyticsAllowed;
     }
     if (typeof window.fbq === 'function' && initializedFb.current) {
@@ -221,48 +219,33 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
     }
   }, [analyticsAllowed, marketingAllowed]);
 
-  // 5. Actualizar ID del usuario cuando inicie sesión únicamente si existe consentimiento aplicable
-  useEffect(() => {
-    if (!user?.id) return;
-    if (analyticsAllowed && window.gtag) {
-      window.gtag('set', 'user_id', String(user.id));
-      if (initializedGa.current) {
-        window.gtag('config', initializedGa.current, { user_id: String(user.id) });
-      }
-    }
-    if ((analyticsAllowed || marketingAllowed) && initializedGtm.current) {
-      window.dataLayer = window.dataLayer || [];
-      window.dataLayer.push({ user_id: String(user.id) });
-    }
-    if (marketingAllowed && window.fbq) {
-      window.fbq('set', 'userData', { external_id: String(user.id) });
-    }
-  }, [user?.id, analyticsAllowed, marketingAllowed]);
-
-  // 6. Seguimiento de cambio de páginas (SPA PageView) en GA4, GTM y Meta Pixel solo con consentimiento
+  // 5. Seguimiento de cambio de páginas (SPA PageView) en GA4 directo, GTM y Meta Pixel solo con consentimiento
   useEffect(() => {
     const currentFullPath = `${location.pathname}${location.search}`;
     const isInitialMount = lastTrackedPath.current === null;
     lastTrackedPath.current = currentFullPath;
 
-    if (analyticsAllowed && window.gtag && initializedGa.current) {
-      const configParams: Record<string, any> = { page_path: location.pathname };
-      if (user?.id) configParams.user_id = String(user.id);
-      window.gtag('config', initializedGa.current, configParams);
+    if (
+      !isInitialMount &&
+      analyticsAllowed &&
+      window.gtag &&
+      initializedGa.current &&
+      isDirectGaId(initializedGa.current)
+    ) {
+      window.gtag('config', initializedGa.current, { page_path: location.pathname });
     }
 
-    if (!isInitialMount && (analyticsAllowed || marketingAllowed) && initializedGtm.current) {
-      pushVirtualPageView({
-        pagePath: location.pathname,
-        pageSearch: location.search,
-        userId: user?.id
-      });
+    if (!isInitialMount && marketingAllowed && initializedGtm.current) {
+      pushVirtualPageView({ pagePath: location.pathname });
     }
 
     if (!isInitialMount && marketingAllowed && window.fbq && initializedFb.current) {
       window.fbq('track', 'PageView');
     }
-  }, [location.pathname, location.search, user?.id, analyticsAllowed, marketingAllowed]);
+  }, [location.pathname, location.search, analyticsAllowed, marketingAllowed]);
+
+  // Prop `user` preservada en la interfaz por compatibilidad con App.tsx sin exponer PII a etiquetas externas
+  void user;
 
   return null;
 };

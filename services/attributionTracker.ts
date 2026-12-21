@@ -105,7 +105,6 @@ export interface RegistrationAttributionPayload {
 }
 
 let pendingInMemoryTouch: AttributionTouch | null = null;
-let consentListenerRegistered = false;
 
 const getSafeStorage = (): Storage | null => {
   try {
@@ -283,11 +282,73 @@ export const extractTouchFromLocation = (input?: {
   return touch;
 };
 
+const INTERNAL_AUTH_CONTINUATION_PATHS = new Set(['/register', '/login']);
+
+const normalizePathForComparison = (rawPath?: string | null): string => {
+  if (!rawPath) return '/';
+  const cleaned = rawPath.split('?')[0].split('#')[0].trim().toLowerCase();
+  if (!cleaned || cleaned === '/') return '/';
+  return cleaned.replace(/\/+$/, '') || '/';
+};
+
+export const isInternalAuthContinuationPath = (rawPath?: string | null): boolean => {
+  return INTERNAL_AUTH_CONTINUATION_PATHS.has(normalizePathForComparison(rawPath));
+};
+
+export const haveSameAttributionSignals = (
+  a: AttributionTouch | null | undefined,
+  b: AttributionTouch | null | undefined
+): boolean => {
+  if (!a || !b) return false;
+  return ALLOWED_ATTRIBUTION_PARAMS.every((key) => {
+    const valA = (a[key] || '').trim().toLowerCase();
+    const valB = (b[key] || '').trim().toLowerCase();
+    return valA === valB;
+  });
+};
+
+const isInternalContinuationTouch = (
+  incomingTouch: AttributionTouch,
+  referenceTouches: Array<AttributionTouch | null | undefined>
+): boolean => {
+  if (!isInternalAuthContinuationPath(incomingTouch.landing_page)) {
+    return false;
+  }
+
+  const validRefs = referenceTouches.filter((t): t is AttributionTouch => Boolean(t));
+  if (validRefs.length === 0) {
+    return false;
+  }
+
+  // Si llegó sin señales identificables a /register o /login tras otra página, es continuación interna
+  if (!touchHasIdentifiableSignals(incomingTouch)) {
+    return true;
+  }
+
+  // Si trae un dominio referente externo distinto (nueva llegada desde fuera), es una nueva adquisición
+  const hasNewExternalReferrer = Boolean(
+    incomingTouch.referrer_domain &&
+      validRefs.every(
+        (ref) =>
+          (ref.referrer_domain || '').toLowerCase() !==
+          (incomingTouch.referrer_domain || '').toLowerCase()
+      )
+  );
+  if (hasNewExternalReferrer) {
+    return false;
+  }
+
+  // Si los parámetros de atribución coinciden con el origen ya capturado (p. ej. query reenviada desde LP01/LP02/LP03),
+  // se trata de navegación interna y NO debe sobrescribir la landing de adquisición original.
+  return validRefs.some((ref) => haveSameAttributionSignals(incomingTouch, ref));
+};
+
 /**
  * Combina el estado previo con una nueva visita conservando coexistencia de:
  * - firstTouch (inmutable)
  * - lastPaidTouch (solo actualizado por canales publicitarios de pago; nunca borrado por WhatsApp/orgánico/directo)
  * - lastTouch (actualizado por cualquier origen identificable; nunca borrado por directo)
+ * - Preserva la landing de adquisición original al continuar internamente hacia /register o /login
  */
 export const mergeAttributionState = (
   existing: StoredAttributionState | null,
@@ -306,6 +367,24 @@ export const mergeAttributionState = (
       lastPaidTouch: incomingIsPaid ? { ...incomingTouch } : null,
       lastTouch: { ...incomingTouch },
       storedAt: nowIso,
+      expiresAt
+    };
+  }
+
+  // Navegación interna hacia /register o /login con las mismas señales reenviadas (o sin señales):
+  // conservar intactos firstTouch, lastTouch, lastPaidTouch, landing_page y visited_at originales.
+  if (
+    isInternalContinuationTouch(incomingTouch, [
+      existing.lastTouch,
+      existing.lastPaidTouch,
+      existing.firstTouch
+    ])
+  ) {
+    return {
+      firstTouch: existing.firstTouch,
+      lastPaidTouch: existing.lastPaidTouch ?? null,
+      lastTouch: existing.lastTouch || existing.firstTouch,
+      storedAt: existing.storedAt || nowIso,
       expiresAt
     };
   }
@@ -398,8 +477,10 @@ const handleConsentUpdated = (prefs: ConsentPreferences): void => {
 };
 
 const ensureConsentSubscription = (): void => {
-  if (consentListenerRegistered || typeof window === 'undefined') return;
-  consentListenerRegistered = true;
+  if (typeof window === 'undefined') return;
+  const w = window as any;
+  if (w.__amAttributionConsentListenerBound) return;
+  w.__amAttributionConsentListenerBound = true;
   subscribeConsentChange(handleConsentUpdated);
 };
 
@@ -422,11 +503,19 @@ export const captureCurrentVisit = (override?: {
   }
 
   if (prefs.status === 'pending') {
-    if (!pendingInMemoryTouch || touchHasIdentifiableSignals(incomingTouch)) {
-      pendingInMemoryTouch =
-        pendingInMemoryTouch && !touchHasIdentifiableSignals(incomingTouch)
-          ? pendingInMemoryTouch
-          : incomingTouch;
+    if (!pendingInMemoryTouch) {
+      pendingInMemoryTouch = incomingTouch;
+      return null;
+    }
+
+    // Si el usuario llegó a una landing (ej. LP01/LP02/LP03) y continúa a /register o /login antes
+    // de aceptar cookies, conservar intacta la landing original y su timestamp en memoria.
+    if (isInternalContinuationTouch(incomingTouch, [pendingInMemoryTouch])) {
+      return null;
+    }
+
+    if (touchHasIdentifiableSignals(incomingTouch)) {
+      pendingInMemoryTouch = incomingTouch;
     }
     return null;
   }

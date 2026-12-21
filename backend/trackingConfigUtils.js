@@ -1,8 +1,13 @@
 /**
  * Utilidades de validación y extracción segura de IDs de seguimiento (backend).
- * Evita almacenar o servir bloques <script> arbitrarios: si el administrador pega
- * un fragmento de código oficial de Google o Meta, extrae únicamente el identificador
- * oficial validado por expresión regular.
+ * Mantiene estrictamente diferenciadas las funciones de:
+ * - Google Analytics directo (`G-`, `UA-`)
+ * - Google Tag Manager (`GTM-`) / Google Ads (`AW-`, `GT-`)
+ * - Etiqueta directa de conversión de Google Ads (`AW-.../...`)
+ * - Meta Pixel (ID numérico)
+ *
+ * Nunca almacena ni sirve bloques <script> arbitrarios: extrae únicamente identificadores
+ * oficiales validados por expresión regular.
  */
 
 const MAX_RAW_TRACKING_LENGTH = 8000;
@@ -33,7 +38,7 @@ export const extractGoogleTagManagerOrAdsId = (rawValue) => {
   const gtMatch = raw.match(/\b(GT-[A-Z0-9]{4,20})\b/i);
   if (gtMatch) ids.push(gtMatch[1].toUpperCase());
 
-  return ids.join(',');
+  return Array.from(new Set(ids)).join(',');
 };
 
 export const extractGoogleAdsConversionLabel = (rawValue) => {
@@ -82,7 +87,16 @@ export const validateAndNormalizeTrackingPayload = ({
   const rawGa = cleanRaw(googleAnalyticsId);
   const normalizedGa = extractGoogleAnalyticsId(rawGa);
   if (rawGa && !normalizedGa) {
-    errors.push('Google Analytics (GA4): ingresa un ID válido (ej. G-XXXXXXXXXX) o el fragmento oficial de Google.');
+    const accidentalGtm = rawGa.match(/\b(GTM-[A-Z0-9]{4,20})\b/i);
+    if (accidentalGtm) {
+      errors.push(
+        `Google Analytics (GA4): detectamos el contenedor de Tag Manager (${accidentalGtm[1].toUpperCase()}). Colócalo en el campo "Google Tag Manager / Google Ads" y deja GA4 vacío si ya gestionas GA4 dentro de GTM.`
+      );
+    } else {
+      errors.push(
+        'Google Analytics (GA4): ingresa un ID directo válido (ej. G-XXXXXXXXXX) o déjalo vacío si gestionas GA4 desde Google Tag Manager.'
+      );
+    }
   }
 
   const rawFb = cleanRaw(facebookPixelId);

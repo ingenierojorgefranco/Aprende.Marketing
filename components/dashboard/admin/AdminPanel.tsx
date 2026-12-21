@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { User, PlanLimits, Plan, UserUsageStats, SupportTicket, UserAttribution, AttributionDiagnostic, UserCommercialActivity, UserCommercialTracking } from '../../../types';
 import { api } from '../../../services/api';
 import {
+    containsGtmContainerId,
     extractFacebookPixelId,
     extractGoogleAdsConversionTarget,
     extractGoogleAnalyticsId,
@@ -805,6 +806,7 @@ export const AdminPanel: React.FC = () => {
 
                                     {(() => {
                                         const detectedGa = extractGoogleAnalyticsId(googleAnalyticsId);
+                                        const misplacedGtmInGa = !detectedGa ? containsGtmContainerId(googleAnalyticsId) : null;
                                         const detectedFb = extractFacebookPixelId(facebookPixelId);
                                         const detectedGoogleTags = extractGoogleTagIds(googleTagManagerId);
                                         const detectedGoogleTagList = [
@@ -821,56 +823,16 @@ export const AdminPanel: React.FC = () => {
                                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                 <div>
                                                     <label className="block text-xs font-bold text-gray-400 uppercase mb-1">
-                                                        Etiqueta / ID de Google Analytics (GA4)
-                                                    </label>
-                                                    <Input
-                                                        type="text"
-                                                        value={googleAnalyticsId}
-                                                        onChange={(e) => setGoogleAnalyticsId(e.target.value)}
-                                                        placeholder="Ej: G-XXXXXXXXXX o código <script> completo"
-                                                    />
-                                                    <p className="text-[11px] text-gray-500 mt-1">
-                                                        Ingresa tu ID de medición (<code className="text-primary font-mono">G-XXXXXXXXXX</code>) o pega el fragmento <code className="text-gray-400 font-mono">&lt;script&gt;</code>.
-                                                    </p>
-                                                    {googleAnalyticsId.trim() !== '' && (
-                                                        <p className={`text-[11px] mt-1 font-mono ${detectedGa ? 'text-emerald-400' : 'text-amber-400'}`}>
-                                                            {detectedGa ? `ID detectado: ${detectedGa}` : 'No se detectó un ID GA4 válido (G-XXXXXXXXXX)'}
-                                                        </p>
-                                                    )}
-                                                </div>
-
-                                                <div>
-                                                    <label className="block text-xs font-bold text-gray-400 uppercase mb-1">
-                                                        Píxel de Facebook / Meta (Pixel ID)
-                                                    </label>
-                                                    <Input
-                                                        type="text"
-                                                        value={facebookPixelId}
-                                                        onChange={(e) => setFacebookPixelId(e.target.value)}
-                                                        placeholder="Ej: 1234567890123456 o código <script> completo"
-                                                    />
-                                                    <p className="text-[11px] text-gray-500 mt-1">
-                                                        Ingresa tu ID del Píxel de Meta (<code className="text-primary font-mono">1234567890123456</code>) o pega el fragmento <code className="text-gray-400 font-mono">&lt;script&gt;</code>.
-                                                    </p>
-                                                    {facebookPixelId.trim() !== '' && (
-                                                        <p className={`text-[11px] mt-1 font-mono ${detectedFb ? 'text-emerald-400' : 'text-amber-400'}`}>
-                                                            {detectedFb ? `ID detectado: ${detectedFb}` : 'No se detectó un Pixel ID numérico válido'}
-                                                        </p>
-                                                    )}
-                                                </div>
-
-                                                <div>
-                                                    <label className="block text-xs font-bold text-gray-400 uppercase mb-1">
                                                         Google Tag Manager / Google Ads (GTM / AW)
                                                     </label>
                                                     <Input
                                                         type="text"
                                                         value={googleTagManagerId}
                                                         onChange={(e) => setGoogleTagManagerId(e.target.value)}
-                                                        placeholder="Ej: GTM-XXXXXXX, AW-XXXXXXXXX o código <script>"
+                                                        placeholder="Ej: GTM-XXXXXXX (recomendado) o AW-XXXXXXXXX"
                                                     />
                                                     <p className="text-[11px] text-gray-500 mt-1">
-                                                        Compatible con contenedor de <code className="text-primary font-mono">GTM-XXXXXXX</code> y etiqueta de Google Ads (<code className="text-primary font-mono">AW-XXXXXXXXX</code> / <code className="text-primary font-mono">GT-XXXXXXX</code>), incluso desde otra cuenta de Gmail.
+                                                        Campo oficial para tu contenedor <code className="text-primary font-mono">GTM-XXXXXXX</code> (o etiqueta directa <code className="text-primary font-mono">AW-XXXXXXXXX</code>). Acepta el ID o el código <code className="text-gray-400 font-mono">&lt;script&gt;</code>.
                                                     </p>
                                                     {googleTagManagerId.trim() !== '' && (
                                                         <p className={`text-[11px] mt-1 font-mono ${detectedGoogleTagList.length > 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
@@ -883,22 +845,66 @@ export const AdminPanel: React.FC = () => {
 
                                                 <div>
                                                     <label className="block text-xs font-bold text-gray-400 uppercase mb-1">
-                                                        Conversión de Registro Google Ads (Opcional)
+                                                        Google Analytics 4 Directo (Opcional — solo sin GTM)
+                                                    </label>
+                                                    <Input
+                                                        type="text"
+                                                        value={googleAnalyticsId}
+                                                        onChange={(e) => setGoogleAnalyticsId(e.target.value)}
+                                                        placeholder="Ej: G-XXXXXXXXXX (dejar vacío si GA4 corre en GTM)"
+                                                    />
+                                                    <p className="text-[11px] text-gray-500 mt-1">
+                                                        Solo para ID directo <code className="text-primary font-mono">G-XXXXXXXXXX</code>. Si GA4 ya está dentro de tu contenedor GTM, déjalo vacío para evitar medición duplicada.
+                                                    </p>
+                                                    {googleAnalyticsId.trim() !== '' && (
+                                                        <p className={`text-[11px] mt-1 font-mono ${detectedGa ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                                            {detectedGa
+                                                                ? `ID detectado: ${detectedGa}`
+                                                                : misplacedGtmInGa
+                                                                    ? `Detectado ${misplacedGtmInGa}: muévelo al campo de Google Tag Manager y deja este campo vacío.`
+                                                                    : 'No se detectó un ID directo GA4 válido (G-XXXXXXXXXX)'}
+                                                        </p>
+                                                    )}
+                                                </div>
+
+                                                <div>
+                                                    <label className="block text-xs font-bold text-gray-400 uppercase mb-1">
+                                                        Conversión Directa Google Ads (Opcional — solo sin GTM)
                                                     </label>
                                                     <Input
                                                         type="text"
                                                         value={googleAdsConversionLabel}
                                                         onChange={(e) => setGoogleAdsConversionLabel(e.target.value)}
-                                                        placeholder="Ej: AW-XXXXXXXXX/AbCdEfGhIjKl"
+                                                        placeholder="Ej: AW-XXXXXXXXX/AbCdEfGhIjKl (dejar vacío si usas GTM)"
                                                     />
                                                     <p className="text-[11px] text-gray-500 mt-1">
-                                                        Se dispara al completarse un registro gratuito. Si usas GTM, también puedes crear un activador directo con el evento personalizado <code className="text-emerald-400 font-mono">sign_up</code>.
+                                                        Si usas GTM, deja este campo vacío y activa la conversión en GTM con el evento <code className="text-emerald-400 font-mono">sign_up</code> y la variable <code className="text-emerald-400 font-mono">transaction_id</code>.
                                                     </p>
                                                     {googleAdsConversionLabel.trim() !== '' && (
                                                         <p className={`text-[11px] mt-1 font-mono ${detectedAdsConversion ? 'text-emerald-400' : 'text-amber-400'}`}>
                                                             {detectedAdsConversion
                                                                 ? `Destino detectado: ${detectedAdsConversion}`
                                                                 : 'Formato esperado: AW-XXXXXXXXX/EtiquetaDeConversion'}
+                                                        </p>
+                                                    )}
+                                                </div>
+
+                                                <div>
+                                                    <label className="block text-xs font-bold text-gray-400 uppercase mb-1">
+                                                        Píxel de Facebook / Meta (Opcional)
+                                                    </label>
+                                                    <Input
+                                                        type="text"
+                                                        value={facebookPixelId}
+                                                        onChange={(e) => setFacebookPixelId(e.target.value)}
+                                                        placeholder="Ej: 1234567890123456 o código <script> completo"
+                                                    />
+                                                    <p className="text-[11px] text-gray-500 mt-1">
+                                                        Ingresa tu ID numérico del Píxel de Meta (<code className="text-primary font-mono">1234567890123456</code>) o el fragmento oficial.
+                                                    </p>
+                                                    {facebookPixelId.trim() !== '' && (
+                                                        <p className={`text-[11px] mt-1 font-mono ${detectedFb ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                                            {detectedFb ? `ID detectado: ${detectedFb}` : 'No se detectó un Pixel ID numérico válido'}
                                                         </p>
                                                     )}
                                                 </div>
