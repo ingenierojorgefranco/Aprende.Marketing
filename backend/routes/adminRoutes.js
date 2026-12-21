@@ -20,6 +20,13 @@ import {
     createDreamhostOperation,
     updateDreamhostOperation
 } from '../commercialTrackingService.js';
+import {
+    extractGoogleAnalyticsId,
+    extractFacebookPixelId,
+    extractGoogleTagManagerOrAdsId,
+    extractGoogleAdsConversionLabel,
+    validateAndNormalizeTrackingPayload
+} from '../trackingConfigUtils.js';
 
 const router = express.Router();
 
@@ -1048,7 +1055,7 @@ router.get('/all-subscriptions', async (req, res) => {
 router.get('/systemeio/global-settings', async (req, res) => {
     try {
         const [rows] = await pool.query(
-            "SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ('global_systemeio_key', 'global_systemeio_default_tag_id', 'global_systemeio_enabled', 'google_analytics_id', 'facebook_pixel_id')"
+            "SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ('global_systemeio_key', 'global_systemeio_default_tag_id', 'global_systemeio_enabled', 'google_analytics_id', 'facebook_pixel_id', 'google_tag_manager_id', 'google_ads_conversion_label')"
         );
         const settingsMap = {};
         rows.forEach(r => settingsMap[r.setting_key] = r.setting_value);
@@ -1056,8 +1063,10 @@ router.get('/systemeio/global-settings', async (req, res) => {
         const globalKey = settingsMap.global_systemeio_key || '';
         const defaultTagId = settingsMap.global_systemeio_default_tag_id || '';
         const enabled = settingsMap.global_systemeio_enabled === 'true';
-        const googleAnalyticsId = settingsMap.google_analytics_id || '';
-        const facebookPixelId = settingsMap.facebook_pixel_id || '';
+        const googleAnalyticsId = extractGoogleAnalyticsId(settingsMap.google_analytics_id || '') || settingsMap.google_analytics_id || '';
+        const facebookPixelId = extractFacebookPixelId(settingsMap.facebook_pixel_id || '') || settingsMap.facebook_pixel_id || '';
+        const googleTagManagerId = extractGoogleTagManagerOrAdsId(settingsMap.google_tag_manager_id || '') || '';
+        const googleAdsConversionLabel = extractGoogleAdsConversionLabel(settingsMap.google_ads_conversion_label || '') || '';
 
         let tags = [];
         if (globalKey) {
@@ -1068,21 +1077,54 @@ router.get('/systemeio/global-settings', async (req, res) => {
             }
         }
 
-        res.json({ globalKey, defaultTagId, enabled, tags, googleAnalyticsId, facebookPixelId });
+        res.json({
+            globalKey,
+            defaultTagId,
+            enabled,
+            tags,
+            googleAnalyticsId,
+            facebookPixelId,
+            googleTagManagerId,
+            googleAdsConversionLabel
+        });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
 });
 
 router.put('/systemeio/global-settings', async (req, res) => {
-    const { globalKey, defaultTagId, enabled, googleAnalyticsId, facebookPixelId } = req.body;
+    const {
+        globalKey,
+        defaultTagId,
+        enabled,
+        googleAnalyticsId,
+        facebookPixelId,
+        googleTagManagerId,
+        googleAdsConversionLabel
+    } = req.body || {};
+
+    const trackingCheck = validateAndNormalizeTrackingPayload({
+        googleAnalyticsId,
+        facebookPixelId,
+        googleTagManagerId,
+        googleAdsConversionLabel
+    });
+
+    if (!trackingCheck.valid) {
+        return res.status(400).json({
+            error: trackingCheck.errors.join(' ')
+        });
+    }
+
     try {
         const updates = [
-            ['global_systemeio_key', globalKey || ''],
-            ['global_systemeio_default_tag_id', defaultTagId ? String(defaultTagId) : ''],
+            ['global_systemeio_key', typeof globalKey === 'string' ? globalKey.trim() : ''],
+            ['global_systemeio_default_tag_id', defaultTagId ? String(defaultTagId).trim() : ''],
             ['global_systemeio_enabled', enabled ? 'true' : 'false'],
-            ['google_analytics_id', googleAnalyticsId || ''],
-            ['facebook_pixel_id', facebookPixelId || '']
+            ['google_analytics_id', trackingCheck.normalized.googleAnalyticsId],
+            ['facebook_pixel_id', trackingCheck.normalized.facebookPixelId],
+            ['google_tag_manager_id', trackingCheck.normalized.googleTagManagerId],
+            ['google_ads_conversion_label', trackingCheck.normalized.googleAdsConversionLabel]
         ];
 
         for (const [key, val] of updates) {
@@ -1092,7 +1134,10 @@ router.put('/systemeio/global-settings', async (req, res) => {
             );
         }
 
-        res.json({ success: true });
+        res.json({
+            success: true,
+            tracking: trackingCheck.normalized
+        });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }

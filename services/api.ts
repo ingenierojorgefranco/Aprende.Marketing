@@ -2298,18 +2298,18 @@ export const api = {
         clearCache('wizardEnabled');
     },
 
-    getGlobalSystemeIoSettings: async (): Promise<{ globalKey: string; defaultTagId: string; enabled: boolean; tags: any[]; googleAnalyticsId: string; facebookPixelId: string }> => {
-        if (isMockMode) return { globalKey: '', defaultTagId: '', enabled: false, tags: [], googleAnalyticsId: '', facebookPixelId: '' };
+    getGlobalSystemeIoSettings: async (): Promise<{ globalKey: string; defaultTagId: string; enabled: boolean; tags: any[]; googleAnalyticsId: string; facebookPixelId: string; googleTagManagerId: string; googleAdsConversionLabel: string }> => {
+        if (isMockMode) return { globalKey: '', defaultTagId: '', enabled: false, tags: [], googleAnalyticsId: '', facebookPixelId: '', googleTagManagerId: '', googleAdsConversionLabel: '' };
         return await fetchWithFallback('/admin/systemeio/global-settings', { headers: getAuthHeaders() });
     },
 
-    updateGlobalSystemeIoSettings: async (data: { globalKey: string; defaultTagId: string; enabled: boolean; googleAnalyticsId?: string; facebookPixelId?: string }) => {
+    updateGlobalSystemeIoSettings: async (data: { globalKey: string; defaultTagId: string; enabled: boolean; googleAnalyticsId?: string; facebookPixelId?: string; googleTagManagerId?: string; googleAdsConversionLabel?: string }) => {
         if (isMockMode) return Promise.resolve();
         return await fetchWithFallback('/admin/systemeio/global-settings', { method: 'PUT', headers: getAuthHeaders(), body: JSON.stringify(data) });
     },
 
-    getTrackingSettings: async (): Promise<{ googleAnalyticsId: string; facebookPixelId: string }> => {
-        if (isMockMode) return { googleAnalyticsId: '', facebookPixelId: '' };
+    getTrackingSettings: async (): Promise<{ googleAnalyticsId: string; facebookPixelId: string; googleTagManagerId: string; googleAdsConversionLabel: string }> => {
+        if (isMockMode) return { googleAnalyticsId: '', facebookPixelId: '', googleTagManagerId: '', googleAdsConversionLabel: '' };
         return await fetchWithFallback('/settings/tracking');
     },
 

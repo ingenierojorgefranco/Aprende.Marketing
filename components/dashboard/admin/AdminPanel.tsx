@@ -2,6 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { User, PlanLimits, Plan, UserUsageStats, SupportTicket, UserAttribution, AttributionDiagnostic, UserCommercialActivity, UserCommercialTracking } from '../../../types';
 import { api } from '../../../services/api';
+import {
+    extractFacebookPixelId,
+    extractGoogleAdsConversionTarget,
+    extractGoogleAnalyticsId,
+    extractGoogleTagIds
+} from '../../../services/trackingEvents';
 import { UserAttributionCard } from './UserAttributionCard';
 import { UserCommercialActivityCard } from './UserCommercialActivityCard';
 import { UserCommercialTrackingPanel } from './UserCommercialTrackingPanel';
@@ -128,9 +134,12 @@ export const AdminPanel: React.FC = () => {
     const [syncingUserSingleId, setSyncingUserSingleId] = useState<string | null>(null);
     ////////// Fin de estado //////////
 
-    ////////// Estado para Píxeles de Seguimiento (Google Analytics & Meta Pixel) //////////
+    ////////// Estado para Píxeles y Etiquetas de Seguimiento (GA4, Meta Pixel, GTM & Google Ads) //////////
     const [googleAnalyticsId, setGoogleAnalyticsId] = useState('');
     const [facebookPixelId, setFacebookPixelId] = useState('');
+    const [googleTagManagerId, setGoogleTagManagerId] = useState('');
+    const [googleAdsConversionLabel, setGoogleAdsConversionLabel] = useState('');
+    const [globalSaveFeedback, setGlobalSaveFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
     ////////// Fin de estado //////////
     
     const [loadingSettings, setLoadingSettings] = useState(false);
@@ -150,7 +159,16 @@ export const AdminPanel: React.FC = () => {
                     api.getActivePaymentMethod().catch(() => 'stripe'),
                     api.getSystemMode().catch(() => 'production'),
                     api.getWizardMode().catch(() => true),
-                    api.getGlobalSystemeIoSettings().catch(() => ({ globalKey: '', defaultTagId: '', enabled: false, tags: [], googleAnalyticsId: '', facebookPixelId: '' }))
+                    api.getGlobalSystemeIoSettings().catch(() => ({
+                        globalKey: '',
+                        defaultTagId: '',
+                        enabled: false,
+                        tags: [],
+                        googleAnalyticsId: '',
+                        facebookPixelId: '',
+                        googleTagManagerId: '',
+                        googleAdsConversionLabel: ''
+                    }))
                 ]);
                 setUsers(usersData);
                 setPlans(plansData);
@@ -165,6 +183,8 @@ export const AdminPanel: React.FC = () => {
                     setSystemeTags(sysGlobalData.tags || []);
                     setGoogleAnalyticsId(sysGlobalData.googleAnalyticsId || '');
                     setFacebookPixelId(sysGlobalData.facebookPixelId || '');
+                    setGoogleTagManagerId(sysGlobalData.googleTagManagerId || '');
+                    setGoogleAdsConversionLabel(sysGlobalData.googleAdsConversionLabel || '');
                 }
             } else {
                 const ticketsData = await api.getAdminSupportTickets();
@@ -179,19 +199,36 @@ export const AdminPanel: React.FC = () => {
 
     const handleSaveGlobalSystemeIo = async () => {
         setLoadingGlobalSysteme(true);
+        setGlobalSaveFeedback(null);
         try {
-            await api.updateGlobalSystemeIoSettings({
+            const response: any = await api.updateGlobalSystemeIoSettings({
                 globalKey: globalSystemeKey,
                 defaultTagId: globalSystemeTagId,
                 enabled: globalSystemeEnabled,
-                googleAnalyticsId: googleAnalyticsId,
-                facebookPixelId: facebookPixelId
+                googleAnalyticsId,
+                facebookPixelId,
+                googleTagManagerId,
+                googleAdsConversionLabel
             });
-            alert("Configuración Global y Píxeles de Seguimiento guardados correctamente.");
+
+            if (response?.tracking) {
+                setGoogleAnalyticsId(response.tracking.googleAnalyticsId || '');
+                setFacebookPixelId(response.tracking.facebookPixelId || '');
+                setGoogleTagManagerId(response.tracking.googleTagManagerId || '');
+                setGoogleAdsConversionLabel(response.tracking.googleAdsConversionLabel || '');
+            }
+
+            setGlobalSaveFeedback({
+                type: 'success',
+                message: 'Configuración global y etiquetas de seguimiento guardadas y normalizadas correctamente.'
+            });
             const sysData = await api.getGlobalSystemeIoSettings();
             setSystemeTags(sysData.tags || []);
         } catch (e: any) {
-            alert("Error al guardar configuración: " + (e.message || 'Error de conexión'));
+            setGlobalSaveFeedback({
+                type: 'error',
+                message: e?.message || 'Error de conexión al guardar la configuración.'
+            });
         } finally {
             setLoadingGlobalSysteme(false);
         }
@@ -758,47 +795,130 @@ export const AdminPanel: React.FC = () => {
                                 <div className="pt-6 border-t border-gray-800 space-y-4">
                                     <div>
                                         <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                                            <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 animate-pulse"></span>
-                                            Píxeles y Etiquetas de Seguimiento (Google Analytics & Pixel de Facebook)
+                                            <span className="w-2.5 h-2.5 rounded-full bg-indigo-500"></span>
+                                            Píxeles y Etiquetas de Seguimiento (GA4, Google Tag Manager, Google Ads &amp; Meta Pixel)
                                         </h3>
                                         <p className="text-xs text-gray-400 mt-1">
-                                            Agrega tus códigos o IDs de seguimiento para medir el tráfico, visitas y conversiones de tus usuarios en todo el sitio web de Aprende.Marketing.
+                                            Puedes pegar el ID directo o el código <code className="text-gray-300 font-mono">&lt;script&gt;</code> completo de Google o Meta: el sistema extrae y valida automáticamente cada identificador para medir visitas SPA, eventos <code className="text-emerald-400 font-mono">sign_up</code> y conversiones respetando Google Consent Mode v2.
                                         </p>
                                     </div>
 
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                        <div>
-                                            <label className="block text-xs font-bold text-gray-400 uppercase mb-1">
-                                                Etiqueta / ID de Google Analytics (GA4)
-                                            </label>
-                                            <Input
-                                                type="text"
-                                                value={googleAnalyticsId}
-                                                onChange={(e) => setGoogleAnalyticsId(e.target.value)}
-                                                placeholder="Ej: G-XXXXXXXXXX o código script completo"
-                                            />
-                                            <p className="text-[11px] text-gray-500 mt-1">
-                                                Puedes ingresar tu ID de medición (ej: <code className="text-primary font-mono">G-XXXXXXXXXX</code>) o pegar el fragmento de código <code className="text-gray-400 font-mono">&lt;script&gt;</code> completo.
-                                            </p>
-                                        </div>
+                                    {(() => {
+                                        const detectedGa = extractGoogleAnalyticsId(googleAnalyticsId);
+                                        const detectedFb = extractFacebookPixelId(facebookPixelId);
+                                        const detectedGoogleTags = extractGoogleTagIds(googleTagManagerId);
+                                        const detectedGoogleTagList = [
+                                            detectedGoogleTags.gtmId,
+                                            detectedGoogleTags.adsId,
+                                            detectedGoogleTags.gtId
+                                        ].filter(Boolean) as string[];
+                                        const detectedAdsConversion = extractGoogleAdsConversionTarget(
+                                            googleAdsConversionLabel,
+                                            detectedGoogleTags.adsId
+                                        );
 
-                                        <div>
-                                            <label className="block text-xs font-bold text-gray-400 uppercase mb-1">
-                                                Píxel de Facebook / Meta (Pixel ID)
-                                            </label>
-                                            <Input
-                                                type="text"
-                                                value={facebookPixelId}
-                                                onChange={(e) => setFacebookPixelId(e.target.value)}
-                                                placeholder="Ej: 1234567890123456 o código script completo"
-                                            />
-                                            <p className="text-[11px] text-gray-500 mt-1">
-                                                Puedes ingresar tu ID del Píxel de Meta (ej: <code className="text-primary font-mono">1234567890123456</code>) o pegar el fragmento de código <code className="text-gray-400 font-mono">&lt;script&gt;</code> completo.
-                                            </p>
-                                        </div>
-                                    </div>
+                                        return (
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                <div>
+                                                    <label className="block text-xs font-bold text-gray-400 uppercase mb-1">
+                                                        Etiqueta / ID de Google Analytics (GA4)
+                                                    </label>
+                                                    <Input
+                                                        type="text"
+                                                        value={googleAnalyticsId}
+                                                        onChange={(e) => setGoogleAnalyticsId(e.target.value)}
+                                                        placeholder="Ej: G-XXXXXXXXXX o código <script> completo"
+                                                    />
+                                                    <p className="text-[11px] text-gray-500 mt-1">
+                                                        Ingresa tu ID de medición (<code className="text-primary font-mono">G-XXXXXXXXXX</code>) o pega el fragmento <code className="text-gray-400 font-mono">&lt;script&gt;</code>.
+                                                    </p>
+                                                    {googleAnalyticsId.trim() !== '' && (
+                                                        <p className={`text-[11px] mt-1 font-mono ${detectedGa ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                                            {detectedGa ? `ID detectado: ${detectedGa}` : 'No se detectó un ID GA4 válido (G-XXXXXXXXXX)'}
+                                                        </p>
+                                                    )}
+                                                </div>
+
+                                                <div>
+                                                    <label className="block text-xs font-bold text-gray-400 uppercase mb-1">
+                                                        Píxel de Facebook / Meta (Pixel ID)
+                                                    </label>
+                                                    <Input
+                                                        type="text"
+                                                        value={facebookPixelId}
+                                                        onChange={(e) => setFacebookPixelId(e.target.value)}
+                                                        placeholder="Ej: 1234567890123456 o código <script> completo"
+                                                    />
+                                                    <p className="text-[11px] text-gray-500 mt-1">
+                                                        Ingresa tu ID del Píxel de Meta (<code className="text-primary font-mono">1234567890123456</code>) o pega el fragmento <code className="text-gray-400 font-mono">&lt;script&gt;</code>.
+                                                    </p>
+                                                    {facebookPixelId.trim() !== '' && (
+                                                        <p className={`text-[11px] mt-1 font-mono ${detectedFb ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                                            {detectedFb ? `ID detectado: ${detectedFb}` : 'No se detectó un Pixel ID numérico válido'}
+                                                        </p>
+                                                    )}
+                                                </div>
+
+                                                <div>
+                                                    <label className="block text-xs font-bold text-gray-400 uppercase mb-1">
+                                                        Google Tag Manager / Google Ads (GTM / AW)
+                                                    </label>
+                                                    <Input
+                                                        type="text"
+                                                        value={googleTagManagerId}
+                                                        onChange={(e) => setGoogleTagManagerId(e.target.value)}
+                                                        placeholder="Ej: GTM-XXXXXXX, AW-XXXXXXXXX o código <script>"
+                                                    />
+                                                    <p className="text-[11px] text-gray-500 mt-1">
+                                                        Compatible con contenedor de <code className="text-primary font-mono">GTM-XXXXXXX</code> y etiqueta de Google Ads (<code className="text-primary font-mono">AW-XXXXXXXXX</code> / <code className="text-primary font-mono">GT-XXXXXXX</code>), incluso desde otra cuenta de Gmail.
+                                                    </p>
+                                                    {googleTagManagerId.trim() !== '' && (
+                                                        <p className={`text-[11px] mt-1 font-mono ${detectedGoogleTagList.length > 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                                            {detectedGoogleTagList.length > 0
+                                                                ? `ID detectado: ${detectedGoogleTagList.join(', ')}`
+                                                                : 'No se detectó un ID GTM-, AW- o GT- válido'}
+                                                        </p>
+                                                    )}
+                                                </div>
+
+                                                <div>
+                                                    <label className="block text-xs font-bold text-gray-400 uppercase mb-1">
+                                                        Conversión de Registro Google Ads (Opcional)
+                                                    </label>
+                                                    <Input
+                                                        type="text"
+                                                        value={googleAdsConversionLabel}
+                                                        onChange={(e) => setGoogleAdsConversionLabel(e.target.value)}
+                                                        placeholder="Ej: AW-XXXXXXXXX/AbCdEfGhIjKl"
+                                                    />
+                                                    <p className="text-[11px] text-gray-500 mt-1">
+                                                        Se dispara al completarse un registro gratuito. Si usas GTM, también puedes crear un activador directo con el evento personalizado <code className="text-emerald-400 font-mono">sign_up</code>.
+                                                    </p>
+                                                    {googleAdsConversionLabel.trim() !== '' && (
+                                                        <p className={`text-[11px] mt-1 font-mono ${detectedAdsConversion ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                                            {detectedAdsConversion
+                                                                ? `Destino detectado: ${detectedAdsConversion}`
+                                                                : 'Formato esperado: AW-XXXXXXXXX/EtiquetaDeConversion'}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        );
+                                    })()}
                                 </div>
                                 {/* ////////// Fin de actualización Píxeles de Seguimiento ////////// */}
+
+                                {globalSaveFeedback && (
+                                    <div
+                                        className={`rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
+                                            globalSaveFeedback.type === 'success'
+                                                ? 'border-emerald-700/70 bg-emerald-950/60 text-emerald-200'
+                                                : 'border-red-700/70 bg-red-950/60 text-red-200'
+                                        }`}
+                                    >
+                                        {globalSaveFeedback.message}
+                                    </div>
+                                )}
 
                                 <button
                                     type="button"

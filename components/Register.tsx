@@ -20,6 +20,7 @@ import {
 import { User } from '../types';
 import { api } from '../services/api';
 import { getAttributionPayloadForRegistration, consumeAttributionAfterRegistration } from '../services/attributionTracker';
+import { trackUserRegistration } from '../services/trackingEvents';
 import { useNavigate } from 'react-router-dom';
 
 interface RegisterProps {
@@ -162,13 +163,23 @@ export const Register: React.FC<RegisterProps> = ({ onLogin }) => {
     }
 
     try {
+      const attributionPayload = getAttributionPayloadForRegistration();
       const user = await api.register({
         name,
         email,
         password,
-        attribution: getAttributionPayloadForRegistration()
+        attribution: attributionPayload
       });
       consumeAttributionAfterRegistration();
+      trackUserRegistration({
+        userId: user.id,
+        method: 'email',
+        landingPage:
+          attributionPayload?.lastPaidTouch?.landing_page ||
+          attributionPayload?.lastTouch?.landing_page ||
+          attributionPayload?.firstTouch?.landing_page ||
+          window.location.pathname
+      });
 
       const mappedUser: User = {
         ...user,

@@ -7,6 +7,12 @@ import * as stripeService from '../stripeService.js';
 
 ////////// Actualización: Importación de servicio Systeme.io para sincronización manual - 07/06/2025 19:40 //////////
 import * as systemeIoService from '../systemeIoService.js';
+import {
+    extractGoogleAnalyticsId,
+    extractFacebookPixelId,
+    extractGoogleTagManagerOrAdsId,
+    extractGoogleAdsConversionLabel
+} from '../trackingConfigUtils.js';
 ////////// Fin de actualización - 07/06/2025 19:40 //////////
 
 const router = express.Router();
@@ -443,18 +449,21 @@ router.get('/settings/wizard-mode', async (req, res) => {
 });
 
 /**
- * Obtiene las etiquetas de seguimiento globales (Google Analytics y Facebook Pixel)
+ * Obtiene las etiquetas de seguimiento globales (GA4, Meta Pixel, Google Tag Manager y Google Ads).
+ * Normaliza cada valor a su ID oficial validado para evitar reflejar fragmentos HTML arbitrarios.
  */
 router.get('/settings/tracking', async (req, res) => {
     try {
         const [rows] = await pool.query(
-            "SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ('google_analytics_id', 'facebook_pixel_id')"
+            "SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ('google_analytics_id', 'facebook_pixel_id', 'google_tag_manager_id', 'google_ads_conversion_label')"
         );
         const map = {};
         rows.forEach(r => map[r.setting_key] = r.setting_value);
         res.json({
-            googleAnalyticsId: map.google_analytics_id || '',
-            facebookPixelId: map.facebook_pixel_id || ''
+            googleAnalyticsId: extractGoogleAnalyticsId(map.google_analytics_id || ''),
+            facebookPixelId: extractFacebookPixelId(map.facebook_pixel_id || ''),
+            googleTagManagerId: extractGoogleTagManagerOrAdsId(map.google_tag_manager_id || ''),
+            googleAdsConversionLabel: extractGoogleAdsConversionLabel(map.google_ads_conversion_label || '')
         });
     } catch (e) {
         res.status(500).json({ error: e.message });
