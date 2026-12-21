@@ -146,6 +146,84 @@ export const sanitizeClientLandingPage = (rawPath: string): string | null => {
   return clean.slice(0, 255);
 };
 
+const ALLOWED_ATTRIBUTION_PARAM_SET = new Set<string>(ALLOWED_ATTRIBUTION_PARAMS);
+
+/**
+ * Construye una query string saneada que conserva únicamente parámetros publicitarios
+ * permitidos (sin PII ni parámetros arbitrarios). Solo debe usarse con consentimiento de marketing.
+ */
+export const buildSafeCampaignQueryString = (rawSearch?: string | null): string => {
+  if (!rawSearch || typeof rawSearch !== 'string') return '';
+  const incoming = new URLSearchParams(rawSearch);
+  const lowerMap = new Map<string, string>();
+  incoming.forEach((value, key) => {
+    const k = key.toLowerCase().trim();
+    if (!lowerMap.has(k)) {
+      lowerMap.set(k, value);
+    }
+  });
+
+  const safeParams = new URLSearchParams();
+  for (const param of ALLOWED_ATTRIBUTION_PARAMS) {
+    if (param === 'fbclid') continue;
+    const sanitized = sanitizeClientParam(param, lowerMap.get(param) ?? null);
+    if (sanitized) {
+      safeParams.set(param, sanitized);
+    }
+  }
+  return safeParams.toString();
+};
+
+/**
+ * Elimina únicamente los parámetros de atribución publicitaria y click IDs de una query string,
+ * preservando parámetros funcionales como `redirect`.
+ */
+export const stripAttributionParamsFromSearch = (rawSearch?: string | null): string => {
+  if (!rawSearch || typeof rawSearch !== 'string') return '';
+  const incoming = new URLSearchParams(rawSearch);
+  const kept = new URLSearchParams();
+  incoming.forEach((value, key) => {
+    if (!ALLOWED_ATTRIBUTION_PARAM_SET.has(key.toLowerCase().trim())) {
+      kept.append(key, value);
+    }
+  });
+  const qs = kept.toString();
+  return qs ? `?${qs}` : '';
+};
+
+export const hasAttributionParamsInSearch = (rawSearch?: string | null): boolean => {
+  if (!rawSearch || typeof rawSearch !== 'string') return false;
+  const incoming = new URLSearchParams(rawSearch);
+  for (const key of incoming.keys()) {
+    if (ALLOWED_ATTRIBUTION_PARAM_SET.has(key.toLowerCase().trim())) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * Elimina de la barra de direcciones del navegador los parámetros de campaña y click IDs
+ * cuando el usuario rechazó explícitamente el consentimiento de marketing (p. ej. solo analítica o rechazo total).
+ * Nunca debe invocarse mientras el consentimiento esté en estado 'pending' o con marketing autorizado.
+ */
+export const stripAttributionParamsFromCurrentUrl = (): boolean => {
+  if (typeof window === 'undefined' || !window.location) return false;
+  const currentSearch = window.location.search || '';
+  if (!hasAttributionParamsInSearch(currentSearch)) return false;
+
+  const cleanedSearch = stripAttributionParamsFromSearch(currentSearch);
+  const nextUrl = `${window.location.pathname || '/'}${cleanedSearch}${window.location.hash || ''}`;
+  try {
+    if (window.history && typeof window.history.replaceState === 'function') {
+      window.history.replaceState(window.history.state, '', nextUrl);
+    }
+  } catch {
+    // noop en entornos sin History API mutable
+  }
+  return true;
+};
+
 export const extractSafeReferrerDomain = (
   rawReferrer: string,
   currentHostname?: string
@@ -473,6 +551,9 @@ const handleConsentUpdated = (prefs: ConsentPreferences): void => {
     pendingInMemoryTouch = null;
   } else {
     clearStoredAttribution();
+    if (prefs.status !== 'pending') {
+      stripAttributionParamsFromCurrentUrl();
+    }
   }
 };
 

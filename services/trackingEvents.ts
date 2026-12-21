@@ -1,5 +1,9 @@
 import { hasAnalyticsConsent, hasMarketingConsent } from './consentManager';
-import { sanitizeClientLandingPage } from './attributionTracker';
+import {
+  buildSafeCampaignQueryString,
+  sanitizeClientLandingPage,
+  stripAttributionParamsFromCurrentUrl
+} from './attributionTracker';
 
 export interface ParsedGoogleTagIds {
   gtmId: string | null;
@@ -202,24 +206,74 @@ export const resetTrackingRuntimeForTests = (): void => {
 };
 
 /**
- * Envía una vista de página virtual a dataLayer para que Google Tag Manager
- * mida navegación interna en React Router (SPA) sin incluir PII ni query strings sensibles.
+ * Construye una `page_location` segura para GA4/GTM:
+ * - Nunca incluye PII ni query params arbitrarios.
+ * - Solo conserva los parámetros publicitarios permitidos (UTMs, gclid, gbraid, wbraid)
+ *   cuando existe consentimiento explícito de marketing.
+ */
+export const buildSafePageLocationForAnalytics = (params: {
+  pagePath: string;
+  search?: string;
+  includeMarketingAttribution: boolean;
+}): string => {
+  const cleanPath = sanitizeClientLandingPage(params.pagePath) || '/';
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+      ? window.location.origin
+      : typeof window !== 'undefined' && window.location?.hostname
+        ? `https://${window.location.hostname}`
+        : 'https://aprende.marketing';
+
+  if (!params.includeMarketingAttribution) {
+    return `${origin}${cleanPath}`;
+  }
+
+  const rawSearch =
+    typeof params.search === 'string'
+      ? params.search
+      : typeof window !== 'undefined'
+        ? window.location.search || ''
+        : '';
+  const safeCampaignQs = buildSafeCampaignQueryString(rawSearch);
+  return safeCampaignQs ? `${origin}${cleanPath}?${safeCampaignQs}` : `${origin}${cleanPath}`;
+};
+
+/**
+ * Envía una vista de página virtual a dataLayer para que Google Tag Manager (GA4)
+ * mida la visita inicial y la navegación interna en React Router (SPA):
+ * - Requiere consentimiento de analítica (`analytics: true`).
+ * - Nunca incluye PII.
+ * - Solo incluye parámetros de campaña en `page_location` si también existe consentimiento de marketing.
  */
 export const pushVirtualPageView = (params: {
   pagePath: string;
-}): void => {
-  if (typeof window === 'undefined') return;
-  if (!hasMarketingConsent()) return;
-  if (!runtimeConfig.gtmId) return;
+}): boolean => {
+  if (typeof window === 'undefined') return false;
+  const analyticsAllowed = hasAnalyticsConsent();
+  if (!analyticsAllowed) return false;
+  if (!runtimeConfig.gtmId) return false;
+
+  const marketingAllowed = hasMarketingConsent();
+  if (!marketingAllowed) {
+    stripAttributionParamsFromCurrentUrl();
+  }
 
   const cleanPath = sanitizeClientLandingPage(params.pagePath) || '/';
+  const safePageLocation = buildSafePageLocationForAnalytics({
+    pagePath: cleanPath,
+    includeMarketingAttribution: marketingAllowed
+  });
   const w = window as any;
   w.dataLayer = w.dataLayer || [];
   w.dataLayer.push({
     event: 'virtual_page_view',
     page_path: cleanPath,
-    page_title: typeof document !== 'undefined' ? document.title : ''
+    page_location: safePageLocation,
+    page_title: typeof document !== 'undefined' ? document.title : '',
+    analytics_consent: true,
+    marketing_consent: marketingAllowed
   });
+  return true;
 };
 
 /**
@@ -227,15 +281,15 @@ export const pushVirtualPageView = (params: {
  * - Solo se ejecuta si existe un `userId` confirmado por el backend (`POST /api/auth/register`).
  * - Idempotente por cuenta: un mismo registro jamás se emite dos veces en la sesión.
  * - Usa `conversionId` único, estable y opaco (`am_reg_<16-hex>`), sin PII (sin email, nombre, teléfono ni ID crudo).
- * - Evita duplicaciones entre GTM (`dataLayer`), GA4 directo (`gtag`) y Google Ads:
- *   1. Si GTM (`gtmId`) está activo con consentimiento de marketing: emite UN único evento `sign_up` en `dataLayer`
- *      con `transaction_id` (para deduplicación en Google Ads desde GTM) y `event_id` (referencia opaca).
- *      NO llama a `gtag('event', 'sign_up')` genérico para evitar doble conteo en GA4.
+ * - Respeta independientemente analítica y marketing:
+ *   1. Si GTM (`gtmId`) está activo y existe consentimiento de analítica o marketing: emite UN único evento `sign_up`
+ *      en `dataLayer` con `transaction_id`, `event_id`, `analytics_consent` y `marketing_consent`.
+ *      Cuando `marketing` es `false` (solo analítica), omite cualquier landing de atribución publicitaria y envía
+ *      únicamente la ruta actual saneada; además Google Consent Mode v2 mantiene `ad_* = denied` y `ads_data_redaction = true`.
  *   2. Si GA4 directo (`googleAnalyticsId`) está configurado por separado con consentimiento de analítica:
  *      envía `gtag('event', 'sign_up', { send_to: directGaId, ... })` dirigido exclusivamente a ese ID GA4.
- *   3. Si hay etiqueta directa de conversión Google Ads (`AW-.../...`) SIN GTM activo (o configurada explícitamente):
- *      envía `gtag('event', 'conversion', { send_to, transaction_id: conversionId })` solo si no se delegó ya a GTM,
- *      o con el mismo `transaction_id` opaco para deduplicación de Google Ads.
+ *   3. Si hay etiqueta directa de conversión Google Ads (`AW-.../...`) SIN GTM activo:
+ *      requiere consentimiento de marketing y envía `gtag('event', 'conversion', { send_to, transaction_id: conversionId })`.
  *   4. Si Meta Pixel está activo con consentimiento de marketing: envía `CompleteRegistration` con `{ eventID: conversionId }`.
  */
 export const trackUserRegistration = (params: {
@@ -267,19 +321,23 @@ export const trackUserRegistration = (params: {
     typeof params.method === 'string' && /^[a-z0-9_-]{1,32}$/i.test(params.method.trim())
       ? params.method.trim().toLowerCase()
       : 'email';
+  const currentSanitizedPath = sanitizeClientLandingPage(window.location.pathname) || '/';
   const landingPage = sanitizeClientLandingPage(params.landingPage || window.location.pathname) || '/';
+  const gtmLandingPage = marketingAllowed ? landingPage : currentSanitizedPath;
 
   const dispatchedTo: TrackRegistrationResult['dispatchedTo'] = [];
 
-  // 1. Google Tag Manager (orquestador principal de GA4 y Google Ads cuando está configurado)
-  if (marketingAllowed && runtimeConfig.gtmId) {
+  // 1. Google Tag Manager (orquestador de GA4 y Google Ads cuando está configurado y al menos una categoría está autorizada)
+  if ((analyticsAllowed || marketingAllowed) && runtimeConfig.gtmId) {
     w.dataLayer = w.dataLayer || [];
     w.dataLayer.push({
       event: 'sign_up',
       method,
-      landing_page: landingPage,
+      landing_page: gtmLandingPage,
       transaction_id: conversionId,
-      event_id: conversionId
+      event_id: conversionId,
+      analytics_consent: analyticsAllowed,
+      marketing_consent: marketingAllowed
     });
     dispatchedTo.push('gtm_datalayer');
   }

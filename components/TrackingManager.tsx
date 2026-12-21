@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import {
   ConsentPreferences,
@@ -7,7 +7,13 @@ import {
   initGoogleConsentModeDefault,
   subscribeConsentChange
 } from '../services/consentManager';
-import { captureCurrentVisit, sanitizeClientLandingPage } from '../services/attributionTracker';
+import {
+  captureCurrentVisit,
+  hasAttributionParamsInSearch,
+  sanitizeClientLandingPage,
+  stripAttributionParamsFromCurrentUrl,
+  stripAttributionParamsFromSearch
+} from '../services/attributionTracker';
 import {
   extractFacebookPixelId,
   extractGoogleAdsConversionTarget,
@@ -85,6 +91,7 @@ const ensureGtmContainerLoaded = (gtmId: string) => {
 
 export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
   const location = useLocation();
+  const navigate = useNavigate();
   const initializedGa = useRef<string | null>(null);
   const initializedGtm = useRef<string | null>(null);
   const initializedAds = useRef<string | null>(null);
@@ -100,7 +107,11 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
 
   currentPathnameRef.current = location.pathname;
 
-  // 1. Inicializar Google Consent Mode v2 básico con valor por defecto 'denied' antes de cargar cualquier tag
+  const analyticsAllowed = consent.status === 'granted' && consent.analytics;
+  const marketingAllowed = consent.status === 'granted' && consent.marketing;
+  const anyConsentAllowed = analyticsAllowed || marketingAllowed;
+
+  // 1. Inicializar Google Consent Mode v2 básico con el estado real de cada categoría antes de cargar cualquier tag
   useEffect(() => {
     initGoogleConsentModeDefault();
     return subscribeConsentChange((nextConsent) => {
@@ -108,23 +119,38 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
     });
   }, []);
 
-  // 2. Captura de parámetros de adquisición en cada cambio de ruta (solo persiste si hay consentimiento de marketing)
+  // 2. Captura de parámetros de adquisición en cada cambio de ruta (solo persiste si hay consentimiento de marketing).
+  //    Si el usuario rechazó explícitamente marketing (p. ej. solo analítica o rechazo total), elimina UTMs y click IDs
+  //    tanto de window.location como de React Router (sin afectar rutas ni duplicar virtual_page_view).
   useEffect(() => {
     captureCurrentVisit({
       pathname: location.pathname,
       search: location.search
     });
-  }, [location.pathname, location.search]);
 
-  const analyticsAllowed = consent.status === 'granted' && consent.analytics;
-  const marketingAllowed = consent.status === 'granted' && consent.marketing;
+    if (consent.status !== 'pending' && !marketingAllowed) {
+      stripAttributionParamsFromCurrentUrl();
+      if (hasAttributionParamsInSearch(location.search)) {
+        const cleanedSearch = stripAttributionParamsFromSearch(location.search);
+        navigate(
+          {
+            pathname: location.pathname,
+            search: cleanedSearch,
+            hash: location.hash
+          },
+          { replace: true }
+        );
+      }
+    }
+  }, [location.pathname, location.search, location.hash, consent.status, marketingAllowed, navigate]);
 
-  // 3. Carga condicionada y diferenciada de GA4 directo, GTM, Google Ads y Meta Pixel
-  //    Nunca carga etiquetas antes del consentimiento correspondiente y descarta respuestas asíncronas obsoletas.
+  // 3. Carga condicionada y diferenciada de GA4 directo, GTM, Google Ads y Meta Pixel.
+  //    GTM se carga cuando al menos una categoría (analítica o marketing) está autorizada,
+  //    siempre después de aplicar Google Consent Mode v2 (default/update + ads_data_redaction).
   useEffect(() => {
     const requestSeq = ++initRequestSeqRef.current;
 
-    if (!analyticsAllowed && !marketingAllowed) {
+    if (!anyConsentAllowed) {
       return;
     }
 
@@ -164,9 +190,12 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
           window.gtag?.('config', gaId, { page_path: activePath });
         }
 
-        // 3B. Google Tag Manager (GTM-XXXXXXX) — requiere consentimiento publicitario/marketing
-        //     para garantizar que ninguna etiqueta publicitaria dentro de GTM cargue antes del consentimiento.
-        if (marketingAllowed && gtmId) {
+        // 3B. Google Tag Manager (GTM-XXXXXXX) — requiere analítica O marketing autorizado.
+        //     Sin consentimiento de marketing, purga parámetros de campaña de la URL antes de cargar gtm.js.
+        if (anyConsentAllowed && gtmId) {
+          if (!marketingAllowed) {
+            stripAttributionParamsFromCurrentUrl();
+          }
           if (initializedGtm.current !== gtmId) {
             initializedGtm.current = gtmId;
             ensureGtmContainerLoaded(gtmId);
@@ -234,7 +263,7 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
     return () => {
       cancelled = true;
     };
-  }, [analyticsAllowed, marketingAllowed]);
+  }, [analyticsAllowed, marketingAllowed, anyConsentAllowed]);
 
   // 4. Si el usuario revoca consentimiento tras haber cargado etiquetas, silenciar de inmediato GA4 y Meta Pixel
   useEffect(() => {
@@ -247,9 +276,9 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
     }
   }, [analyticsAllowed, marketingAllowed]);
 
-  // 5A. Emisión deduplicada de virtual_page_view en GTM (primera visita tras inicialización + navegación SPA efectiva)
+  // 5A. Emisión deduplicada de virtual_page_view en GTM (requiere consentimiento de analítica y GTM listo)
   useEffect(() => {
-    if (!marketingAllowed || !readyGtmId) {
+    if (!analyticsAllowed || !readyGtmId) {
       lastEmittedGtmPath.current = null;
       return;
     }
@@ -261,7 +290,7 @@ export const TrackingManager: React.FC<TrackingManagerProps> = ({ user }) => {
 
     lastEmittedGtmPath.current = normalizedPath;
     pushVirtualPageView({ pagePath: normalizedPath });
-  }, [location.pathname, marketingAllowed, readyGtmId]);
+  }, [location.pathname, analyticsAllowed, readyGtmId]);
 
   // 5B. Seguimiento de navegación SPA en GA4 directo y Meta Pixel solo con consentimiento y sin duplicados por ruta
   useEffect(() => {

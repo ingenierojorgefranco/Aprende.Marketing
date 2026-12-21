@@ -403,25 +403,45 @@ test('7. Modo GA4 directo (sin GTM) dispara gtag dirigido con send_to y sin dupl
   assert.equal(gtmObjEvents.length, 0);
 });
 
-test('8. Navegación SPA (virtual_page_view) respeta consentimiento de marketing y limpia la ruta', () => {
-  const env = setupBrowserEnv('/empieza/desde-cero', '');
-  setRuntimeTrackingConfig({ gtmId: 'GTM-5C89RMLR' });
+test('8. Navegación SPA (virtual_page_view) respeta analítica vs marketing de forma independiente y protege contra PII', () => {
+  const env = setupBrowserEnv(
+    '/empieza/desde-cero',
+    '?utm_source=google&utm_medium=cpc&gclid=XYZ123&email=test@demo.com'
+  );
+  setRuntimeTrackingConfig({ gtmId: 'GTM-MZZSM3JP' });
 
-  // Sin consentimiento -> no dispara
-  pushVirtualPageView({ pagePath: '/register?email=test@demo.com' });
+  // 1) Sin consentimiento -> no dispara
+  pushVirtualPageView({ pagePath: '/empieza/desde-cero?email=test@demo.com' });
   assert.equal(env.dataLayer.filter((e) => e?.event === 'virtual_page_view').length, 0);
 
-  // Solo analítica sin marketing -> no dispara evento de contenedor publicitario GTM
+  // 2) Solo publicidad (analytics=false, marketing=true) -> NO dispara virtual_page_view (es evento de analítica)
+  saveConsentPreferences({ analytics: false, marketing: true });
+  pushVirtualPageView({ pagePath: '/empieza/desde-cero' });
+  assert.equal(env.dataLayer.filter((e) => e?.event === 'virtual_page_view').length, 0);
+
+  // 3) Solo analítica (analytics=true, marketing=false) -> SÍ dispara, pero SIN UTMs ni gclid en page_location
   saveConsentPreferences({ analytics: true, marketing: false });
-  pushVirtualPageView({ pagePath: '/register?email=test@demo.com' });
-  assert.equal(env.dataLayer.filter((e) => e?.event === 'virtual_page_view').length, 0);
-
-  // Con marketing concedido -> dispara virtual_page_view limpio sin query ni PII
-  saveConsentPreferences({ analytics: true, marketing: true });
-  pushVirtualPageView({ pagePath: '/register?email=test@demo.com&gclid=XYZ' });
-  const vpv = env.dataLayer.filter((e) => e?.event === 'virtual_page_view');
+  pushVirtualPageView({ pagePath: '/empieza/desde-cero?email=test@demo.com&gclid=XYZ123' });
+  let vpv = env.dataLayer.filter((e) => e?.event === 'virtual_page_view');
   assert.equal(vpv.length, 1);
-  assert.equal(vpv[0].page_path, '/register');
+  assert.equal(vpv[0].page_path, '/empieza/desde-cero');
+  assert.equal(vpv[0].page_location, 'https://aprende.marketing/empieza/desde-cero');
+  assert.equal(vpv[0].analytics_consent, true);
+  assert.equal(vpv[0].marketing_consent, false);
+
+  // 4) Analítica + Publicidad -> dispara conservando únicamente UTMs/gclid permitidos y jamás PII
+  saveConsentPreferences({ analytics: true, marketing: true });
+  pushVirtualPageView({ pagePath: '/empieza/desde-cero?email=test@demo.com&gclid=XYZ123' });
+  vpv = env.dataLayer.filter((e) => e?.event === 'virtual_page_view');
+  assert.equal(vpv.length, 2);
+  assert.equal(vpv[1].page_path, '/empieza/desde-cero');
+  assert.equal(
+    vpv[1].page_location,
+    'https://aprende.marketing/empieza/desde-cero?utm_source=google&utm_medium=cpc&gclid=XYZ123'
+  );
+  assert.equal(vpv[1].page_location.includes('email'), false);
+  assert.equal(vpv[1].analytics_consent, true);
+  assert.equal(vpv[1].marketing_consent, true);
 });
 
 test('9. Configuración de GTM-5C89RMLR y separación estricta GA4 vs GTM en backend/trackingConfigUtils.js', () => {

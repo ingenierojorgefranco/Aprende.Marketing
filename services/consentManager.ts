@@ -124,6 +124,8 @@ export const initGoogleConsentModeDefault = (): void => {
     security_storage: 'granted',
     wait_for_update: 500
   });
+  w.gtag('set', 'ads_data_redaction', !adGranted);
+  w.gtag('set', 'url_passthrough', false);
 
   w.__amConsentModeInitialized = true;
 };
@@ -137,12 +139,30 @@ export const syncExternalConsentSignals = (prefs: ConsentPreferences): void => {
   const adGranted = prefs.status === 'granted' && prefs.marketing;
   const analyticsGranted = prefs.status === 'granted' && prefs.analytics;
 
-  if (typeof w.gtag === 'function') {
-    w.gtag('consent', 'update', {
-      ad_storage: adGranted ? 'granted' : 'denied',
-      ad_user_data: adGranted ? 'granted' : 'denied',
-      ad_personalization: adGranted ? 'granted' : 'denied',
-      analytics_storage: analyticsGranted ? 'granted' : 'denied'
+  w.dataLayer = w.dataLayer || [];
+  if (typeof w.gtag !== 'function') {
+    w.gtag = function () {
+      w.dataLayer.push(arguments);
+    };
+  }
+
+  w.gtag('consent', 'update', {
+    ad_storage: adGranted ? 'granted' : 'denied',
+    ad_user_data: adGranted ? 'granted' : 'denied',
+    ad_personalization: adGranted ? 'granted' : 'denied',
+    analytics_storage: analyticsGranted ? 'granted' : 'denied'
+  });
+  w.gtag('set', 'ads_data_redaction', !adGranted);
+  w.gtag('set', 'url_passthrough', false);
+
+  // Si GTM ya estaba cargado (Initialization - All Pages ya ocurrió) y el usuario autoriza
+  // una categoría adicional posteriormente, emitir un evento de actualización de consentimiento
+  // para que las etiquetas base bloqueadas puedan inicializarse una sola vez tras el consent update.
+  if (w.__amGtmStartPushed && (analyticsGranted || adGranted)) {
+    w.dataLayer.push({
+      event: 'consent_state_updated',
+      analytics_consent: analyticsGranted,
+      marketing_consent: adGranted
     });
   }
 

@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, Check, Lock } from 'lucide-react';
+import {
+  getConsentPreferences,
+  openConsentPreferencesModal,
+  subscribeConsentChange
+} from '../../../services/consentManager';
+import { stripAttributionParamsFromSearch } from '../../../services/attributionTracker';
 
 export interface EmpiezaNavLink {
   label: string;
@@ -58,7 +64,14 @@ export const EmpiezaLayout: React.FC<EmpiezaLayoutProps> = ({
   children,
 }) => {
   const location = useLocation();
-  const preservedSearch = location.search || '';
+  const [consentPrefs, setConsentPrefs] = useState(() => getConsentPreferences());
+  useEffect(() => subscribeConsentChange(setConsentPrefs), []);
+
+  const rawSearch = location.search || '';
+  const preservedSearch =
+    consentPrefs.status !== 'pending' && !consentPrefs.marketing
+      ? stripAttributionParamsFromSearch(rawSearch)
+      : rawSearch;
   const resolvedCtaHref =
     ctaHref.startsWith('/') && !ctaHref.includes('?') ? `${ctaHref}${preservedSearch}` : ctaHref;
   const resolvedLoginHref = `/login${preservedSearch}`;
@@ -231,6 +244,16 @@ export const EmpiezaLayout: React.FC<EmpiezaLayoutProps> = ({
                 >
                   Contacto
                 </Link>
+                <span aria-hidden="true" className="text-neutral-600">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openConsentPreferencesModal()}
+                  className="cursor-pointer whitespace-nowrap transition-colors duration-150 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A1F] rounded"
+                >
+                  Preferencias de cookies
+                </button>
               </nav>
             </div>
 
