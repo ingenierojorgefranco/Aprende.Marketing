@@ -508,6 +508,9 @@ export interface User {
   niche?: string;
   urgency_level?: string;
   systemio_registrado?: boolean | number;
+  hasProPlan?: boolean;
+  hasOpaqueDreamhostLink?: boolean;
+  commercialRowStatus?: 'pro' | 'opaque_link' | 'normal';
 }
 
 // NEW: System Log Type

@@ -35,6 +35,24 @@ const matchPlanSlugs = (a?: string, b?: string) => {
     return normalizePlanSlugHelper(a) === normalizePlanSlugHelper(b);
 };
 
+type UserCommercialRowStatus = 'pro' | 'opaque_link' | 'normal';
+
+const getUserRowStatus = (user: User): UserCommercialRowStatus => {
+    if (
+        user.commercialRowStatus === 'pro' ||
+        user.commercialRowStatus === 'opaque_link' ||
+        user.commercialRowStatus === 'normal'
+    ) {
+        return user.commercialRowStatus;
+    }
+    const isPro = user.hasProPlan !== undefined
+        ? Boolean(user.hasProPlan)
+        : normalizePlanSlugHelper(user.planSlug || user.planLimits?.planName) === 'pro';
+    if (isPro) return 'pro';
+    if (user.hasOpaqueDreamhostLink) return 'opaque_link';
+    return 'normal';
+};
+
 const formatUserDate = (dateVal?: string | Date, includeTime = false) => {
     if (!dateVal) return null;
     const date = new Date(dateVal);
@@ -68,6 +86,7 @@ export const AdminPanel: React.FC = () => {
         }
     }, [tabParam]);
     const [users, setUsers] = useState<User[]>([]);
+    const [userRowStatusFilter, setUserRowStatusFilter] = useState<'all' | UserCommercialRowStatus>('all');
     const [tickets, setTickets] = useState<SupportTicket[]>([]);
     const [plans, setPlans] = useState<Plan[]>([]);
     const [loading, setLoading] = useState(true);
@@ -487,11 +506,21 @@ export const AdminPanel: React.FC = () => {
             } as any); 
 
             // Refresh list
-            setUsers(prev => prev.map(u => u.id === editingUser.id ? { 
-                ...editingUser, 
-                planLimits: planLimitsWithCustomFlag,
-                maxHooks: updatedMaxHooks
-            } : u));
+            const updatedHasProPlan = normalizePlanSlugHelper(
+                (planLimitsWithCustomFlag as any)?.planSlug || planLimitsWithCustomFlag.planName
+            ) === 'pro';
+            setUsers(prev => prev.map(u => {
+                if (u.id !== editingUser.id) return u;
+                const hasOpaque = Boolean(u.hasOpaqueDreamhostLink);
+                return {
+                    ...editingUser,
+                    planLimits: planLimitsWithCustomFlag,
+                    maxHooks: updatedMaxHooks,
+                    hasProPlan: updatedHasProPlan,
+                    hasOpaqueDreamhostLink: hasOpaque,
+                    commercialRowStatus: updatedHasProPlan ? 'pro' : hasOpaque ? 'opaque_link' : 'normal'
+                };
+            }));
             
             closeEditModal();
         } catch (error) {
@@ -970,68 +999,166 @@ export const AdminPanel: React.FC = () => {
                                 Sincronizar Pendientes a Systeme.io
                             </button>
                         </div>
-                        <table className="w-full text-left">
-                            <thead className="bg-gray-800 text-gray-400 text-xs uppercase tracking-wider">
-                                <tr>
-                                    <th className="p-4">Usuario</th>
-                                    <th className="p-4">WhatsApp</th>
-                                    <th className="p-4">Rol</th>
-                                    <th className="p-4">Registro / Último Acceso</th>
-                                    <th className="p-4">Plan Actual</th>
-                                    <th className="p-4">Límites (Proy / Landings)</th>
-                                    <th className="p-4 text-center">Systeme.io (`systemio_registrado`)</th>
-                                    <th className="p-4 text-right">Acciones</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-gray-800 text-sm">
-                                {users.map(user => {
-                                    const waDigits = (user.phone || '').replace(/\D/g, '');
-                                    return (
-                                    <tr key={user.id} className="hover:bg-gray-800/50 transition">
-                                        <td className="p-4">
-                                            <div className="font-bold text-white">{user.name}</div>
-                                            <div className="text-gray-500">{user.email}</div>
-                                        </td>
-                                        <td className="p-4 whitespace-nowrap">
-                                            {waDigits ? (
-                                                <div className="flex items-center gap-2">
-                                                    <span className="text-gray-200 font-mono text-xs">{user.phone}</span>
-                                                    <a
-                                                        href={`https://wa.me/${waDigits}`}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 text-[11px] font-bold transition"
-                                                        title={`Abrir WhatsApp con ${user.name}`}
+
+                        {(() => {
+                            const statusCounts = users.reduce(
+                                (acc, u) => {
+                                    const st = getUserRowStatus(u);
+                                    acc[st] += 1;
+                                    return acc;
+                                },
+                                { pro: 0, opaque_link: 0, normal: 0 }
+                            );
+                            const filterOptions: Array<{
+                                id: 'all' | UserCommercialRowStatus;
+                                label: string;
+                                count: number;
+                                dotClass?: string;
+                                activeClass: string;
+                                inactiveClass: string;
+                            }> = [
+                                {
+                                    id: 'all',
+                                    label: 'Todos',
+                                    count: users.length,
+                                    activeClass: 'bg-gray-700 text-white border-gray-500',
+                                    inactiveClass: 'bg-gray-900/80 text-gray-300 border-gray-800 hover:border-gray-700'
+                                },
+                                {
+                                    id: 'pro',
+                                    label: 'Plan PRO',
+                                    count: statusCounts.pro,
+                                    dotClass: 'bg-emerald-400',
+                                    activeClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/70',
+                                    inactiveClass: 'bg-emerald-500/[0.06] text-emerald-300/90 border-emerald-500/25 hover:bg-emerald-500/[0.12]'
+                                },
+                                {
+                                    id: 'opaque_link',
+                                    label: 'Enlace opaco',
+                                    count: statusCounts.opaque_link,
+                                    dotClass: 'bg-amber-400',
+                                    activeClass: 'bg-amber-500/20 text-amber-200 border-amber-400/70',
+                                    inactiveClass: 'bg-amber-500/[0.06] text-amber-300/90 border-amber-500/25 hover:bg-amber-500/[0.12]'
+                                },
+                                {
+                                    id: 'normal',
+                                    label: 'Normales',
+                                    count: statusCounts.normal,
+                                    dotClass: 'bg-gray-500',
+                                    activeClass: 'bg-gray-700 text-gray-100 border-gray-500',
+                                    inactiveClass: 'bg-gray-900/80 text-gray-400 border-gray-800 hover:border-gray-700'
+                                }
+                            ];
+                            const filteredUsers = userRowStatusFilter === 'all'
+                                ? users
+                                : users.filter(u => getUserRowStatus(u) === userRowStatusFilter);
+
+                            return (
+                                <>
+                                    <div className="px-4 py-3 border-b border-gray-800 bg-gray-950/50 flex flex-wrap items-center justify-between gap-3">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            {filterOptions.map(opt => {
+                                                const isActive = userRowStatusFilter === opt.id;
+                                                return (
+                                                    <button
+                                                        key={opt.id}
+                                                        type="button"
+                                                        onClick={() => setUserRowStatusFilter(opt.id)}
+                                                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition ${
+                                                            isActive ? opt.activeClass : opt.inactiveClass
+                                                        }`}
                                                     >
-                                                        <MessageCircle className="w-3.5 h-3.5" />
-                                                        <span>Chat</span>
-                                                    </a>
-                                                </div>
-                                            ) : (
-                                                <span className="text-xs text-gray-600 italic">Sin registrar</span>
-                                            )}
-                                        </td>
-                                        <td className="p-4">
-                                            <span className={`px-2 py-1 rounded text-xs font-bold ${user.role === 'admin' ? 'bg-red-900/30 text-red-400 border border-red-900' : 'bg-blue-900/30 text-blue-400 border border-blue-900'}`}>
-                                                {user.role?.toUpperCase()}
-                                            </span>
-                                        </td>
-                                        <td className="p-4 text-xs whitespace-nowrap">
-                                            <div className="text-gray-300 font-medium flex items-center gap-1.5" title="Fecha de Registro">
-                                                <Calendar className="w-3.5 h-3.5 text-gray-400" />
-                                                <span>{formatUserDate(user.createdAt || user.created_at) || 'N/A'}</span>
-                                            </div>
-                                            <div className="text-gray-400 text-[11px] flex items-center gap-1.5 mt-1" title="Último Acceso">
-                                                <Clock className="w-3 h-3 text-emerald-400" />
-                                                <span>{formatUserDate(user.lastLoginAt || user.last_login_at, true) || <span className="text-gray-600 font-normal">Nunca</span>}</span>
-                                            </div>
-                                        </td>
-                                        <td className="p-4">
-                                            <span className="text-gray-300 capitalize">{user.planLimits?.planName || 'N/A'}</span>
-                                        </td>
-                                        <td className="p-4 text-gray-400">
-                                            {user.planLimits?.maxProjects} / {user.planLimits?.maxLandings}
-                                        </td>
+                                                        {opt.dotClass && (
+                                                            <span className={`w-2 h-2 rounded-full ${opt.dotClass}`} />
+                                                        )}
+                                                        <span>{opt.label}</span>
+                                                        <span className="font-mono text-[11px] opacity-80">({opt.count})</span>
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                        <span className="text-[11px] text-gray-500">
+                                            Prioridad visual: Plan PRO prevalece sobre enlace opaco
+                                        </span>
+                                    </div>
+
+                                    <table className="w-full text-left">
+                                        <thead className="bg-gray-800 text-gray-400 text-xs uppercase tracking-wider">
+                                            <tr>
+                                                <th className="p-4">Usuario</th>
+                                                <th className="p-4">WhatsApp</th>
+                                                <th className="p-4">Rol</th>
+                                                <th className="p-4">Registro / Último Acceso</th>
+                                                <th className="p-4">Plan Actual</th>
+                                                <th className="p-4">Límites (Proy / Landings)</th>
+                                                <th className="p-4 text-center">Systeme.io (`systemio_registrado`)</th>
+                                                <th className="p-4 text-right">Acciones</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-gray-800 text-sm">
+                                            {filteredUsers.length === 0 ? (
+                                                <tr>
+                                                    <td colSpan={8} className="p-8 text-center text-gray-400 text-sm">
+                                                        No hay usuarios en esta categoría.
+                                                    </td>
+                                                </tr>
+                                            ) : filteredUsers.map(user => {
+                                                const waDigits = (user.phone || '').replace(/\D/g, '');
+                                                const rowStatus = getUserRowStatus(user);
+                                                const rowHighlightClass =
+                                                    rowStatus === 'pro'
+                                                        ? 'bg-emerald-500/[0.12] hover:bg-emerald-500/[0.18] border-l-4 border-l-emerald-400'
+                                                        : rowStatus === 'opaque_link'
+                                                            ? 'bg-amber-500/[0.12] hover:bg-amber-500/[0.18] border-l-4 border-l-amber-400'
+                                                            : 'hover:bg-gray-800/50 border-l-4 border-l-transparent';
+                                                return (
+                                                <tr key={user.id} className={`${rowHighlightClass} transition`}>
+                                                    <td className="p-4">
+                                                        <div className="font-bold text-white">{user.name}</div>
+                                                        <div className={rowStatus === 'normal' ? 'text-gray-500' : 'text-gray-300/80'}>{user.email}</div>
+                                                    </td>
+                                                    <td className="p-4 whitespace-nowrap">
+                                                        {waDigits ? (
+                                                            <div className="flex items-center gap-2">
+                                                                <span className="text-gray-200 font-mono text-xs">{user.phone}</span>
+                                                                <a
+                                                                    href={`https://wa.me/${waDigits}`}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 text-[11px] font-bold transition"
+                                                                    title={`Abrir WhatsApp con ${user.name}`}
+                                                                >
+                                                                    <MessageCircle className="w-3.5 h-3.5" />
+                                                                    <span>Chat</span>
+                                                                </a>
+                                                            </div>
+                                                        ) : (
+                                                            <span className="text-xs text-gray-500 italic">Sin registrar</span>
+                                                        )}
+                                                    </td>
+                                                    <td className="p-4">
+                                                        <span className={`px-2 py-1 rounded text-xs font-bold ${user.role === 'admin' ? 'bg-red-900/30 text-red-400 border border-red-900' : 'bg-blue-900/30 text-blue-400 border border-blue-900'}`}>
+                                                            {user.role?.toUpperCase()}
+                                                        </span>
+                                                    </td>
+                                                    <td className="p-4 text-xs whitespace-nowrap">
+                                                        <div className="text-gray-300 font-medium flex items-center gap-1.5" title="Fecha de Registro">
+                                                            <Calendar className="w-3.5 h-3.5 text-gray-400" />
+                                                            <span>{formatUserDate(user.createdAt || user.created_at) || 'N/A'}</span>
+                                                        </div>
+                                                        <div className="text-gray-400 text-[11px] flex items-center gap-1.5 mt-1" title="Último Acceso">
+                                                            <Clock className="w-3 h-3 text-emerald-400" />
+                                                            <span>{formatUserDate(user.lastLoginAt || user.last_login_at, true) || <span className="text-gray-500 font-normal">Nunca</span>}</span>
+                                                        </div>
+                                                    </td>
+                                                    <td className="p-4">
+                                                        <span className={`capitalize ${rowStatus === 'pro' ? 'text-emerald-300 font-semibold' : 'text-gray-300'}`}>
+                                                            {user.planLimits?.planName || 'N/A'}
+                                                        </span>
+                                                    </td>
+                                                    <td className="p-4 text-gray-300/90">
+                                                        {user.planLimits?.maxProjects} / {user.planLimits?.maxLandings}
+                                                    </td>
                                         <td className="p-4 text-center">
                                             {user.systemio_registrado ? (
                                                 <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-950/60 text-emerald-400 border border-emerald-800/50 inline-flex items-center gap-1.5">
@@ -1077,6 +1204,9 @@ export const AdminPanel: React.FC = () => {
                                 })}
                             </tbody>
                         </table>
+                                </>
+                            );
+                        })()}
                     </div>
                 </>
             ) : (
@@ -1606,7 +1736,28 @@ export const AdminPanel: React.FC = () => {
                                         loading={loadingTracking}
                                         error={trackingError}
                                         onRefresh={() => loadCommercialTracking(editingUser.id)}
-                                        onTrackingUpdated={(next) => setUserCommercialTracking(next)}
+                                        onTrackingUpdated={(next) => {
+                                            setUserCommercialTracking(next);
+                                            const hasOpaque = Boolean(
+                                                next?.profile?.referralCode ||
+                                                (next?.profile?.previousReferralCodes && next.profile.previousReferralCodes.length > 0)
+                                            );
+                                            const isProFromTracking = next?.proContext?.isActivePro;
+                                            setUsers(prev => prev.map(u => {
+                                                if (u.id !== editingUser.id) return u;
+                                                const hasPro = isProFromTracking !== undefined
+                                                    ? Boolean(isProFromTracking)
+                                                    : (u.hasProPlan !== undefined
+                                                        ? Boolean(u.hasProPlan)
+                                                        : normalizePlanSlugHelper(u.planSlug || u.planLimits?.planName) === 'pro');
+                                                return {
+                                                    ...u,
+                                                    hasProPlan: hasPro,
+                                                    hasOpaqueDreamhostLink: hasOpaque,
+                                                    commercialRowStatus: hasPro ? 'pro' : hasOpaque ? 'opaque_link' : 'normal'
+                                                };
+                                            }));
+                                        }}
                                     />
                                 </div>
                             )}

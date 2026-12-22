@@ -27,6 +27,7 @@ import {
     extractGoogleAdsConversionLabel,
     validateAndNormalizeTrackingPayload
 } from '../trackingConfigUtils.js';
+import { resolveAdminUserCommercialRowStatus } from '../adminUserRowStatus.js';
 
 const router = express.Router();
 
@@ -43,23 +44,91 @@ router.use('/', courseAdminRouter);
 //  GESTIÓN DE USUARIOS
 // ======================================================
 
+const safeOptionalAdminQuery = async (sql) => {
+    try {
+        const [rows] = await pool.query(sql);
+        return Array.isArray(rows) ? rows : [];
+    } catch (err) {
+        if (err?.code === 'ER_NO_SUCH_TABLE' || err?.code === 'ER_BAD_FIELD_ERROR') {
+            return [];
+        }
+        throw err;
+    }
+};
+
 router.get('/users', async (req, res) => {
     try {
-        const [users] = await pool.query(
-            `SELECT id, name, email, phone, role, is_active, plan_limits, systemio_registrado, created_at, last_login_at, avatar_url, birth_date, custom_redirect_url, max_hooks,
-                    survey_json, main_goal, experience_level, budget_range, main_obstacle, niche, urgency_level, createdsurvey_at, updatedsurvey_at 
-             FROM users ORDER BY created_at DESC`
-        );
-        const safeUsers = users.map(u => ({
-            ...u,
-            systemio_registrado: u.systemio_registrado === 1 || u.systemio_registrado === true,
-            planLimits: typeof u.plan_limits === 'string' ? JSON.parse(u.plan_limits) : (u.plan_limits || DEFAULT_LIMITS),
-            customRedirectUrl: u.custom_redirect_url,
-            maxHooks: u.max_hooks,
-            survey_json: typeof u.survey_json === 'string' ? JSON.parse(u.survey_json) : u.survey_json,
-            createdAt: u.created_at,
-            lastLoginAt: u.last_login_at
-        }));
+        const [usersResult, subscriptionRows, profileReferralRows, historyReferralRows] = await Promise.all([
+            pool.query(
+                `SELECT id, name, email, phone, role, is_active, subscription_status, plan_limits, systemio_registrado, created_at, last_login_at, avatar_url, birth_date, custom_redirect_url, max_hooks,
+                        survey_json, main_goal, experience_level, budget_range, main_obstacle, niche, urgency_level, createdsurvey_at, updatedsurvey_at 
+                 FROM users ORDER BY created_at DESC`
+            ),
+            safeOptionalAdminQuery(
+                `SELECT us.user_id, us.status, us.start_date, us.expires_at, p.slug AS plan_slug, p.name AS plan_name
+                 FROM user_subscriptions us
+                 LEFT JOIN plans p ON us.plan_id = p.id`
+            ),
+            safeOptionalAdminQuery(
+                `SELECT user_id
+                 FROM user_commercial_profiles
+                 WHERE dreamhost_referral_code IS NOT NULL AND TRIM(dreamhost_referral_code) <> ''`
+            ),
+            safeOptionalAdminQuery(
+                `SELECT DISTINCT user_id
+                 FROM user_dreamhost_referral_codes
+                 WHERE referral_code IS NOT NULL AND TRIM(referral_code) <> ''`
+            )
+        ]);
+
+        const [users] = usersResult;
+        const subsByUserId = new Map();
+        for (const sub of subscriptionRows) {
+            const key = String(sub.user_id);
+            if (!subsByUserId.has(key)) subsByUserId.set(key, []);
+            subsByUserId.get(key).push(sub);
+        }
+
+        const opaqueLinkUserIds = new Set();
+        for (const row of profileReferralRows) {
+            if (row?.user_id !== null && row?.user_id !== undefined) {
+                opaqueLinkUserIds.add(String(row.user_id));
+            }
+        }
+        for (const row of historyReferralRows) {
+            if (row?.user_id !== null && row?.user_id !== undefined) {
+                opaqueLinkUserIds.add(String(row.user_id));
+            }
+        }
+
+        const now = new Date();
+        const safeUsers = users.map(u => {
+            const parsedPlanLimits = typeof u.plan_limits === 'string'
+                ? JSON.parse(u.plan_limits)
+                : (u.plan_limits || DEFAULT_LIMITS);
+            const userKey = String(u.id);
+            const rowStatus = resolveAdminUserCommercialRowStatus({
+                planLimits: parsedPlanLimits,
+                subscriptionStatus: u.subscription_status,
+                subscriptions: subsByUserId.get(userKey) || [],
+                hasOpaqueLink: opaqueLinkUserIds.has(userKey),
+                now
+            });
+
+            return {
+                ...u,
+                systemio_registrado: u.systemio_registrado === 1 || u.systemio_registrado === true,
+                planLimits: parsedPlanLimits,
+                customRedirectUrl: u.custom_redirect_url,
+                maxHooks: u.max_hooks,
+                survey_json: typeof u.survey_json === 'string' ? JSON.parse(u.survey_json) : u.survey_json,
+                createdAt: u.created_at,
+                lastLoginAt: u.last_login_at,
+                hasProPlan: rowStatus.hasProPlan,
+                hasOpaqueDreamhostLink: rowStatus.hasOpaqueDreamhostLink,
+                commercialRowStatus: rowStatus.commercialRowStatus
+            };
+        });
         res.json(safeUsers);
     } catch (e) {
         res.status(500).json({ error: e.message });
