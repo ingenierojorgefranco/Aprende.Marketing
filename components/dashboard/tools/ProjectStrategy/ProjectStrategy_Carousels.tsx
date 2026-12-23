@@ -694,10 +694,10 @@ export const ProjectStrategy_Carousels: React.FC<ProjectStrategy_CarouselsProps>
             {!overrideProjectId ? (
                 <div className="space-y-6">
                     <StepHeaderCard
-                        stepNumber={10}
+                        sectionKey="carousels"
                         totalSteps={totalSteps}
                         stageNumber={2}
-                        categoryTitle="10. Carruseles Magnéticos"
+                        categoryTitle="Carruseles Magnéticos"
                         title={<>Descarga tus <span className="text-[#FF5A1F]">Carruseles Magnéticos</span></>}
                         description="Usa carruseles visuales de Instagram y Facebook diseñados por profesionales para captar la atención de tu audiencia, educar de forma visual rápida y conseguir conversiones automáticas."
                     />
@@ -705,7 +705,7 @@ export const ProjectStrategy_Carousels: React.FC<ProjectStrategy_CarouselsProps>
                     {/* --- VIDEO TUTORIAL --- */}
                     <div className="bg-[#0f172a]/40 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-8 shadow-xl">
                         <StepVideoContainer 
-                            stepNumber={10}
+                            sectionKey="carousels"
                             videoUrl="https://www.youtube.com/embed/bTV5aFTchJ8?rel=0&controls=1&showinfo=0"
                             title="Video Tutorial Carruseles"
                         />
@@ -713,10 +713,10 @@ export const ProjectStrategy_Carousels: React.FC<ProjectStrategy_CarouselsProps>
                 </div>
             ) : (
                 <StepHeaderCard
-                    stepNumber={10}
+                    sectionKey="carousels"
                     totalSteps={totalSteps}
                     stageNumber={2}
-                    categoryTitle="10. Carruseles Magnéticos"
+                    categoryTitle="Carruseles Magnéticos"
                     title={<>Descarga tus <span className="text-[#FF5A1F]">Carruseles Magnéticos</span></>}
                     description="Usa carruseles visuales de Instagram y Facebook diseñados por profesionales para captar la atención de tu audiencia, educar de forma visual rápida y conseguir conversiones automáticas."
                 />

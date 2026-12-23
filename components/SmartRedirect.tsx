@@ -144,6 +144,13 @@ export const SmartRedirect: React.FC = () => {
                     case 'redessociales':
                         targetSection = 'socials';
                         break;
+                    case 'buffer':
+                    case 'automatizar':
+                    case 'automatizacion':
+                    case 'automatizando':
+                    case 'programar':
+                        targetSection = 'buffer';
+                        break;
                     case 'onboarding':
                     case 'bienvenida':
                     case 'introduccion':

@@ -194,10 +194,10 @@ export const ProjectStrategy_Onboarding: React.FC<ProjectStrategy_OnboardingProp
       {/* 1. Módulo de Videos Introductorios */}
       <div className="bg-[#0B1120] border border-slate-800/90 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl">
         <StepVideoContainer 
+          sectionKey="onboarding"
           posterImage="https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=1200&h=675"
           videoUrl="https://www.youtube.com/embed/vGfXD9VbfXo?rel=0&controls=1&showinfo=0"
           title="Bienvenida e Introducción al Sistema"
-          stepNumber={1}
           user={user}
           isAdmin={isAdmin}
         />

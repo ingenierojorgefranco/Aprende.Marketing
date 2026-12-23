@@ -11,6 +11,7 @@ export interface DashboardNews {
 export interface MasterStepVideo {
   id: string;
   stepNumber: number;
+  sectionKey?: string;
   type: 'Principal' | 'Complementario';
   title: string;
   subtitle?: string;

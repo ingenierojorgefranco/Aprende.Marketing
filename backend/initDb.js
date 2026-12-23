@@ -1,5 +1,9 @@
 
 import pool from './db.js';
+import {
+    backfillMasterStepVideoSectionKeys,
+    seedEmptyMasterStepSections
+} from './implementationStepsConfig.js';
 
 /**
  * Helper para añadir columnas de forma segura en MySQL (idempotente)
@@ -59,10 +63,11 @@ const initDb = async () => {
         // Desactivar checks de FK para evitar errores de orden durante creación
         await connection.query('SET FOREIGN_KEY_CHECKS = 0');
 
-        // 4. TABLA MASTER_STEP_VIDEOS (Lecciones globales por paso)
+        // 4. TABLA MASTER_STEP_VIDEOS (Lecciones globales por sección del panel)
         await connection.query(`CREATE TABLE IF NOT EXISTS master_step_videos (
             id VARCHAR(255) PRIMARY KEY,
             step_number INT NOT NULL DEFAULT 1,
+            section_key VARCHAR(64) NULL,
             type VARCHAR(50) DEFAULT 'Complementario',
             title VARCHAR(255) NOT NULL,
             subtitle TEXT,
@@ -73,13 +78,16 @@ const initDb = async () => {
             is_active TINYINT(1) DEFAULT 1,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            INDEX idx_step_number (step_number)
+            INDEX idx_step_number (step_number),
+            INDEX idx_section_key (section_key)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
+        await addColumnSafe(connection, 'master_step_videos', 'is_active TINYINT(1) DEFAULT 1');
+        await addColumnSafe(connection, 'master_step_videos', 'section_key VARCHAR(64) NULL AFTER step_number');
         try {
-            await connection.query(`ALTER TABLE master_step_videos ADD COLUMN is_active TINYINT(1) DEFAULT 1`);
+            await connection.query('ALTER TABLE master_step_videos ADD INDEX idx_section_key (section_key)');
         } catch (e) {
-            // Ignorar si la columna ya existe
+            // Ignorar si el índice ya existe
         }
 
         // 1. TABLA USERS (Principal)
@@ -1127,89 +1135,9 @@ const initDb = async () => {
 
         // --- DATOS SEMILLA PARA MASTER_STEP_VIDEOS (Pasos 1 al 12) ---
         console.log('[DB Init] 🌱 Iniciando comprobación de datos semilla para todos los pasos de la Guía de Implementación...');
-        const stepTitles = {
-            1: 'Bienvenida e introducción',
-            2: 'Tu Estrategia Digital',
-            3: 'Tu comprador ideal',
-            4: 'Tus enlaces de afiliados',
-            5: 'Leads capturados',
-            6: 'Tu página de captura',
-            7: 'Tus videos de atracción (Hooks)',
-            8: 'Estrategias de Atracción en YouTube',
-            9: 'Carruseles Magnéticos',
-            10: 'Artículos de Blog',
-            11: 'LeadMagnet de Whatsapp',
-            12: 'Email Marketing (Conversión)',
-            13: 'Email Marketing (Nutrición)',
-            14: 'Lanzamientos (Estrategia WhatsApp)'
-        };
-
-        for (let step = 1; step <= 14; step++) {
-            const [rows] = await connection.query("SELECT id FROM master_step_videos WHERE step_number = ?", [step]);
-            if (rows.length === 0) {
-                console.log(`[DB Init] 🎬 El Paso ${step} está vacío. Creando videos globales semilla...`);
-                const title = stepTitles[step] || `Paso ${step}`;
-                
-                if (step === 1) {
-                    const defaultStep1Videos = [
-                        ['v1', 1, 'Principal', 'Video Tutorial – EMPIEZA AQUÍ', '¿Cómo empezar tu primer proyecto en Aprende Marketing?', '4:06', 'https://www.youtube.com/embed/vGfXD9VbfXo?rel=0&controls=1&showinfo=0', 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=1200&h=675', 1],
-                        ['v2', 1, 'Complementario', 'Video Tutorial – Conociendo tu Producto Digital', 'Descubre las principales características de tu Producto Digital', '6:11', 'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0&controls=1&showinfo=0', 'https://images.unsplash.com/photo-1551836022-d5d88e9218df?auto=format&fit=crop&q=80&w=1200&h=675', 2],
-                        ['v3', 1, 'Complementario', 'Video Tutorial – ¿Cómo funcionará tu Ecosistema?', 'Descubre las principales características de tu Producto Digital Descubre las...', '16:30', 'https://www.youtube.com/embed/L_LUpnjgPso?rel=0&controls=1&showinfo=0', 'https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&q=80&w=1200&h=675', 3]
-                    ];
-                    for (const v of defaultStep1Videos) {
-                        await connection.query(
-                            `INSERT INTO master_step_videos (id, step_number, type, title, subtitle, duration, video_url, poster_image, position_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                            v
-                        );
-                    }
-                } else if (step === 3) {
-                    const defaultStep3Videos = [
-                        ['step_3_v1', 3, 'Principal', 'Conoce a tu Comprador Ideal', 'Diagnóstico de dolores, deseos y psicología de compra', '4:15', 'https://www.youtube.com/embed/vGfXD9VbfXo?rel=0&controls=1&showinfo=0', 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=1200&h=675', 1],
-                        ['step_3_v2', 3, 'Complementario', 'Identifica los dolores de tu avatar', 'Análisis detallado de necesidades del comprador', '2:45', 'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0&controls=1&showinfo=0', 'https://images.unsplash.com/photo-1551836022-d5d88e9218df?auto=format&fit=crop&q=80&w=1200&h=675', 2]
-                    ];
-                    for (const v of defaultStep3Videos) {
-                        await connection.query(
-                            `INSERT INTO master_step_videos (id, step_number, type, title, subtitle, duration, video_url, poster_image, position_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                            v
-                        );
-                    }
-                } else {
-                    // Video Principal
-                    await connection.query(
-                        `INSERT INTO master_step_videos (id, step_number, type, title, subtitle, duration, video_url, poster_image, position_order) 
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                        [
-                            `step_${step}_v1`, 
-                            step, 
-                            'Principal', 
-                            `Video Tutorial - ${title}`, 
-                            'Resumen del módulo, objetivos y recorrido paso a paso', 
-                            '4:36', 
-                            'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0&controls=1&showinfo=0', 
-                            'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=1200&h=675', 
-                            1
-                        ]
-                    );
-
-                    // Video Complementario
-                    await connection.query(
-                        `INSERT INTO master_step_videos (id, step_number, type, title, subtitle, duration, video_url, poster_image, position_order) 
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                        [
-                            `step_${step}_v2`, 
-                            step, 
-                            'Complementario', 
-                            `Guía Complementaria - Paso ${step}`, 
-                            'Recomendaciones avanzadas y mejores prácticas del sistema', 
-                            '2:18', 
-                            'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0&controls=1&showinfo=0', 
-                            'https://images.unsplash.com/photo-1551836022-d5d88e9218df?auto=format&fit=crop&q=80&w=1200&h=675', 
-                            2
-                        ]
-                    );
-                }
-            }
-        }
+        // 4B. Migración idempotente de section_key sobre videos existentes y sembrado seguro por sección
+        await backfillMasterStepVideoSectionKeys(connection);
+        await seedEmptyMasterStepSections(connection);
 
         // Reactivar checks
         await connection.query('SET FOREIGN_KEY_CHECKS = 1');

@@ -734,7 +734,7 @@ export const ProjectStrategy_WebSystem: React.FC<ProjectStrategy_WebSystemProps>
             <div id="psd-websystem-section" className="space-y-6 text-left animate-in fade-in duration-500">
                 {/* 1. HEADER CARD */}
                 <StepHeaderCard
-                    stepNumber={6}
+                    sectionKey="web"
                     totalSteps={totalSteps}
                     stageNumber={2}
                     categoryTitle="Mira tu Página de Captura"
@@ -745,7 +745,7 @@ export const ProjectStrategy_WebSystem: React.FC<ProjectStrategy_WebSystemProps>
                 {/* 2. VIDEO TUTORIAL */}
                 <div className="bg-[#0B1120] border border-slate-800 rounded-2xl p-6 sm:p-8 space-y-8 shadow-xl">
                     <StepVideoContainer 
-                        stepNumber={6}
+                        sectionKey="web"
                         videoUrl="https://www.youtube.com/embed/WUqaWRJG92c?rel=0&controls=1&showinfo=0"
                         title="Video Tutorial Web System"
                     />

@@ -272,10 +272,10 @@ Incluye:
     <div className="space-y-8 text-left w-full mx-auto pb-12 animate-in fade-in duration-300">
       {/* Step Header */}
       <StepHeaderCard 
-        stepNumber={7}
+        sectionKey="socials"
         totalSteps={totalSteps}
         stageNumber={2}
-        categoryTitle="7. Creando tus Redes Sociales"
+        categoryTitle="Creando tus Redes Sociales"
         title={<>Crea y Configura <span className="text-[#FF5A1F]">tus Redes Sociales</span></>}
         description="Sigue los tutoriales para crear tu canal de YouTube, perfil de Instagram, cuenta de TikTok y Fanpage de Facebook para tu ecosistema de ventas."
       />
@@ -283,7 +283,7 @@ Incluye:
       {/* Video Lección del Paso */}
       <div className="bg-[#0B1120] border border-slate-800/90 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl">
         <StepVideoContainer 
-          stepNumber={7}
+          sectionKey="socials"
           videoUrl="https://www.youtube.com/embed/x4NdPhJTXxM?rel=0&controls=1&showinfo=0"
           title="Creación y Configuración de Redes Sociales"
           user={activeUser}

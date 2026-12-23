@@ -83,10 +83,11 @@ let localComments: Comment[] = [...MOCK_COMMENTS];
 let localCrmContacts: CRMContact[] = [...MOCK_CRM_CONTACTS];
 let localCrmActivities: CRMActivity[] = [...MOCK_CRM_ACTIVITIES];
 let localMasterStepVideos: MasterStepVideo[] = [
-    // Step 1: Bienvenida e introducción
+    // onboarding
     {
         id: 's1_v1',
         stepNumber: 1,
+        sectionKey: 'onboarding',
         type: 'Principal',
         title: 'Video Tutorial – EMPIEZA AQUÍ',
         subtitle: '¿Cómo empezar tu primer proyecto en Aprende Marketing?',
@@ -98,6 +99,7 @@ let localMasterStepVideos: MasterStepVideo[] = [
     {
         id: 's1_v2',
         stepNumber: 1,
+        sectionKey: 'onboarding',
         type: 'Complementario',
         title: 'Video Tutorial – Conociendo tu Producto Digital',
         subtitle: 'Descubre las principales características de tu Producto Digital',
@@ -109,6 +111,7 @@ let localMasterStepVideos: MasterStepVideo[] = [
     {
         id: 's1_v3',
         stepNumber: 1,
+        sectionKey: 'onboarding',
         type: 'Complementario',
         title: 'Video Tutorial – ¿Cómo funcionará tu Ecosistema?',
         subtitle: 'Descubre las principales características de tu Producto Digital Descubre las...',
@@ -118,10 +121,11 @@ let localMasterStepVideos: MasterStepVideo[] = [
         positionOrder: 3
     },
 
-    // Step 2: Tu Estrategia Digital
+    // summary
     {
         id: 's2_v1',
         stepNumber: 2,
+        sectionKey: 'summary',
         type: 'Principal',
         title: 'Estrategia Digital de tu Producto',
         subtitle: 'Resumen de tu producto, comisiones y embudo estratégico',
@@ -133,6 +137,7 @@ let localMasterStepVideos: MasterStepVideo[] = [
     {
         id: 's2_v2',
         stepNumber: 2,
+        sectionKey: 'summary',
         type: 'Complementario',
         title: 'Análisis de tu Modelo de Negocio',
         subtitle: 'Cómo interpretar precio, porcentaje y ganancia por venta',
@@ -142,10 +147,11 @@ let localMasterStepVideos: MasterStepVideo[] = [
         positionOrder: 2
     },
 
-    // Step 3: Tu comprador ideal
+    // avatar
     {
         id: 's3_v1',
         stepNumber: 3,
+        sectionKey: 'avatar',
         type: 'Principal',
         title: 'Conoce a tu Comprador Ideal',
         subtitle: 'Diagnóstico de dolores, deseos y psicología de compra',
@@ -157,6 +163,7 @@ let localMasterStepVideos: MasterStepVideo[] = [
     {
         id: 's3_v2',
         stepNumber: 3,
+        sectionKey: 'avatar',
         type: 'Complementario',
         title: 'Identifica los dolores de tu avatar',
         subtitle: 'Análisis detallado de necesidades del comprador',
@@ -166,10 +173,11 @@ let localMasterStepVideos: MasterStepVideo[] = [
         positionOrder: 2
     },
 
-    // Step 4
+    // hotlinks
     {
         id: 's4_v1',
         stepNumber: 4,
+        sectionKey: 'hotlinks',
         type: 'Principal',
         title: 'Configura tus enlaces de afiliado',
         subtitle: 'Asegura tus comisiones vinculando tus enlaces correctamente',
@@ -179,23 +187,25 @@ let localMasterStepVideos: MasterStepVideo[] = [
         positionOrder: 1
     },
 
-    // Step 5
+    // leads
     {
         id: 's5_v1',
         stepNumber: 5,
+        sectionKey: 'leads',
         type: 'Principal',
-        title: 'Ganchos y Guiones de Atracción',
-        subtitle: 'Estrategias de contenido de alto impacto para Reels y TikTok',
+        title: 'Gestión de Leads Capturados',
+        subtitle: 'Cómo revisar y hacer seguimiento a los prospectos de tu sistema',
         duration: '4:40',
         videoUrl: 'https://www.youtube.com/embed/bTV5aFTchJ8?rel=0&controls=1&showinfo=0',
         posterImage: 'https://images.unsplash.com/photo-1551836022-d5d88e9218df?auto=format&fit=crop&q=80&w=1200&h=675',
         positionOrder: 1
     },
 
-    // Step 6: Tu pagina de captura
+    // web
     {
         id: 's6_v1',
         stepNumber: 6,
+        sectionKey: 'web',
         type: 'Principal',
         title: 'Tu Página de Captura y Embudo',
         subtitle: 'Cómo configurar y publicar tu página web de alta conversión',
@@ -205,10 +215,11 @@ let localMasterStepVideos: MasterStepVideo[] = [
         positionOrder: 1
     },
 
-    // Step 7: Creando tus Redes Sociales
+    // socials
     {
         id: 's7_v1',
         stepNumber: 7,
+        sectionKey: 'socials',
         type: 'Principal',
         title: 'Creación y Configuración de Redes Sociales',
         subtitle: 'Paso a paso para crear tu canal de YouTube, cuenta de Instagram y TikTok',
@@ -218,10 +229,73 @@ let localMasterStepVideos: MasterStepVideo[] = [
         positionOrder: 1
     },
 
-    // Step 8: Reels Magnéticos
+    // buffer: Automatizando tus Redes Sociales
+    {
+        id: 'buffer_v1',
+        stepNumber: 8,
+        sectionKey: 'buffer',
+        type: 'Principal',
+        title: 'Introducción a Buffer y Cómo Crear tu Cuenta Gratis',
+        subtitle: 'Por qué automatizar tus redes y cómo activar tu cuenta gratuita paso a paso',
+        duration: '4:30',
+        videoUrl: 'https://www.youtube.com/embed/x4NdPhJTXxM?rel=0&controls=1&showinfo=0',
+        posterImage: 'https://images.unsplash.com/photo-1611162617474-5b21e879e113?auto=format&fit=crop&q=80&w=1200&h=675',
+        positionOrder: 1
+    },
+    {
+        id: 'buffer_v2',
+        stepNumber: 8,
+        sectionKey: 'buffer',
+        type: 'Complementario',
+        title: 'Cómo Conectar Instagram y Facebook a Buffer',
+        subtitle: 'Vincula tu cuenta profesional de Instagram y tu Fanpage sin errores de permisos',
+        duration: '5:15',
+        videoUrl: 'https://www.youtube.com/embed/x4NdPhJTXxM?rel=0&controls=1&showinfo=0',
+        posterImage: 'https://images.unsplash.com/photo-1611162617474-5b21e879e113?auto=format&fit=crop&q=80&w=1200&h=675',
+        positionOrder: 2
+    },
+    {
+        id: 'buffer_v3',
+        stepNumber: 8,
+        sectionKey: 'buffer',
+        type: 'Complementario',
+        title: 'Cómo Conectar TikTok a Buffer',
+        subtitle: 'Autoriza tu perfil de TikTok y deja lista la publicación directa automática',
+        duration: '4:10',
+        videoUrl: 'https://www.youtube.com/embed/x4NdPhJTXxM?rel=0&controls=1&showinfo=0',
+        posterImage: 'https://images.unsplash.com/photo-1611162617474-5b21e879e113?auto=format&fit=crop&q=80&w=1200&h=675',
+        positionOrder: 3
+    },
+    {
+        id: 'buffer_v4',
+        stepNumber: 8,
+        sectionKey: 'buffer',
+        type: 'Complementario',
+        title: 'Cómo Conectar YouTube Shorts a Buffer',
+        subtitle: 'Conecta tu canal de YouTube para programar tus Shorts junto al resto de redes',
+        duration: '4:20',
+        videoUrl: 'https://www.youtube.com/embed/x4NdPhJTXxM?rel=0&controls=1&showinfo=0',
+        posterImage: 'https://images.unsplash.com/photo-1611162617474-5b21e879e113?auto=format&fit=crop&q=80&w=1200&h=675',
+        positionOrder: 4
+    },
+    {
+        id: 'buffer_v5',
+        stepNumber: 8,
+        sectionKey: 'buffer',
+        type: 'Complementario',
+        title: 'Cómo Programar tu Semana Completa en 15 Minutos',
+        subtitle: 'Organiza horarios y publica tus Reels, Shorts y Carruseles en piloto automático',
+        duration: '6:00',
+        videoUrl: 'https://www.youtube.com/embed/x4NdPhJTXxM?rel=0&controls=1&showinfo=0',
+        posterImage: 'https://images.unsplash.com/photo-1611162617474-5b21e879e113?auto=format&fit=crop&q=80&w=1200&h=675',
+        positionOrder: 5
+    },
+
+    // hooks
     {
         id: 's8_v1',
-        stepNumber: 8,
+        stepNumber: 9,
+        sectionKey: 'hooks',
         type: 'Principal',
         title: 'Ganchos y Guiones de Atracción',
         subtitle: 'Estrategias de contenido de alto impacto para Reels y TikTok',
@@ -231,10 +305,11 @@ let localMasterStepVideos: MasterStepVideo[] = [
         positionOrder: 1
     },
 
-    // Step 9: Atracción en YouTube
+    // youtube
     {
         id: 's9_v1',
-        stepNumber: 9,
+        stepNumber: 10,
+        sectionKey: 'youtube',
         type: 'Principal',
         title: 'Estrategia de Atracción con YouTube',
         subtitle: 'Aprovecha NotebookLM y guiones para crear videos optimizados',
@@ -244,10 +319,11 @@ let localMasterStepVideos: MasterStepVideo[] = [
         positionOrder: 1
     },
 
-    // Step 10: Carruseles Magnéticos
+    // carousels
     {
         id: 's10_v1',
-        stepNumber: 10,
+        stepNumber: 11,
+        sectionKey: 'carousels',
         type: 'Principal',
         title: 'Video Tutorial Carruseles Magnéticos',
         subtitle: 'Diseña y publica carruseles visuales de alta conversión',
@@ -257,10 +333,11 @@ let localMasterStepVideos: MasterStepVideo[] = [
         positionOrder: 1
     },
 
-    // Step 11: Artículos Magnéticos
+    // content
     {
         id: 's11_v1',
-        stepNumber: 11,
+        stepNumber: 12,
+        sectionKey: 'content',
         type: 'Principal',
         title: 'Estrategia de Contenidos y Artículos SEO',
         subtitle: 'Planificación de publicaciones para atraer prospectos',
@@ -270,10 +347,11 @@ let localMasterStepVideos: MasterStepVideo[] = [
         positionOrder: 1
     },
 
-    // Step 12: LeadMagnet de WhatsApp
+    // leadmagnet
     {
         id: 's12_v1',
-        stepNumber: 12,
+        stepNumber: 13,
+        sectionKey: 'leadmagnet',
         type: 'Principal',
         title: 'LeadMagnet de WhatsApp',
         subtitle: 'Entrega manual de recursos para romper el hielo',
@@ -283,10 +361,11 @@ let localMasterStepVideos: MasterStepVideo[] = [
         positionOrder: 1
     },
 
-    // Step 13: Email Conversión
+    // email
     {
         id: 's13_v1',
-        stepNumber: 13,
+        stepNumber: 14,
+        sectionKey: 'email',
         type: 'Principal',
         title: 'Secuencias de Email Marketing (Conversión)',
         subtitle: 'Automatización de correos de nutrición y venta',
@@ -296,10 +375,11 @@ let localMasterStepVideos: MasterStepVideo[] = [
         positionOrder: 1
     },
 
-    // Step 14: Email Nutrición (Evergreen)
+    // evergreen
     {
         id: 's14_v1',
-        stepNumber: 14,
+        stepNumber: 15,
+        sectionKey: 'evergreen',
         type: 'Principal',
         title: 'Secuencia Evergreen y Confianza',
         subtitle: 'Ventas continuas en piloto automático',
@@ -309,10 +389,11 @@ let localMasterStepVideos: MasterStepVideo[] = [
         positionOrder: 1
     },
 
-    // Step 15: Scripts WhatsApp Lanzamientos
+    // whatsapp
     {
         id: 's15_v1',
-        stepNumber: 15,
+        stepNumber: 16,
+        sectionKey: 'whatsapp',
         type: 'Principal',
         title: 'Scripts de Cierre por WhatsApp',
         subtitle: 'Conversión de prospectos calificados por chat',
@@ -3214,24 +3295,32 @@ export const api = {
         });
     },
 
-    // --- MASTER STEP VIDEOS (Nivel general / global) ---
-    getMasterStepVideos: async (stepNumber?: number): Promise<MasterStepVideo[]> => {
-        if (isMockMode) {
+    // --- MASTER STEP VIDEOS (Nivel general / global, anclado por sectionKey) ---
+    getMasterStepVideos: async (stepNumber?: number, sectionKey?: string): Promise<MasterStepVideo[]> => {
+        const filterLocal = () => {
+            if (sectionKey) {
+                return localMasterStepVideos.filter(v => v.sectionKey === sectionKey);
+            }
             if (stepNumber !== undefined) {
                 return localMasterStepVideos.filter(v => v.stepNumber === stepNumber);
             }
             return [...localMasterStepVideos];
+        };
+
+        if (isMockMode) {
+            return filterLocal();
         }
         try {
-            const url = stepNumber ? `/master-step-videos/step/${stepNumber}` : '/master-step-videos';
+            const url = sectionKey
+                ? `/master-step-videos/section/${encodeURIComponent(sectionKey)}`
+                : stepNumber
+                    ? `/master-step-videos/step/${stepNumber}`
+                    : '/master-step-videos';
             const data = await fetchWithFallback(url, { headers: getAuthHeaders() });
             return data;
         } catch (e) {
             console.warn("Falló llamada API master-step-videos, usando almacenamiento local:", e);
-            if (stepNumber !== undefined) {
-                return localMasterStepVideos.filter(v => v.stepNumber === stepNumber);
-            }
-            return [...localMasterStepVideos];
+            return filterLocal();
         }
     },
 
@@ -3240,6 +3329,7 @@ export const api = {
         const fullVideo: MasterStepVideo = {
             id: newId,
             stepNumber: videoData.stepNumber || 1,
+            sectionKey: videoData.sectionKey,
             type: videoData.type || 'Complementario',
             title: videoData.title || 'Nuevo Video',
             subtitle: videoData.subtitle || '',

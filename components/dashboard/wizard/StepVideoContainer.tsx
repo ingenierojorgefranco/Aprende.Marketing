@@ -3,10 +3,12 @@ import { Play, Check, Clock, Plus, ChevronLeft, ChevronRight, X, Video, Pencil, 
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { MasterStepVideo, User } from '../../../types';
 import { api } from '../../../services/api';
+import { getSectionByStepNumber, getStepNumberBySection } from '../../../config/implementationSteps';
 
 export interface VideoItem {
   id: string;
   stepNumber?: number;
+  sectionKey?: string;
   type: 'Principal' | 'Complementario';
   title: string;
   subtitle?: string;
@@ -25,6 +27,7 @@ interface StepVideoContainerProps {
   title?: string;
   isAdmin?: boolean;
   stepNumber?: number;
+  sectionKey?: string;
   user?: User | any;
 }
 
@@ -34,9 +37,14 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
   posterImage = "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=1200&h=675",
   title = "Entiende tu proyecto",
   isAdmin: isAdminProp,
-  stepNumber = 1,
+  stepNumber: propStepNumber,
+  sectionKey: propSectionKey,
   user: userProp,
 }) => {
+  const resolvedSectionKey = propSectionKey || getSectionByStepNumber(propStepNumber ?? 1);
+  const stepNumber = propSectionKey
+    ? getStepNumberBySection(propSectionKey)
+    : (propStepNumber ?? 1);
   // Resolver usuario actual desde prop o desde el contexto de la aplicación (Outlet)
   let contextUser: any = null;
   try {
@@ -61,8 +69,9 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
     if (customVideos && customVideos.length > 0) return customVideos;
     return [
       {
-        id: `step_${step}_v1`,
+        id: `sec_${resolvedSectionKey}_v1`,
         stepNumber: step,
+        sectionKey: resolvedSectionKey,
         type: 'Principal',
         duration: '4:36',
         title: title || `Video Lección Principal - Paso ${step}`,
@@ -71,8 +80,9 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
         posterImage: posterImage,
       },
       {
-        id: `step_${step}_v2`,
+        id: `sec_${resolvedSectionKey}_v2`,
         stepNumber: step,
+        sectionKey: resolvedSectionKey,
         type: 'Complementario',
         duration: '2:18',
         title: `Guía Complementaria - Paso ${step}`,
@@ -117,7 +127,7 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
       setLoading(true);
       try {
         const [data, watchedList] = await Promise.all([
-          api.getMasterStepVideos(stepNumber),
+          api.getMasterStepVideos(stepNumber, resolvedSectionKey),
           api.getWatchedStepVideos(stepNumber)
         ]);
 
@@ -172,7 +182,7 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
 
     fetchMasterVideos();
     return () => { isMounted = false; };
-  }, [stepNumber]);
+  }, [stepNumber, resolvedSectionKey]);
 
   // Filtrar videos según rol: Administradores ven todos (incluso ocultos), usuarios normales solo ven videos activos (visibles)
   const displayVideos = isUserAdmin
@@ -218,6 +228,7 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
         updatedList.map((item) =>
           api.updateMasterStepVideo(item.id, {
             stepNumber: stepNumber,
+            sectionKey: resolvedSectionKey,
             type: item.type,
             title: item.title,
             subtitle: item.subtitle,
@@ -333,6 +344,7 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
       const newPosOrder = videoList.length + 1;
       const created = await api.createMasterStepVideo({
         stepNumber: stepNumber,
+        sectionKey: resolvedSectionKey,
         type: formType,
         title: formTitle.trim(),
         subtitle: formSubtitle.trim() || 'Video explicativo de la lección',
@@ -400,6 +412,7 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
         newList.map((item) =>
           api.updateMasterStepVideo(item.id, {
             stepNumber: stepNumber,
+            sectionKey: resolvedSectionKey,
             type: item.type,
             title: item.title,
             subtitle: item.subtitle,
@@ -443,6 +456,7 @@ export const StepVideoContainer: React.FC<StepVideoContainerProps> = ({
         reindexed.map((item) =>
           api.updateMasterStepVideo(item.id, {
             stepNumber: stepNumber,
+            sectionKey: resolvedSectionKey,
             type: item.type,
             title: item.title,
             subtitle: item.subtitle,

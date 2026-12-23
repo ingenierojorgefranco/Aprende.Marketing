@@ -1,23 +1,66 @@
 import express from 'express';
 import pool from '../db.js';
 import { authMiddleware, adminMiddleware } from '../authMiddleware.js';
+import {
+    CURRENT_SECTION_KEY_TO_STEP_NUMBER,
+    CURRENT_STEP_NUMBER_TO_SECTION_KEY,
+    LEGACY_SECTION_KEY_TO_STEP_NUMBER,
+    sanitizeSectionKey
+} from '../implementationStepsConfig.js';
 
 const router = express.Router();
 
+const mapMasterVideoRow = (v) => ({
+    id: String(v.id),
+    stepNumber: Number(v.step_number),
+    sectionKey: v.section_key || null,
+    type: v.type,
+    title: v.title,
+    subtitle: v.subtitle || '',
+    duration: v.duration || '3:00',
+    videoUrl: v.video_url,
+    posterImage: v.poster_image || 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=1200&h=675',
+    positionOrder: v.position_order || 0,
+    isActive: v.is_active === undefined || v.is_active === null || v.is_active === 1 || v.is_active === true
+});
+
 /**
- * Obtener todos los videos maestros de lecciones por paso o de un paso específico
+ * Obtener todos los videos maestros de lecciones por sección o por paso
  * Acceso: usuarios autenticados (administradores ven todos; usuarios estándar solo activos)
  */
 router.get('/', authMiddleware, async (req, res) => {
     try {
-        const { stepNumber } = req.query;
+        const { stepNumber, sectionKey } = req.query;
         const isAdmin = req.user?.role === 'admin';
         const conditions = [];
         const params = [];
 
-        if (stepNumber) {
-            conditions.push('step_number = ?');
-            params.push(stepNumber);
+        const cleanSectionKey = sanitizeSectionKey(sectionKey);
+        if (cleanSectionKey) {
+            const legacyStep = LEGACY_SECTION_KEY_TO_STEP_NUMBER[cleanSectionKey];
+            if (legacyStep !== undefined) {
+                conditions.push('(section_key = ? OR ((section_key IS NULL OR TRIM(section_key) = "") AND step_number = ?))');
+                params.push(cleanSectionKey, legacyStep);
+            } else {
+                conditions.push('section_key = ?');
+                params.push(cleanSectionKey);
+            }
+        } else if (stepNumber) {
+            const parsedStep = Number(stepNumber);
+            const mappedSection = CURRENT_STEP_NUMBER_TO_SECTION_KEY[parsedStep];
+            if (mappedSection) {
+                const legacyStep = LEGACY_SECTION_KEY_TO_STEP_NUMBER[mappedSection];
+                if (legacyStep !== undefined) {
+                    conditions.push('(section_key = ? OR ((section_key IS NULL OR TRIM(section_key) = "") AND step_number = ?))');
+                    params.push(mappedSection, legacyStep);
+                } else {
+                    conditions.push('section_key = ?');
+                    params.push(mappedSection);
+                }
+            } else {
+                conditions.push('step_number = ?');
+                params.push(stepNumber);
+            }
         }
         if (!isAdmin) {
             conditions.push('(is_active = 1 OR is_active IS NULL)');
@@ -27,21 +70,7 @@ router.get('/', authMiddleware, async (req, res) => {
         const query = `SELECT * FROM master_step_videos${whereClause} ORDER BY step_number ASC, position_order ASC, created_at ASC`;
 
         const [rows] = await pool.query(query, params);
-
-        const videos = rows.map(v => ({
-            id: String(v.id),
-            stepNumber: Number(v.step_number),
-            type: v.type,
-            title: v.title,
-            subtitle: v.subtitle || '',
-            duration: v.duration || '3:00',
-            videoUrl: v.video_url,
-            posterImage: v.poster_image || 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=1200&h=675',
-            positionOrder: v.position_order || 0,
-            isActive: v.is_active === undefined || v.is_active === null || v.is_active === 1 || v.is_active === true
-        }));
-
-        res.json(videos);
+        res.json(rows.map(mapMasterVideoRow));
     } catch (error) {
         console.error('Error al obtener master_step_videos:', error);
         res.status(500).json({ error: error.message });
@@ -119,33 +148,82 @@ router.post('/watched', authMiddleware, async (req, res) => {
 });
 
 /**
- * Obtener videos para un número de paso específico
+ * Obtener videos por clave estable de sección (`section_key`)
+ * Acceso: usuarios autenticados (administradores ven todos; usuarios estándar solo activos)
+ */
+router.get('/section/:sectionKey', authMiddleware, async (req, res) => {
+    try {
+        const cleanSectionKey = sanitizeSectionKey(req.params.sectionKey);
+        if (!cleanSectionKey) {
+            return res.status(400).json({ error: 'sectionKey inválido' });
+        }
+
+        const isAdmin = req.user?.role === 'admin';
+        const activeFilter = isAdmin ? '' : ' AND (is_active = 1 OR is_active IS NULL)';
+        const legacyStep = LEGACY_SECTION_KEY_TO_STEP_NUMBER[cleanSectionKey];
+
+        let rows;
+        if (legacyStep !== undefined) {
+            [rows] = await pool.query(
+                `SELECT * FROM master_step_videos
+                 WHERE (section_key = ? OR ((section_key IS NULL OR TRIM(section_key) = '') AND step_number = ?))${activeFilter}
+                 ORDER BY position_order ASC, created_at ASC`,
+                [cleanSectionKey, legacyStep]
+            );
+        } else {
+            [rows] = await pool.query(
+                `SELECT * FROM master_step_videos
+                 WHERE section_key = ?${activeFilter}
+                 ORDER BY position_order ASC, created_at ASC`,
+                [cleanSectionKey]
+            );
+        }
+
+        res.json(rows.map(mapMasterVideoRow));
+    } catch (error) {
+        console.error(`Error al obtener videos de la sección ${req.params.sectionKey}:`, error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+/**
+ * Obtener videos para un número de paso específico (compatibilidad hacia atrás)
  * Acceso: usuarios autenticados (administradores ven todos; usuarios estándar solo activos)
  */
 router.get('/step/:stepNumber', authMiddleware, async (req, res) => {
     try {
         const { stepNumber } = req.params;
+        const parsedStep = Number(stepNumber);
         const isAdmin = req.user?.role === 'admin';
         const activeFilter = isAdmin ? '' : ' AND (is_active = 1 OR is_active IS NULL)';
-        const [rows] = await pool.query(
-            `SELECT * FROM master_step_videos WHERE step_number = ?${activeFilter} ORDER BY position_order ASC, created_at ASC`,
-            [stepNumber]
-        );
+        const mappedSection = CURRENT_STEP_NUMBER_TO_SECTION_KEY[parsedStep];
 
-        const videos = rows.map(v => ({
-            id: String(v.id),
-            stepNumber: Number(v.step_number),
-            type: v.type,
-            title: v.title,
-            subtitle: v.subtitle || '',
-            duration: v.duration || '3:00',
-            videoUrl: v.video_url,
-            posterImage: v.poster_image || 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=1200&h=675',
-            positionOrder: v.position_order || 0,
-            isActive: v.is_active === undefined || v.is_active === null || v.is_active === 1 || v.is_active === true
-        }));
+        let rows;
+        if (mappedSection) {
+            const legacyStep = LEGACY_SECTION_KEY_TO_STEP_NUMBER[mappedSection];
+            if (legacyStep !== undefined) {
+                [rows] = await pool.query(
+                    `SELECT * FROM master_step_videos
+                     WHERE (section_key = ? OR ((section_key IS NULL OR TRIM(section_key) = '') AND step_number = ?))${activeFilter}
+                     ORDER BY position_order ASC, created_at ASC`,
+                    [mappedSection, legacyStep]
+                );
+            } else {
+                [rows] = await pool.query(
+                    `SELECT * FROM master_step_videos
+                     WHERE section_key = ?${activeFilter}
+                     ORDER BY position_order ASC, created_at ASC`,
+                    [mappedSection]
+                );
+            }
+        } else {
+            [rows] = await pool.query(
+                `SELECT * FROM master_step_videos WHERE step_number = ?${activeFilter} ORDER BY position_order ASC, created_at ASC`,
+                [stepNumber]
+            );
+        }
 
-        res.json(videos);
+        res.json(rows.map(mapMasterVideoRow));
     } catch (error) {
         console.error(`Error al obtener videos del paso ${req.params.stepNumber}:`, error);
         res.status(500).json({ error: error.message });
@@ -159,7 +237,8 @@ router.post('/', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const {
             id,
-            stepNumber = 1,
+            stepNumber,
+            sectionKey,
             type = 'Complementario',
             title,
             subtitle = '',
@@ -174,19 +253,29 @@ router.post('/', authMiddleware, adminMiddleware, async (req, res) => {
             return res.status(400).json({ error: 'Título y URL del video son requeridos' });
         }
 
+        const cleanSectionKey =
+            sanitizeSectionKey(sectionKey) ||
+            CURRENT_STEP_NUMBER_TO_SECTION_KEY[Number(stepNumber)] ||
+            null;
+        const resolvedStepNumber =
+            stepNumber !== undefined && stepNumber !== null
+                ? Number(stepNumber)
+                : (cleanSectionKey && CURRENT_SECTION_KEY_TO_STEP_NUMBER[cleanSectionKey]) || 1;
+
         const videoId = id || `v_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
         const isActiveVal = (isActive === false || isActive === 0 || req.body.is_active === 0 || req.body.is_active === false) ? 0 : 1;
 
         await pool.query(
             `INSERT INTO master_step_videos 
-            (id, step_number, type, title, subtitle, duration, video_url, poster_image, position_order, is_active) 
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [videoId, stepNumber, type, title, subtitle, duration, videoUrl, posterImage, positionOrder, isActiveVal]
+            (id, step_number, section_key, type, title, subtitle, duration, video_url, poster_image, position_order, is_active) 
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [videoId, resolvedStepNumber, cleanSectionKey, type, title, subtitle, duration, videoUrl, posterImage, positionOrder, isActiveVal]
         );
 
         res.status(201).json({
             id: videoId,
-            stepNumber: Number(stepNumber),
+            stepNumber: resolvedStepNumber,
+            sectionKey: cleanSectionKey,
             type,
             title,
             subtitle,
@@ -217,13 +306,16 @@ router.put('/:id', authMiddleware, adminMiddleware, async (req, res) => {
             posterImage,
             positionOrder,
             stepNumber,
+            sectionKey,
             isActive,
             is_active
         } = req.body;
 
         const [existing] = await pool.query('SELECT * FROM master_step_videos WHERE id = ?', [id]);
-        
+        const incomingSectionKey = sanitizeSectionKey(sectionKey);
+
         let finalStepNumber = stepNumber;
+        let finalSectionKey = incomingSectionKey;
         let finalType = type;
         let finalTitle = title;
         let finalSubtitle = subtitle;
@@ -234,8 +326,14 @@ router.put('/:id', authMiddleware, adminMiddleware, async (req, res) => {
         let finalIsActive = (isActive !== undefined ? isActive : is_active);
 
         if (existing.length === 0) {
-            // Si el video no existe (es un video por defecto estático de la UI), lo insertamos para persistirlo
-            finalStepNumber = stepNumber !== undefined ? stepNumber : 1;
+            finalSectionKey =
+                incomingSectionKey ||
+                CURRENT_STEP_NUMBER_TO_SECTION_KEY[Number(stepNumber)] ||
+                null;
+            finalStepNumber =
+                stepNumber !== undefined
+                    ? Number(stepNumber)
+                    : (finalSectionKey && CURRENT_SECTION_KEY_TO_STEP_NUMBER[finalSectionKey]) || 1;
             finalType = type !== undefined ? type : 'Complementario';
             finalTitle = title || 'Video Tutorial';
             finalSubtitle = subtitle || '';
@@ -247,13 +345,12 @@ router.put('/:id', authMiddleware, adminMiddleware, async (req, res) => {
 
             await pool.query(
                 `INSERT INTO master_step_videos 
-                (id, step_number, type, title, subtitle, duration, video_url, poster_image, position_order, is_active) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [id, finalStepNumber, finalType, finalTitle, finalSubtitle, finalDuration, finalVideoUrl, finalPosterImage, finalPositionOrder, isActiveNum]
+                (id, step_number, section_key, type, title, subtitle, duration, video_url, poster_image, position_order, is_active) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [id, finalStepNumber, finalSectionKey, finalType, finalTitle, finalSubtitle, finalDuration, finalVideoUrl, finalPosterImage, finalPositionOrder, isActiveNum]
             );
             finalIsActive = isActiveNum === 1;
         } else {
-            // Si ya existe, lo actualizamos normalmente
             const current = existing[0];
             finalType = type !== undefined ? type : current.type;
             finalTitle = title !== undefined ? title : current.title;
@@ -262,8 +359,13 @@ router.put('/:id', authMiddleware, adminMiddleware, async (req, res) => {
             finalVideoUrl = videoUrl !== undefined ? videoUrl : current.video_url;
             finalPosterImage = posterImage !== undefined ? posterImage : current.poster_image;
             finalPositionOrder = positionOrder !== undefined ? positionOrder : current.position_order;
-            finalStepNumber = stepNumber !== undefined ? stepNumber : current.step_number;
-            
+            finalSectionKey =
+                incomingSectionKey ||
+                sanitizeSectionKey(current.section_key) ||
+                CURRENT_STEP_NUMBER_TO_SECTION_KEY[Number(stepNumber ?? current.step_number)] ||
+                null;
+            finalStepNumber = stepNumber !== undefined ? Number(stepNumber) : Number(current.step_number);
+
             const currentIsActive = current.is_active === undefined || current.is_active === null || current.is_active === 1 || current.is_active === true;
             const targetIsActive = finalIsActive !== undefined ? (finalIsActive !== false && finalIsActive !== 0) : currentIsActive;
             const isActiveNum = targetIsActive ? 1 : 0;
@@ -278,9 +380,10 @@ router.put('/:id', authMiddleware, adminMiddleware, async (req, res) => {
                     poster_image = ?,
                     position_order = ?,
                     step_number = ?,
+                    section_key = ?,
                     is_active = ?
                 WHERE id = ?`,
-                [finalType, finalTitle, finalSubtitle, finalDuration, finalVideoUrl, finalPosterImage, finalPositionOrder, finalStepNumber, isActiveNum, id]
+                [finalType, finalTitle, finalSubtitle, finalDuration, finalVideoUrl, finalPosterImage, finalPositionOrder, finalStepNumber, finalSectionKey, isActiveNum, id]
             );
             finalIsActive = targetIsActive;
         }
@@ -288,6 +391,7 @@ router.put('/:id', authMiddleware, adminMiddleware, async (req, res) => {
         res.json({
             id,
             stepNumber: Number(finalStepNumber),
+            sectionKey: finalSectionKey,
             type: finalType,
             title: finalTitle,
             subtitle: finalSubtitle,
@@ -310,8 +414,6 @@ router.delete('/:id', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const { id } = req.params;
         await pool.query('DELETE FROM master_step_videos WHERE id = ?', [id]);
-        
-        // Retornamos éxito siempre, incluso si no estaba en la BD, para que el frontend complete el borrado local
         res.json({ success: true, id });
     } catch (error) {
         console.error(`Error al eliminar video ${req.params.id}:`, error);

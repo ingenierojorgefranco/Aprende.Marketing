@@ -11,6 +11,7 @@ import { ProjectStrategy_Blueprint } from "../tools/ProjectStrategy/ProjectStrat
 import { ProjectStrategy_AvatarDiagnosis } from "../tools/ProjectStrategy/ProjectStrategy_AvatarDiagnosis";
 import { ProjectStrategy_WebSystem } from "../tools/ProjectStrategy/ProjectStrategy_WebSystem";
 import { ProjectStrategy_Socials } from "../tools/ProjectStrategy/ProjectStrategy_Socials";
+import { ProjectStrategy_Buffer } from "../tools/ProjectStrategy/ProjectStrategy_Buffer";
 import { ProjectStrategy_LeadMagnet } from "../tools/ProjectStrategy/ProjectStrategy_LeadMagnet";
 import { ProjectStrategy_Hooks } from "../tools/ProjectStrategy/ProjectStrategy_Hooks";
 import { ProjectStrategy_YouTube } from "../tools/ProjectStrategy/ProjectStrategy_YouTube";
@@ -25,6 +26,15 @@ import { StepHeaderCard } from "./StepHeaderCard";
 import { StepVideoContainer } from "./StepVideoContainer";
 import { EstrategiaComercialDrawer, CommercialOptionId } from "./EstrategiaComercialDrawer";
 import { ImplementationGuideContext } from './ImplementationGuideContext';
+import {
+  IMPLEMENTATION_STEPS,
+  ImplementationSectionKey,
+  NEXT_STEP_BANNER_BY_SECTION,
+  completedSectionsToStepNumbers,
+  getSectionByStepNumber,
+  getStepNumberBySection,
+  resolveCompletedSectionsFromStrategy,
+} from '../../../config/implementationSteps';
 import { 
   CheckCircle, 
   ChevronLeft,
@@ -129,7 +139,8 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeStep, setActiveStep] = useState<number>(1);
-  const [completedSteps, setCompletedSteps] = useState<number[]>([]);
+  const [completedSections, setCompletedSections] = useState<ImplementationSectionKey[]>([]);
+  const completedSteps = completedSectionsToStepNumbers(completedSections);
   const [fullProject, setFullProject] = useState<any>(null);
   const [savedForLater, setSavedForLater] = useState<number[]>([]);
   const [strategyData, setStrategyData] = useState<any>(null);
@@ -176,23 +187,26 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
           setFullProject(proj);
           if (proj.description) setProjectDescription(proj.description);
           
-          const storedCompletedSteps = proj.strategy_json?.completed_steps || [];
-          setCompletedSteps(storedCompletedSteps);
+          const resolvedSections = resolveCompletedSectionsFromStrategy(proj.strategy_json);
+          setCompletedSections(resolvedSections);
         }
       }).catch((err: any) => console.error("Error loading project in ImplementationGuide", err));
     }
   }, [projectId, searchParams, activeStrategySection, isFreeUser, isAdmin]);
 
-  const handleCompleteStep = async (stepId: number) => {
-    if (completedSteps.includes(stepId)) return;
-    
-    const newCompleted = [...completedSteps, stepId];
-    setCompletedSteps(newCompleted);
-    
-    if (stepId < stepsList.length) {
+  const handleCompleteSection = async (sectionKey: string) => {
+    const typedKey = sectionKey as ImplementationSectionKey;
+    const stepId = getStepNumberBySection(typedKey);
+    if (completedSections.includes(typedKey)) return;
+
+    const newCompletedSections: ImplementationSectionKey[] = [...completedSections, typedKey];
+    const newCompletedStepNumbers = completedSectionsToStepNumbers(newCompletedSections);
+    setCompletedSections(newCompletedSections);
+
+    if (stepId < IMPLEMENTATION_STEPS.length) {
       const nextStep = stepId + 1;
       setActiveStep(nextStep);
-      const nextSectionId = stepToSectionMap[nextStep] || 'summary';
+      const nextSectionId = getSectionByStepNumber(nextStep);
       setSearchParams({ section: nextSectionId });
       if (onStrategySectionChange) {
         onStrategySectionChange(nextSectionId);
@@ -202,13 +216,14 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
         document.getElementById('dashboard-scroll-container')?.scrollTo({ top: 0, behavior: 'smooth' });
       }
     }
-    
+
     const pid = projectId || searchParams.get('id');
     if (pid && fullProject) {
       try {
         const updatedStrategyJson = {
           ...(fullProject.strategy_json || {}),
-          completed_steps: newCompleted
+          completed_sections: newCompletedSections,
+          completed_steps: newCompletedStepNumbers,
         };
         await api.updateProject(pid, { ...fullProject, strategy_json: updatedStrategyJson });
         setFullProject({ ...fullProject, strategy_json: updatedStrategyJson });
@@ -216,6 +231,11 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
         console.error("Error updating project completed steps", e);
       }
     }
+  };
+
+  const handleCompleteStep = async (stepId: number) => {
+    const sectionKey = getSectionByStepNumber(stepId);
+    await handleCompleteSection(sectionKey);
   };
 
   const fullAnalysisText = projectDescription || 
@@ -228,56 +248,14 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
   const cleanAnalysisText = fullAnalysisText.replace(/<[^>]*>/g, '').trim();
   const analysisTextIsHtml = /<[a-z][\s\S]*>/i.test(fullAnalysisText);
 
-  const stepToSectionMap: Record<number | string, string> = {
-    1: 'onboarding',
-    2: 'summary',
-    3: 'avatar',
-    4: 'hotlinks',
-    5: 'leads',
-    6: 'web',
-    7: 'socials',
-    8: 'hooks',
-    9: 'youtube',
-    10: 'carousels',
-    11: 'content',
-    12: 'leadmagnet',
-    13: 'email',
-    14: 'evergreen',
-    15: 'whatsapp'
-  };
-
-  const sectionToStepMap: Record<string, number> = {
-    onboarding: 1,
-    summary: 2,
-    avatar: 3,
-    hotlinks: 4,
-    leads: 5,
-    web: 6,
-    socials: 7,
-    hooks: 8,
-    youtube: 9,
-    carousels: 10,
-    content: 11,
-    leadmagnet: 12,
-    email: 13,
-    evergreen: 14,
-    whatsapp: 15,
-    '1': 1,
-    '2': 2,
-    '3': 3,
-    '4': 4,
-    '5': 5,
-    '6': 6,
-    '7': 7,
-    '8': 8,
-    '9': 9,
-    '10': 10,
-    '11': 11,
-    '12': 12,
-    '13': 13,
-    '14': 14,
-    '15': 15
-  };
+  const stepToSectionMap: Record<number | string, string> = {};
+  const sectionToStepMap: Record<string, number> = {};
+  IMPLEMENTATION_STEPS.forEach((step, idx) => {
+    const num = idx + 1;
+    stepToSectionMap[num] = step.sectionKey;
+    sectionToStepMap[step.sectionKey] = num;
+    sectionToStepMap[String(num)] = num;
+  });
 
   const currentStrategySection = stepToSectionMap[activeStep] || activeStrategySection || searchParams.get('section') || "onboarding";
 
@@ -375,97 +353,26 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
   // Calculate earnings
   const earnings = Math.round(projectPrice * (projectCommission / 100));
 
-  const stepsList = [
-    { id: 1, title: "1. Bienvenida e introducción", stage: 1, stageTitle: "ETAPA 1 — Activa tu sistema" },
-    { id: 2, title: "2. Tu Estrategia Digital", stage: 1 },
-    { id: 3, title: "3. Tu comprador ideal", stage: 1 },
-    { id: 4, title: "4. Tus enlaces de afiliados", stage: 1 },
-    { id: 5, title: "5. Leads capturados", stage: 1 },
-    
-    { id: 6, title: "6. Tu página de captura", stage: 2, stageTitle: "ETAPA 2: TU SISTEMA DE VENTAS" },
-    { id: 7, title: "7. Creando tus Redes Sociales", stage: 2 },
-    { id: 8, title: "8. Reels Magnéticos", stage: 2 },
-    { id: 9, title: "9. Estrategias de Atracción en YouTube", stage: 2 },
-    { id: 10, title: "10. Carruseles Magnéticos", stage: 2 },
-    { id: 11, title: "11. Artículos Magnéticos", stage: 2 },
-    { id: 12, title: "12. LeadMagnet de Whatsapp", stage: 2 },
-    { id: 13, title: "13. Email Magnético (Conversión)", stage: 2 },
-    { id: 14, title: "14. Email Magnético (Nutrición)", stage: 2 },
-    { id: 15, title: "15. Lanzamientos Magnéticos (WhatsApp)", stage: 2 },
-  ];
+  const stepsList = IMPLEMENTATION_STEPS.map((step, idx) => ({
+    id: idx + 1,
+    sectionKey: step.sectionKey,
+    title: `${idx + 1}. ${step.title}`,
+    stage: step.stage,
+    stageTitle: step.stageTitle,
+  }));
 
-  const nextStepBanners: Record<number, { title: string; nextStepLabel: string; description: string }> = {
-    1: {
-      title: "¿Listo para explorar la estrategia de tu producto?",
-      nextStepLabel: "Paso 2: Tu Estrategia Digital",
-      description: "para conocer el producto a promocionar, la ganancia por venta y el funcionamiento de tu sistema de ventas."
-    },
-    2: {
-      title: "¿Quieres saber exactamente a quién le vas a vender?",
-      nextStepLabel: "Paso 3: Tu comprador ideal",
-      description: "para descubrir el perfil psicológico de tus clientes, sus dolores reales y los argumentos que activan su decisión de compra."
-    },
-    3: {
-      title: "Asegura tus comisiones antes de atraer tráfico",
-      nextStepLabel: "Paso 4: Tus enlaces de afiliados",
-      description: "para configurar tus Hotlinks correctamente y garantizar que cada venta generada se acredite directamente en tu cuenta."
-    },
-    4: {
-      title: "Descubre dónde verás a cada persona interesada",
-      nextStepLabel: "Paso 5: Leads capturados",
-      description: "para conocer tu panel de prospectos y aprender a hacer seguimiento efectivo a cada registro que entre en tu sistema."
-    },
-    5: {
-      title: "¡Empieza la Etapa 2 y activa tu imán de prospectos!",
-      nextStepLabel: "Paso 6: Tu página de captura",
-      description: "para revisar, personalizar y activar la página diseñada para convertir visitantes en prospectos todos los días."
-    },
-    6: {
-      title: "Prepara tus canales para atraer tráfico calificado",
-      nextStepLabel: "Paso 7: Creando tus Redes Sociales",
-      description: "para estructurar y optimizar tus perfiles estratégicamente y dirigir personas interesadas directo a tu embudo."
-    },
-    7: {
-      title: "¿Listo para atraer visitas con videos cortos virales?",
-      nextStepLabel: "Paso 8: Reels Magnéticos",
-      description: "para acceder a los ganchos y guiones probados que captan la atención en segundos y llevan prospectos a tu página."
-    },
-    8: {
-      title: "Multiplica tu alcance con tráfico orgánico constante",
-      nextStepLabel: "Paso 9: Estrategias de Atracción en YouTube",
-      description: "para aprovechar ideas y estructuras de video que atraen prospectos calificados en piloto automático día tras día."
-    },
-    9: {
-      title: "Convierte seguidores en prospectos con contenido visual",
-      nextStepLabel: "Paso 10: Carruseles Magnéticos",
-      description: "para utilizar secuencias visuales diseñadas psicológicamente para educar, generar confianza y disparar tus registros."
-    },
-    10: {
-      title: "Atrae compradores que ya están buscando una solución",
-      nextStepLabel: "Paso 11: Artículos Magnéticos",
-      description: "para publicar contenido optimizado que posiciona tu embudo frente a personas con alta intención de compra."
-    },
-    11: {
-      title: "Activa el recurso que dispara tus registros y tu comunidad",
-      nextStepLabel: "Paso 12: LeadMagnet de Whatsapp",
-      description: "para configurar la entrega de tu recurso gratuito y llevar a tus prospectos a un canal cercano de alta conversión."
-    },
-    12: {
-      title: "Convierte tus nuevos prospectos en ventas automáticas",
-      nextStepLabel: "Paso 13: Email Magnético (Conversión)",
-      description: "para implementar la secuencia de correos persuasivos enfocada en cerrar ventas desde los primeros días."
-    },
-    13: {
-      title: "Recupera ventas y mantén el interés a largo plazo",
-      nextStepLabel: "Paso 14: Email Magnético (Nutrición)",
-      description: "para seguir aportando valor automático y convertir a los prospectos que necesitan más confianza antes de comprar."
-    },
-    14: {
-      title: "Cierra con broche de oro: escala tus ventas por WhatsApp",
-      nextStepLabel: "Paso 15: Lanzamientos Magnéticos (WhatsApp)",
-      description: "para ejecutar mensajes y campañas de alto impacto que generan picos de ventas directo en tu comunidad."
-    }
-  };
+  const nextStepBanners: Record<number, { title: string; nextStepLabel: string; description: string }> = {};
+  IMPLEMENTATION_STEPS.forEach((step, idx) => {
+    const nextStep = IMPLEMENTATION_STEPS[idx + 1];
+    if (!nextStep) return;
+    const bannerCopy = NEXT_STEP_BANNER_BY_SECTION[step.sectionKey];
+    const nextNum = idx + 2;
+    nextStepBanners[idx + 1] = {
+      title: bannerCopy?.title || `¿Listo para continuar con el Paso ${nextNum}?`,
+      nextStepLabel: `Paso ${nextNum}: ${nextStep.title}`,
+      description: bannerCopy?.description || 'para seguir construyendo y optimizando tu sistema de ventas paso a paso.',
+    };
+  });
 
   const handleStepClick = (id: number) => {
     setActiveStep(id);
@@ -482,8 +389,9 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
   };
 
   const handleMarkAsCompleted = (id: number) => {
-    if (!completedSteps.includes(id)) {
-      setCompletedSteps(prev => [...prev, id]);
+    const key = getSectionByStepNumber(id);
+    if (!completedSections.includes(key)) {
+      setCompletedSections(prev => [...prev, key]);
     }
     // Automatically transition to next step if not last
     if (id < stepsList.length) {
@@ -502,7 +410,14 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
   const percentCompleted = Math.round((completedSteps.length / stepsList.length) * 100);
 
   return (
-    <ImplementationGuideContext.Provider value={{ completedSteps, onCompleteStep: handleCompleteStep }}>
+    <ImplementationGuideContext.Provider
+      value={{
+        completedSteps,
+        completedSections,
+        onCompleteStep: handleCompleteStep,
+        onCompleteSection: handleCompleteSection,
+      }}
+    >
     <div className="w-full text-slate-200 font-sans min-h-screen bg-[#060913] -mt-2 sm:-mt-4 -mx-1 sm:-mx-3">
       
       {/* Layout Grid */}
@@ -669,10 +584,10 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
               </nav>
             </div>
             
-            {/* Header del paso 1 */}
-            {activeStep === 1 && (
+            {/* Header del paso: Bienvenida e introducción */}
+            {currentStrategySection === 'onboarding' && (
               <StepHeaderCard 
-                stepNumber={1}
+                sectionKey="onboarding"
                 totalSteps={stepsList.length}
                 title="Bienvenida e introducción"
                 description="Conoce la plataforma, configura tus cuentas iniciales y aprende los fundamentos antes de lanzar tu primer producto."
@@ -680,16 +595,16 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
               />
             )}
 
-            {/* Contenido del Paso 1: Onboarding */}
-            {activeStep === 1 && (
+            {/* Contenido del Paso: Onboarding */}
+            {currentStrategySection === 'onboarding' && (
               <ProjectStrategy_Onboarding 
                 user={user}
                 isAdmin={isAdmin}
               />
             )}
 
-            {/* Header del paso 2 */}
-            {activeStep === 2 && (
+            {/* Header del paso: Tu Estrategia Digital */}
+            {currentStrategySection === 'summary' && (
               <div className="text-left mb-1">
                 <span className="inline-flex bg-[#102A1E] text-[#10B981] border border-[#10B981]/20 px-3.5 py-1.5 rounded-full text-[10px] sm:text-xs font-black uppercase tracking-wider items-center gap-2 shrink-0 shadow-sm">
                   <span className="w-2 h-2 bg-[#10B981] rounded-full animate-pulse"></span>
@@ -697,9 +612,9 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
                 </span>
               </div>
             )}
-            {activeStep === 2 && (
+            {currentStrategySection === 'summary' && (
               <StepHeaderCard 
-                stepNumber={2}
+                sectionKey="summary"
                 totalSteps={stepsList.length}
                 title="Tu Estrategia Digital"
                 description="Revisa el producto que vas a promocionar, cuánto puedes ganar por cada venta y cómo funcionará el sistema que hemos preparado para ti."
@@ -707,17 +622,18 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
               />
             )}
 
-            {/* Renderizar contenido del paso 2 (Estrategia Digital) */}
-            {activeStep === 2 && (
+            {/* Renderizar contenido: Estrategia Digital */}
+            {currentStrategySection === 'summary' && (
               <div className="space-y-6">
 
-                {/* Video Guía (Aparece arriba del todo en el Paso 1) */}
+                {/* Video Guía */}
                 <div className="bg-[#0B1120] border border-slate-800/90 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl">
                   <StepVideoContainer 
+                    sectionKey="summary"
                     posterImage="https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=1200&h=675"
                     videoUrl="https://www.youtube.com/embed/vGfXD9VbfXo?rel=0&controls=1&showinfo=0"
                     title="Entiende tu proyecto"
-                    stepNumber={activeStep}
+                    stepNumber={getStepNumberBySection('summary')}
                     user={user}
                     isAdmin={isAdmin}
                   />
@@ -1235,8 +1151,8 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
               </div>
             )}
 
-            {/* Paso 3: Conoce a tu Comprador Ideal */}
-            {activeStep === 3 && (
+            {/* Conoce a tu Comprador Ideal */}
+            {currentStrategySection === 'avatar' && (
               <ProjectStrategy_AvatarDiagnosis 
                 totalSteps={stepsList.length}
                 avatars={strategyData?.avatars || []} 
@@ -1251,18 +1167,18 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
               />
             )}
 
-            {/* Paso 4: Configura tus enlaces de afiliado */}
-            {activeStep === 4 && (
+            {/* Configura tus enlaces de afiliado */}
+            {currentStrategySection === 'hotlinks' && (
               <ProjectStrategy_Hotlinks totalSteps={stepsList.length} projectId={projectId || searchParams.get('id') || ''} />
             )}
 
-            {/* Paso 5: Leads capturados */}
-            {activeStep === 5 && (
+            {/* Leads capturados */}
+            {currentStrategySection === 'leads' && (
               <ProjectStrategy_Leads totalSteps={stepsList.length} projectId={projectId || searchParams.get('id') || ''} />
             )}
 
-            {/* Paso 6: Tu Página Web de Captura */}
-            {activeStep === 6 && (
+            {/* Tu Página Web de Captura */}
+            {currentStrategySection === 'web' && (
               <ProjectStrategy_WebSystem 
                 totalSteps={stepsList.length}
                 projectId={projectId || searchParams.get('id') || ''} 
@@ -1273,8 +1189,8 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
               />
             )}
 
-            {/* Paso 7: Creando tus Redes Sociales */}
-            {activeStep === 7 && (
+            {/* Creando tus Redes Sociales */}
+            {currentStrategySection === 'socials' && (
               <ProjectStrategy_Socials 
                 totalSteps={stepsList.length}
                 strategyData={strategyData}
@@ -1284,16 +1200,27 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
               />
             )}
 
-            {/* Paso 8: Tus videos de atracción (Hooks) */}
-            {activeStep === 8 && (
+            {/* Automatizando tus Redes Sociales (Buffer) */}
+            {currentStrategySection === 'buffer' && (
+              <ProjectStrategy_Buffer
+                totalSteps={stepsList.length}
+                overrideProjectId={projectId || searchParams.get('id') || ''}
+                user={user}
+                isAdmin={isAdmin}
+                onGoToNextStep={() => handleStrategySectionClick('hooks')}
+              />
+            )}
+
+            {/* Reels Magnéticos (Hooks) */}
+            {currentStrategySection === 'hooks' && (
               <ProjectStrategy_Hooks 
                 totalSteps={stepsList.length}
                 strategyData={strategyData}
               />
             )}
 
-            {/* Paso 9: Estrategias de Atracción en YouTube */}
-            {activeStep === 9 && (
+            {/* Estrategias de Atracción en YouTube */}
+            {currentStrategySection === 'youtube' && (
               <ProjectStrategy_YouTube 
                 totalSteps={stepsList.length}
                 strategyData={strategyData}
@@ -1301,16 +1228,16 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
               />
             )}
 
-            {/* Paso 10: Carruseles Magnéticos */}
-            {activeStep === 10 && (
+            {/* Carruseles Magnéticos */}
+            {currentStrategySection === 'carousels' && (
               <ProjectStrategy_Carousels 
                 totalSteps={stepsList.length}
                 strategyData={strategyData}
               />
             )}
 
-            {/* Paso 11: Tu Estrategia de Contenidos */}
-            {activeStep === 11 && (
+            {/* Artículos Magnéticos */}
+            {currentStrategySection === 'content' && (
               <ProjectStrategy_Content 
                 totalSteps={stepsList.length}
                 contentData={strategyData?.modules?.content || []}
@@ -1319,8 +1246,8 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
               />
             )}
 
-            {/* Paso 12: LeadMagnet de Whatsapp */}
-            {activeStep === 12 && (
+            {/* LeadMagnet de Whatsapp */}
+            {currentStrategySection === 'leadmagnet' && (
               <ProjectStrategy_LeadMagnet 
                 totalSteps={stepsList.length}
                 projectId={projectId || searchParams.get('id') || ''}
@@ -1330,8 +1257,8 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
               />
             )}
 
-            {/* Paso 13: Email Marketing (Conversión) */}
-            {activeStep === 13 && (
+            {/* Email Marketing (Conversión) */}
+            {currentStrategySection === 'email' && (
               <ProjectStrategy_Email 
                 totalSteps={stepsList.length}
                 projectId={projectId || searchParams.get('id') || undefined}
@@ -1342,8 +1269,8 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
               />
             )}
 
-            {/* Paso 14: Email Marketing (Nutrición) */}
-            {activeStep === 14 && (
+            {/* Email Marketing (Nutrición) */}
+            {currentStrategySection === 'evergreen' && (
               <ProjectStrategy_Evergreen 
                 totalSteps={stepsList.length}
                 projectId={projectId || searchParams.get('id') || ''}
@@ -1351,13 +1278,13 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
                 avatars={strategyData?.avatars || []}
                 linkedArticles={strategyData?.modules?.content || []}
                 onUpgrade={onUpgradeClick || (() => {})}
-                onGoToContent={() => setActiveStep(11)}
+                onGoToContent={() => handleStrategySectionClick('content')}
                 planLimits={user?.planLimits}
               />
             )}
 
-            {/* Paso 15: Scripts de WhatsApp (Lanzamientos) */}
-            {activeStep === 15 && (
+            {/* Scripts de WhatsApp (Lanzamientos) */}
+            {currentStrategySection === 'whatsapp' && (
               <ProjectStrategy_WhatsApp 
                 totalSteps={stepsList.length}
                 projectId={projectId || searchParams.get('id') || ''}
@@ -1367,8 +1294,8 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
               />
             )}
 
-            {/* Dinámico para otros pasos (Paso 16+) */}
-            {activeStep > 15 && (
+            {/* Dinámico para otros pasos futuros */}
+            {activeStep > stepsList.length && (
               <div className="bg-[#0B1120] border border-slate-800 rounded-2xl p-8 text-center space-y-6 shadow-xl">
                 
                 <div className="max-w-md mx-auto space-y-4">
@@ -1632,7 +1559,7 @@ export const ImplementationGuide: React.FC<ImplementationGuideProps> = ({
                     ¡Felicidades! Ya conoces todo tu sistema de ventas
                   </h3>
                   <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-                    Has recorrido los <strong className="text-white font-bold">15 pasos de tu Guía de Implementación</strong>. Ahora aplica cada etapa con constancia o regresa al inicio cuando quieras repasar cualquier módulo.
+                    Has recorrido los <strong className="text-white font-bold">{stepsList.length} pasos de tu Guía de Implementación</strong>. Ahora aplica cada etapa con constancia o regresa al inicio cuando quieras repasar cualquier módulo.
                   </p>
                 </div>
 
