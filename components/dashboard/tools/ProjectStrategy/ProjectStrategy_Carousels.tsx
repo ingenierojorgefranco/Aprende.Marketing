@@ -91,7 +91,7 @@ export const ProjectStrategy_Carousels: React.FC<ProjectStrategy_CarouselsProps>
 
     const fetchGlobalCarouselCount = async () => {
         try {
-            const summary = await api.getAnalyticsSummary();
+            const summary = await api.getAnalyticsSummary({ forceRefresh: true });
             if (summary && typeof summary.totalCarousels === 'number') {
                 setGlobalCarouselCount(summary.totalCarousels);
             }

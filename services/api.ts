@@ -1465,7 +1465,7 @@ export const api = {
         return data;
     },
   
-    getAnalyticsSummary: async (): Promise<{
+    getAnalyticsSummary: async (options?: { forceRefresh?: boolean }): Promise<{
         totalVisits: number;
         totalConversions: number;
         totalPages: number;
@@ -1485,7 +1485,7 @@ export const api = {
             const totalConversions = localPages.reduce((acc, p) => acc + p.conversions, 0);
             return Promise.resolve({ totalVisits, totalConversions, totalPages: localPages.length, totalArticles: localArticles.length, totalProjects: localProjects.length, totalHooks: 0, totalCarousels: 0 });
         }
-        if (apiCache.summary) return apiCache.summary;
+        if (!options?.forceRefresh && apiCache.summary) return apiCache.summary;
         const summary = await fetchWithFallback('/analytics/summary', { headers: getAuthHeaders() });
         apiCache.summary = summary;
         return summary;
@@ -3116,33 +3116,35 @@ export const api = {
 
     unlockSingleHook: async (projectId: string, masterHookId: string, isGenerated?: boolean): Promise<{ id: string }> => {
         if (isMockMode) return { id: `unlocked-${Date.now()}` };
-        apiCache.summary = null;
         const cleanMasterId = String(masterHookId).replace('available-', '');
-        return await fetchWithFallback('/hooks/unlock-single', {
+        const res = await fetchWithFallback('/hooks/unlock-single', {
             method: 'POST',
             headers: getAuthHeaders(),
             body: JSON.stringify({ projectId, masterHookId: cleanMasterId, isGenerated })
         });
+        apiCache.summary = null;
+        return res;
     },
 
     unlockMultipleHooks: async (projectId: string, masterHookIds?: string[], isGenerated?: boolean, count?: number): Promise<{ success: boolean; results: any[] }> => {
         if (isMockMode) return { success: true, results: (masterHookIds || []).map(id => ({ id: `unlocked-${id}-${Date.now()}` })) };
-        apiCache.summary = null;
         const cleanIds = (masterHookIds || []).map(id => String(id).replace('available-', '')).filter(Boolean);
-        return await fetchWithFallback('/hooks/unlock-multiple', {
+        const res = await fetchWithFallback('/hooks/unlock-multiple', {
             method: 'POST',
             headers: getAuthHeaders(),
             body: JSON.stringify({ projectId, masterHookIds: cleanIds, isGenerated, count: count || 3 })
         });
+        apiCache.summary = null;
+        return res;
     },
 
     unlockMoreHooks: async (projectId: string): Promise<{ success: boolean; count: number; message: string }> => {
         if (isMockMode) return { success: true, count: 10, message: "10 nuevos ganchos añadidos a tu estrategia." };
-        apiCache.summary = null;
         const res = await fetchWithFallback(`/hooks/unlock-more/${projectId}`, {
             method: 'POST',
             headers: getAuthHeaders()
         });
+        apiCache.summary = null;
         return res;
     },
 
@@ -3163,6 +3165,7 @@ export const api = {
             headers: getAuthHeaders(),
             body: JSON.stringify({ projectId, ...hookData })
         });
+        apiCache.summary = null;
         return res;
     },
 
@@ -3173,6 +3176,7 @@ export const api = {
             method: 'DELETE',
             headers: getAuthHeaders()
         });
+        apiCache.summary = null;
     },
 
     /* Métodos para el nuevo sistema dinámico de Carruseles Magnéticos - 28/09/2026 */
@@ -3233,6 +3237,7 @@ export const api = {
             method: 'POST',
             headers: getAuthHeaders()
         });
+        apiCache.summary = null;
         return res;
     },
 
@@ -3253,6 +3258,7 @@ export const api = {
             headers: getAuthHeaders(),
             body: JSON.stringify({ projectId, ...carouselData })
         });
+        apiCache.summary = null;
         return res;
     },
 
@@ -3263,6 +3269,7 @@ export const api = {
             method: 'DELETE',
             headers: getAuthHeaders()
         });
+        apiCache.summary = null;
     },
 
     generateFullWhatsAppSequence: async (projectId: string): Promise<{ messages: any[]; launchId: string }> => {

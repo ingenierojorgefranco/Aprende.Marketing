@@ -473,32 +473,43 @@ router.post('/unlock-multiple', async (req, res) => {
             return res.status(404).json({ error: "No se encontraron ganchos en la biblioteca maestra para desbloquear." });
         }
 
-        // 4. Clonar e insertar los ganchos reales extraídos de BD para el proyecto del usuario
+        // 4. Clonar e insertar los ganchos reales extraídos de BD en una sola transacción atómica
+        //    para que ninguna consulta concurrente (ej. /analytics/summary) observe un conteo parcial intermedio.
         const results = [];
-        for (const master of masterHooksToUnlock) {
-            const clonedContent = master.content_json ? (typeof master.content_json === 'string' ? master.content_json : JSON.stringify(master.content_json)) : null;
-            const [result] = await pool.query(
-                `INSERT INTO project_hooks (project_id, master_hook_id, title, psychological_strategy, content_json, is_generated)
-                 VALUES (?, ?, ?, ?, ?, ?)`,
-                [projectId, master.id, master.title, master.psychological_strategy, clonedContent, isGenerated ? 1 : 0]
-            );
+        const conn = await pool.getConnection();
+        try {
+            await conn.beginTransaction();
+            for (const master of masterHooksToUnlock) {
+                const clonedContent = master.content_json ? (typeof master.content_json === 'string' ? master.content_json : JSON.stringify(master.content_json)) : null;
+                const [result] = await conn.query(
+                    `INSERT INTO project_hooks (project_id, master_hook_id, title, psychological_strategy, content_json, is_generated)
+                     VALUES (?, ?, ?, ?, ?, ?)`,
+                    [projectId, master.id, master.title, master.psychological_strategy, clonedContent, isGenerated ? 1 : 0]
+                );
 
-            let parsedContent = null;
-            try {
-                parsedContent = master.content_json ? (typeof master.content_json === 'string' ? JSON.parse(master.content_json) : master.content_json) : null;
-            } catch (e) {
-                parsedContent = master.content_json;
+                let parsedContent = null;
+                try {
+                    parsedContent = master.content_json ? (typeof master.content_json === 'string' ? JSON.parse(master.content_json) : master.content_json) : null;
+                } catch (e) {
+                    parsedContent = master.content_json;
+                }
+
+                results.push({
+                    masterId: master.id,
+                    id: String(result.insertId),
+                    title: master.title,
+                    psychological_strategy: master.psychological_strategy,
+                    content_json: parsedContent,
+                    contentJson: parsedContent,
+                    isGenerated: true
+                });
             }
-
-            results.push({
-                masterId: master.id,
-                id: String(result.insertId),
-                title: master.title,
-                psychological_strategy: master.psychological_strategy,
-                content_json: parsedContent,
-                contentJson: parsedContent,
-                isGenerated: true
-            });
+            await conn.commit();
+        } catch (txErr) {
+            await conn.rollback();
+            throw txErr;
+        } finally {
+            conn.release();
         }
 
         if (

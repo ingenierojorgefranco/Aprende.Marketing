@@ -109,7 +109,7 @@ export const ProjectStrategy_Hooks: React.FC<ProjectStrategy_HooksProps> = ({
 
   const fetchGlobalHookCount = async () => {
     try {
-      const summary = await api.getAnalyticsSummary();
+      const summary = await api.getAnalyticsSummary({ forceRefresh: true });
       if (summary && typeof summary.totalHooks === 'number') {
         setGlobalHookCount(summary.totalHooks);
       }
@@ -1041,6 +1041,7 @@ export const ProjectStrategy_Hooks: React.FC<ProjectStrategy_HooksProps> = ({
             };
             const res = await api.createProjectHook(projectId, hookData);
             await loadHooksData(res?.id);
+            await fetchGlobalHookCount();
             setActiveTab('generated');
             setCurrentPage(1);
             
@@ -1064,6 +1065,7 @@ export const ProjectStrategy_Hooks: React.FC<ProjectStrategy_HooksProps> = ({
         try {
             await api.deleteProjectHook(currentHook.id);
             await loadHooksData();
+            await fetchGlobalHookCount();
             setActiveHook(0);
             setActiveLibraryHook(0);
             alert("Gancho eliminado correctamente.");
