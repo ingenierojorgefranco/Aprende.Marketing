@@ -12,6 +12,11 @@ import { UpgradeModal } from '../../UpgradeModal';
 import { ProjectCarousel } from '../../../../types';
 import { StepHeaderCard } from '../../wizard/StepHeaderCard';
 import { StepVideoContainer } from '../../wizard/StepVideoContainer';
+import {
+    sortFilesNaturally,
+    computeTargetSlideNumbers,
+    mergeUploadedImagesIntoSlides,
+} from '../../../../utils/carouselBulkUpload';
 
 interface ProjectStrategy_CarouselsProps {
     totalSteps?: number;
@@ -153,6 +158,33 @@ export const ProjectStrategy_Carousels: React.FC<ProjectStrategy_CarouselsProps>
     const [activeLibraryIdx, setActiveLibraryIdx] = useState(0);
     const [currentSlideIdx, setCurrentSlideIdx] = useState(0);
     const [uploadingImageIdx, setUploadingImageIdx] = useState<number | null>(null);
+
+    // Subida en bloque de slides (solo Admin)
+    type BulkQueueItem = {
+        id: string;
+        file: File;
+        previewUrl: string;
+        status: 'pending' | 'uploading' | 'done' | 'error';
+        error?: string;
+    };
+    const bulkFileInputRef = useRef<HTMLInputElement | null>(null);
+    const bulkQueueRef = useRef<BulkQueueItem[]>([]);
+    const [bulkQueue, setBulkQueue] = useState<BulkQueueItem[]>([]);
+    const [showBulkModal, setShowBulkModal] = useState(false);
+    const [isBulkUploading, setIsBulkUploading] = useState(false);
+    const [bulkProgress, setBulkProgress] = useState<{ completed: number; total: number }>({ completed: 0, total: 0 });
+    const [bulkBanner, setBulkBanner] = useState<{ type: 'success' | 'warning' | 'error'; message: string } | null>(null);
+    const [bulkModalNotice, setBulkModalNotice] = useState<{ type: 'warning' | 'error'; message: string } | null>(null);
+
+    useEffect(() => {
+        bulkQueueRef.current = bulkQueue;
+    }, [bulkQueue]);
+
+    useEffect(() => {
+        return () => {
+            bulkQueueRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+        };
+    }, []);
 
     const [activeKitTab, setActiveKitTab] = useState<'slides' | 'caption'>('slides');
     const [searchTerm, setSearchTerm] = useState('');
@@ -549,6 +581,221 @@ export const ProjectStrategy_Carousels: React.FC<ProjectStrategy_CarouselsProps>
             console.error("Error adding slide:", err);
         }
     };
+
+    const handleOpenBulkPicker = () => {
+        if (!currentCarousel || isBulkUploading) return;
+        if (bulkFileInputRef.current) {
+            bulkFileInputRef.current.value = '';
+            bulkFileInputRef.current.click();
+        }
+    };
+
+    const handleBulkFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const rawFiles = Array.from(e.target.files || []);
+        e.target.value = '';
+        if (rawFiles.length === 0) return;
+
+        const imageFiles = rawFiles.filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|avif)$/i.test(f.name));
+        if (imageFiles.length === 0) {
+            setBulkBanner({
+                type: 'error',
+                message: 'Solo se pueden subir archivos de imagen (PNG, JPG, WEBP, GIF).',
+            });
+            return;
+        }
+
+        const existingFiles = showBulkModal ? bulkQueue.map((item) => item.file) : [];
+        if (!showBulkModal) {
+            bulkQueue.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+        }
+
+        const combinedSorted = sortFilesNaturally([...existingFiles, ...imageFiles]);
+        const nextQueue: BulkQueueItem[] = combinedSorted.map((file, idx) => {
+            const existingItem = showBulkModal ? bulkQueue.find((item) => item.file === file) : undefined;
+            if (existingItem) {
+                return existingItem;
+            }
+            return {
+                id: `${Date.now()}-${idx}-${file.name}-${file.size}`,
+                file,
+                previewUrl: URL.createObjectURL(file),
+                status: 'pending',
+            };
+        });
+
+        setBulkModalNotice(
+            imageFiles.length < rawFiles.length
+                ? {
+                      type: 'warning',
+                      message: `Se omitieron ${rawFiles.length - imageFiles.length} archivo(s) que no eran imágenes.`,
+                  }
+                : null
+        );
+        setBulkProgress({ completed: 0, total: nextQueue.length });
+        setBulkQueue(nextQueue);
+        setShowBulkModal(true);
+    };
+
+    const handleCloseBulkModal = () => {
+        if (isBulkUploading) return;
+        bulkQueue.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+        setBulkQueue([]);
+        setBulkModalNotice(null);
+        setBulkProgress({ completed: 0, total: 0 });
+        setShowBulkModal(false);
+    };
+
+    const handleRemoveBulkItem = (itemId: string) => {
+        if (isBulkUploading) return;
+        setBulkQueue((prev) => {
+            const target = prev.find((item) => item.id === itemId);
+            if (target) URL.revokeObjectURL(target.previewUrl);
+            const next = prev.filter((item) => item.id !== itemId);
+            if (next.length === 0) {
+                setShowBulkModal(false);
+                setBulkModalNotice(null);
+            }
+            return next;
+        });
+    };
+
+    const handleMoveBulkItem = (index: number, direction: -1 | 1) => {
+        if (isBulkUploading) return;
+        setBulkQueue((prev) => {
+            const targetIdx = index + direction;
+            if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+            const copy = [...prev];
+            const [moved] = copy.splice(index, 1);
+            copy.splice(targetIdx, 0, moved);
+            return copy;
+        });
+    };
+
+    const handleConfirmBulkUpload = async () => {
+        if (!currentCarousel || isBulkUploading || bulkQueue.length === 0) return;
+
+        const targetCarousel = currentCarousel;
+        const itemsSnapshot = [...bulkQueue];
+        const total = itemsSnapshot.length;
+
+        setIsBulkUploading(true);
+        setBulkModalNotice(null);
+        setBulkProgress({ completed: 0, total });
+        setBulkQueue((prev) => prev.map((item) => ({ ...item, status: 'pending', error: undefined })));
+
+        const uploadedUrls: (string | null)[] = new Array(total).fill(null);
+        const failedItems: BulkQueueItem[] = [];
+        let completedCount = 0;
+        let nextIndex = 0;
+        const CONCURRENCY = Math.min(3, total);
+
+        const uploadWorker = async () => {
+            while (nextIndex < total) {
+                const currentIdx = nextIndex;
+                nextIndex += 1;
+                const item = itemsSnapshot[currentIdx];
+
+                setBulkQueue((prev) =>
+                    prev.map((q) => (q.id === item.id ? { ...q, status: 'uploading', error: undefined } : q))
+                );
+
+                try {
+                    const res = await api.uploadFile(item.file, {
+                        projectId,
+                        folderType: 'carrouseles',
+                        carouselId: targetCarousel.id,
+                    });
+                    uploadedUrls[currentIdx] = res.url;
+                    setBulkQueue((prev) =>
+                        prev.map((q) => (q.id === item.id ? { ...q, status: 'done' } : q))
+                    );
+                } catch (err: any) {
+                    const errMsg = err?.message || 'Error al subir archivo';
+                    failedItems.push({ ...item, status: 'error', error: errMsg });
+                    setBulkQueue((prev) =>
+                        prev.map((q) => (q.id === item.id ? { ...q, status: 'error', error: errMsg } : q))
+                    );
+                } finally {
+                    completedCount += 1;
+                    setBulkProgress({ completed: completedCount, total });
+                }
+            }
+        };
+
+        try {
+            await Promise.all(Array.from({ length: CONCURRENCY }, () => uploadWorker()));
+
+            const successfulUrls = uploadedUrls.filter((u): u is string => Boolean(u));
+
+            if (successfulUrls.length > 0) {
+                const existingSlides = targetCarousel.contentJson?.slides || [];
+                const updatedSlides = mergeUploadedImagesIntoSlides(existingSlides, successfulUrls);
+                const newContentJson = {
+                    ...(targetCarousel.contentJson || {}),
+                    slides: updatedSlides,
+                };
+
+                await api.updateProjectCarousel(targetCarousel.id, {
+                    contentJson: newContentJson,
+                });
+
+                setCarousels((prev) =>
+                    prev.map((c) => (c.id === targetCarousel.id ? { ...c, contentJson: newContentJson } : c))
+                );
+                if (activeTab === 'library') {
+                    setLibraryCarousels((prev) =>
+                        prev.map((c) => (c.id === targetCarousel.id ? { ...c, contentJson: newContentJson } : c))
+                    );
+                }
+                setCurrentSlideIdx(Math.max(0, updatedSlides.length - 1));
+            }
+
+            if (failedItems.length === 0) {
+                itemsSnapshot.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+                setBulkQueue([]);
+                setShowBulkModal(false);
+                setBulkBanner({
+                    type: 'success',
+                    message: `Se subieron y guardaron ${successfulUrls.length} slide${successfulUrls.length === 1 ? '' : 's'} en orden correctamente.`,
+                });
+                setTimeout(() => setBulkBanner(null), 5000);
+            } else {
+                // Conservar únicamente los que fallaron para poder reintentarlos sin perder los ya guardados
+                const failedIds = new Set(failedItems.map((f) => f.id));
+                itemsSnapshot.forEach((item) => {
+                    if (!failedIds.has(item.id)) {
+                        URL.revokeObjectURL(item.previewUrl);
+                    }
+                });
+                setBulkQueue(failedItems);
+                setBulkModalNotice({
+                    type: 'warning',
+                    message:
+                        successfulUrls.length > 0
+                            ? `Se guardaron ${successfulUrls.length} imagen(es) correctamente, pero ${failedItems.length} fallaron. Puedes reintentar las pendientes abajo.`
+                            : `No se pudo subir ninguna imagen (${failedItems.length} con error). Revisa tu conexión e inténtalo de nuevo.`,
+                });
+            }
+        } catch (err: any) {
+            console.error('Error saving bulk uploaded slides:', err);
+            setBulkModalNotice({
+                type: 'error',
+                message: `Las imágenes se subieron, pero ocurrió un error al guardar el carrusel: ${err?.message || 'Error desconocido'}.`,
+            });
+        } finally {
+            setIsBulkUploading(false);
+        }
+    };
+
+    const bulkTargetSlideNumbers = useMemo(() => {
+        const existingSlides = currentCarousel?.contentJson?.slides || [];
+        return computeTargetSlideNumbers(existingSlides, bulkQueue.length);
+    }, [currentCarousel, bulkQueue.length]);
+
+    const emptyExistingSlidesCount = useMemo(() => {
+        const existingSlides = currentCarousel?.contentJson?.slides || [];
+        return existingSlides.filter((s: any) => !s?.image || !String(s.image).trim()).length;
+    }, [currentCarousel]);
 
     // Handle single unlock
     const handleUnlockSingle = async (masterId: string) => {
@@ -1293,15 +1540,56 @@ export const ProjectStrategy_Carousels: React.FC<ProjectStrategy_CarouselsProps>
                                                 </div>
                                             ))}
 
-                                            {/* Add Slide Button at the very bottom for Admin */}
-                                            {isRealAdmin && (
-                                                <div className="pt-4 border-t border-white/5 flex justify-center w-full">
+                                            {/* Bulk upload feedback banner */}
+                                            {isRealAdmin && bulkBanner && (
+                                                <div
+                                                    className={`p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+                                                        bulkBanner.type === 'success'
+                                                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                                                            : bulkBanner.type === 'warning'
+                                                              ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                                                              : 'bg-red-500/10 border-red-500/30 text-red-300'
+                                                    }`}
+                                                >
+                                                    <div className="flex items-center gap-2">
+                                                        {bulkBanner.type === 'success' ? (
+                                                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                                        ) : (
+                                                            <AlertTriangle className="w-4 h-4 shrink-0" />
+                                                        )}
+                                                        <span>{bulkBanner.message}</span>
+                                                    </div>
                                                     <button
+                                                        type="button"
+                                                        onClick={() => setBulkBanner(null)}
+                                                        className="text-current opacity-70 hover:opacity-100 cursor-pointer"
+                                                    >
+                                                        <X className="w-4 h-4" />
+                                                    </button>
+                                                </div>
+                                            )}
+
+                                            {/* Add Slide & Bulk Upload Buttons at the very bottom for Admin */}
+                                            {isRealAdmin && (
+                                                <div className="pt-4 border-t border-white/5 flex flex-wrap items-center justify-center gap-3 w-full">
+                                                    <button
+                                                        type="button"
                                                         onClick={handleAddSlide}
-                                                        className="py-3 px-6 bg-orange-600 hover:bg-orange-500 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer shadow-md mx-auto"
+                                                        disabled={isBulkUploading}
+                                                        className="py-3 px-6 bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer shadow-md"
                                                     >
                                                         <Plus className="w-4 h-4" />
                                                         Añadir Slide
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleOpenBulkPicker}
+                                                        disabled={isBulkUploading}
+                                                        className="py-3 px-6 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-orange-300 hover:text-white border border-orange-500/40 hover:border-orange-400 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer shadow-md"
+                                                        title="Selecciona varias imágenes numeradas (1, 2, 3...) para crear cada slide automáticamente"
+                                                    >
+                                                        <UploadCloud className="w-4 h-4 text-orange-400" />
+                                                        Subir en bloque
                                                     </button>
                                                 </div>
                                             )}
@@ -1310,13 +1598,24 @@ export const ProjectStrategy_Carousels: React.FC<ProjectStrategy_CarouselsProps>
                                         <div className="p-8 text-center bg-slate-900/30 rounded-3xl text-slate-500 max-w-4xl mx-auto w-full">
                                             <p className="mb-4">No hay slides en este carrusel.</p>
                                             {isRealAdmin && (
-                                                <div className="flex justify-center">
+                                                <div className="flex flex-wrap items-center justify-center gap-3">
                                                     <button
+                                                        type="button"
                                                         onClick={handleAddSlide}
-                                                        className="py-2.5 px-4 bg-orange-600 hover:bg-orange-500 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer shadow-md mx-auto"
+                                                        disabled={isBulkUploading}
+                                                        className="py-2.5 px-4 bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer shadow-md"
                                                     >
                                                         <Plus className="w-4 h-4" />
                                                         Añadir primer Slide
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleOpenBulkPicker}
+                                                        disabled={isBulkUploading}
+                                                        className="py-2.5 px-4 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-orange-300 hover:text-white border border-orange-500/40 hover:border-orange-400 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer shadow-md"
+                                                    >
+                                                        <UploadCloud className="w-4 h-4 text-orange-400" />
+                                                        Subir en bloque
                                                     </button>
                                                 </div>
                                             )}
@@ -1434,6 +1733,241 @@ export const ProjectStrategy_Carousels: React.FC<ProjectStrategy_CarouselsProps>
                         <div className="p-8 bg-black/40 border-t border-white/5 flex gap-4 shrink-0">
                             <button onClick={() => setShowConfirmModal(false)} className="flex-1 py-4 rounded-xl bg-white/5 text-gray-300 font-black text-xs sm:text-sm uppercase tracking-widest hover:bg-white/10 transition-all cursor-pointer">No, cancelar</button>
                             <button onClick={() => { setShowConfirmModal(false); handleUnlockSingle(currentCarousel.id); }} className="flex-1 py-4 rounded-xl bg-gradient-to-r from-[#FF5D1E] to-orange-600 text-white font-black text-xs sm:text-sm uppercase tracking-widest shadow-lg shadow-orange-900/20 transform hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer">Sí, Diseñar Carrusel</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Input oculto para selección múltiple de imágenes en bloque (Admin) */}
+            {isRealAdmin && (
+                <input
+                    ref={bulkFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={handleBulkFilesSelected}
+                />
+            )}
+
+            {/* Modal de Vista Previa y Subida en Bloque de Slides (Admin) */}
+            {isRealAdmin && showBulkModal && (
+                <div
+                    className="fixed inset-0 z-[260] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in"
+                    onClick={handleCloseBulkModal}
+                >
+                    <div
+                        className="bg-[#0B0B10] border border-orange-500/25 rounded-3xl w-full max-w-4xl max-h-[88vh] shadow-2xl overflow-hidden flex flex-col"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="h-1 w-full bg-gradient-to-r from-[#FF5D1E] to-amber-500 shrink-0" />
+
+                        {/* Header */}
+                        <div className="p-5 sm:p-6 border-b border-white/10 flex items-start justify-between gap-4 shrink-0">
+                            <div className="space-y-1 text-left">
+                                <div className="flex items-center gap-2">
+                                    <UploadCloud className="w-5 h-5 text-[#FF5D1E]" />
+                                    <h3 className="text-lg sm:text-xl font-black text-white">
+                                        Subir Slides en Bloque ({bulkQueue.length})
+                                    </h3>
+                                </div>
+                                <p className="text-xs sm:text-sm text-zinc-400">
+                                    Imágenes ordenadas automáticamente por numeración natural (1, 2, 3… 10). Verifica el orden o ajústalo antes de subir.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={handleCloseBulkModal}
+                                disabled={isBulkUploading}
+                                className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white transition-all cursor-pointer disabled:opacity-40"
+                                title="Cerrar"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+
+                        {/* Notices & Progress */}
+                        <div className="px-5 sm:px-6 pt-4 space-y-3 shrink-0">
+                            {emptyExistingSlidesCount > 0 && !isBulkUploading && (
+                                <div className="p-3 rounded-xl bg-orange-500/10 border border-orange-500/20 text-xs text-orange-200 flex items-center gap-2 text-left">
+                                    <Sparkles className="w-4 h-4 text-orange-400 shrink-0" />
+                                    <span>
+                                        Detectamos {emptyExistingSlidesCount} slide{emptyExistingSlidesCount === 1 ? '' : 's'} sin imagen en este carrusel: se rellenará{emptyExistingSlidesCount === 1 ? '' : 'n'} primero y el resto se añadirá al final.
+                                    </span>
+                                </div>
+                            )}
+
+                            {bulkModalNotice && (
+                                <div
+                                    className={`p-3 rounded-xl border text-xs flex items-center gap-2 text-left ${
+                                        bulkModalNotice.type === 'warning'
+                                            ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                                            : 'bg-red-500/10 border-red-500/30 text-red-300'
+                                    }`}
+                                >
+                                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                                    <span>{bulkModalNotice.message}</span>
+                                </div>
+                            )}
+
+                            {isBulkUploading && (
+                                <div className="p-4 rounded-xl bg-black/50 border border-orange-500/20 space-y-2">
+                                    <div className="flex items-center justify-between text-xs font-bold">
+                                        <span className="text-orange-300 flex items-center gap-2">
+                                            <Loader2 className="w-4 h-4 animate-spin text-[#FF5D1E]" />
+                                            Subiendo imágenes a Google Cloud Storage…
+                                        </span>
+                                        <span className="text-white">
+                                            {bulkProgress.completed} / {bulkProgress.total}
+                                        </span>
+                                    </div>
+                                    <div className="w-full h-2 bg-zinc-800 rounded-full overflow-hidden">
+                                        <div
+                                            className="h-full bg-gradient-to-r from-[#FF5D1E] to-amber-500 transition-all duration-300"
+                                            style={{
+                                                width: `${bulkProgress.total > 0 ? Math.round((bulkProgress.completed / bulkProgress.total) * 100) : 0}%`,
+                                            }}
+                                        />
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Preview Grid */}
+                        <div className="p-5 sm:p-6 overflow-y-auto flex-1">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                                {bulkQueue.map((item, idx) => {
+                                    const targetSlideNum = bulkTargetSlideNumbers[idx] ?? idx + 1;
+                                    return (
+                                        <div
+                                            key={item.id}
+                                            className={`bg-black/60 rounded-2xl border overflow-hidden flex flex-col transition-all ${
+                                                item.status === 'done'
+                                                    ? 'border-emerald-500/50'
+                                                    : item.status === 'error'
+                                                      ? 'border-red-500/60'
+                                                      : item.status === 'uploading'
+                                                        ? 'border-orange-500/60'
+                                                        : 'border-white/10'
+                                            }`}
+                                        >
+                                            <div className="relative h-36 bg-zinc-950 overflow-hidden">
+                                                <img
+                                                    src={item.previewUrl}
+                                                    alt={item.file.name}
+                                                    className="w-full h-full object-cover"
+                                                />
+                                                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/80 border border-orange-500/40 text-[10px] font-black uppercase tracking-wider text-orange-300">
+                                                    Slide {targetSlideNum}
+                                                </span>
+
+                                                {!isBulkUploading && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleRemoveBulkItem(item.id)}
+                                                        className="absolute top-2 right-2 p-1 rounded-full bg-black/80 hover:bg-red-600 text-zinc-300 hover:text-white border border-white/10 transition-colors cursor-pointer"
+                                                        title="Quitar imagen"
+                                                    >
+                                                        <X className="w-3.5 h-3.5" />
+                                                    </button>
+                                                )}
+
+                                                {item.status === 'uploading' && (
+                                                    <div className="absolute inset-0 bg-black/65 flex items-center justify-center">
+                                                        <Loader2 className="w-6 h-6 animate-spin text-[#FF5D1E]" />
+                                                    </div>
+                                                )}
+                                                {item.status === 'done' && (
+                                                    <div className="absolute inset-0 bg-emerald-950/55 flex items-center justify-center">
+                                                        <CheckCircle2 className="w-7 h-7 text-emerald-400" />
+                                                    </div>
+                                                )}
+                                                {item.status === 'error' && (
+                                                    <div className="absolute inset-0 bg-red-950/70 flex flex-col items-center justify-center p-2 text-center">
+                                                        <AlertTriangle className="w-5 h-5 text-red-400 mb-1" />
+                                                        <span className="text-[10px] text-red-200 font-semibold line-clamp-2">
+                                                            {item.error || 'Error al subir'}
+                                                        </span>
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            <div className="p-2.5 flex items-center justify-between gap-2 bg-zinc-950/80 border-t border-white/5">
+                                                <span
+                                                    className="text-[11px] text-zinc-300 truncate flex-1 text-left"
+                                                    title={item.file.name}
+                                                >
+                                                    {item.file.name}
+                                                </span>
+                                                {!isBulkUploading && bulkQueue.length > 1 && (
+                                                    <div className="flex items-center gap-1 shrink-0">
+                                                        <button
+                                                            type="button"
+                                                            disabled={idx === 0}
+                                                            onClick={() => handleMoveBulkItem(idx, -1)}
+                                                            className="p-1 rounded bg-white/5 hover:bg-white/15 text-zinc-300 disabled:opacity-25 cursor-pointer"
+                                                            title="Mover antes"
+                                                        >
+                                                            <ChevronLeft className="w-3.5 h-3.5" />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            disabled={idx === bulkQueue.length - 1}
+                                                            onClick={() => handleMoveBulkItem(idx, 1)}
+                                                            className="p-1 rounded bg-white/5 hover:bg-white/15 text-zinc-300 disabled:opacity-25 cursor-pointer"
+                                                            title="Mover después"
+                                                        >
+                                                            <ChevronRight className="w-3.5 h-3.5" />
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
+                        {/* Footer */}
+                        <div className="p-5 sm:p-6 bg-black/50 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                            <button
+                                type="button"
+                                onClick={handleOpenBulkPicker}
+                                disabled={isBulkUploading}
+                                className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer disabled:opacity-40"
+                            >
+                                <Plus className="w-4 h-4 text-orange-400" />
+                                Añadir más imágenes
+                            </button>
+
+                            <div className="flex items-center gap-3 ml-auto">
+                                <button
+                                    type="button"
+                                    onClick={handleCloseBulkModal}
+                                    disabled={isBulkUploading}
+                                    className="px-5 py-3 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 text-xs font-black uppercase tracking-wider transition-all cursor-pointer disabled:opacity-40"
+                                >
+                                    Cancelar
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleConfirmBulkUpload}
+                                    disabled={isBulkUploading || bulkQueue.length === 0}
+                                    className="px-6 py-3 rounded-xl bg-gradient-to-r from-[#FF5D1E] to-orange-600 hover:brightness-110 disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider flex items-center gap-2 shadow-lg shadow-orange-950/30 transition-all cursor-pointer"
+                                >
+                                    {isBulkUploading ? (
+                                        <>
+                                            <Loader2 className="w-4 h-4 animate-spin" />
+                                            Subiendo ({bulkProgress.completed}/{bulkProgress.total})…
+                                        </>
+                                    ) : (
+                                        <>
+                                            <UploadCloud className="w-4 h-4" />
+                                            Subir y añadir {bulkQueue.length} {bulkQueue.length === 1 ? 'slide' : 'slides'}
+                                        </>
+                                    )}
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
