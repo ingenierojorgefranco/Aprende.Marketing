@@ -22,6 +22,11 @@ import {
   buildDreamhostGenericAffiliateLink,
   DREAMHOST_SOURCES
 } from '../commercialTrackingService.js';
+import {
+  stitchHostingVisitSession,
+  handleHostingAnalyticsConsentRevocation,
+  closeHostingVisitSessionsForUser
+} from '../hostingAnalyticsService.js';
 
 const router = express.Router();
 
@@ -555,6 +560,19 @@ router.post('/register', async (req, res) => {
     await logSystemActivity(newUser.id, newUser.name, 'REGISTER', 'user', newUser.id, { email });
     await recordCommercialMilestone(newUser.id, 'user_registered');
 
+    // Fase 1 Analítica /hosting: vinculación opcional verificada de sesión anónima (no bloqueante)
+    if (req.body?.hostingSession?.visitSessionId && req.body?.hostingSession?.sessionSecret) {
+      try {
+        await stitchHostingVisitSession({
+          userId: newUser.id,
+          visitSessionId: req.body.hostingSession.visitSessionId,
+          sessionSecret: req.body.hostingSession.sessionSecret
+        });
+      } catch (stitchErr) {
+        console.warn(`[HostingAnalytics] Stitch opcional omitido en register user_id=${newUser.id}: code=${stitchErr?.code || 'UNKNOWN'}`);
+      }
+    }
+
     // Sincronizar automáticamente en segundo plano con Systeme.io Global
     systemeIoService.syncUserToGlobalSystemeIo(newUser.id, email, name || 'Usuario')
       .then(res => console.log(`[AUTH Register] Resultado de syncUserToGlobalSystemeIo para ID ${newUser.id} (${email}): ${res}`))
@@ -579,11 +597,23 @@ router.put('/me/consent', authMiddleware, async (req, res) => {
       policyVersion
     });
 
+    // Fase 1 Analítica /hosting: reflejar revocación/reducción de consentimiento sin bloquear ni tocar datos operativos
+    let hostingAnalyticsRevocation = null;
+    try {
+      hostingAnalyticsRevocation = await handleHostingAnalyticsConsentRevocation(req.user.id, {
+        analytics,
+        marketing
+      });
+    } catch (haErr) {
+      console.warn(`[HostingAnalytics] Revocación de consentimiento omitida user_id=${req.user?.id}: code=${haErr?.code || 'UNKNOWN'}`);
+    }
+
     await logSystemActivity(req.user.id, null, 'CONSENT_UPDATED', 'user_attribution', String(req.user.id), {
       analytics,
       marketing,
       consentStatus: result.consentStatus,
-      identifiersPurged: result.identifiersPurged
+      identifiersPurged: result.identifiersPurged,
+      hostingAnalyticsAction: hostingAnalyticsRevocation?.action || null
     });
 
     res.json({
@@ -664,6 +694,19 @@ router.post('/login', async (req, res) => {
     await logSystemActivity(user.id, user.name, 'LOGIN', 'user', user.id, { ip: req.ip });
     await recordCommercialMilestone(user.id, 'user_login');
 
+    // Fase 1 Analítica /hosting: vinculación opcional verificada de sesión anónima (no bloqueante)
+    if (req.body?.hostingSession?.visitSessionId && req.body?.hostingSession?.sessionSecret) {
+      try {
+        await stitchHostingVisitSession({
+          userId: user.id,
+          visitSessionId: req.body.hostingSession.visitSessionId,
+          sessionSecret: req.body.hostingSession.sessionSecret
+        });
+      } catch (stitchErr) {
+        console.warn(`[HostingAnalytics] Stitch opcional omitido en login user_id=${user.id}: code=${stitchErr?.code || 'UNKNOWN'}`);
+      }
+    }
+
     const planLimits = await getEffectiveLimits(user.id);
 
     const userResponse = {
@@ -703,6 +746,11 @@ router.post('/logout', authMiddleware, async (req, res) => {
         const [rows] = await pool.query('SELECT name FROM users WHERE id = ?', [req.user.id]);
         const name = rows[0]?.name || 'Usuario';
         await logSystemActivity(req.user.id, name, 'LOGOUT', 'user', req.user.id, { ip: req.ip });
+        try {
+          await closeHostingVisitSessionsForUser(req.user.id);
+        } catch (closeErr) {
+          console.warn(`[HostingAnalytics] Cierre de sesiones omitido en logout user_id=${req.user?.id}: code=${closeErr?.code || 'UNKNOWN'}`);
+        }
         res.json({ success: true });
     } catch (e) {
         res.json({ success: true });

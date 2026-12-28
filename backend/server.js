@@ -24,6 +24,7 @@ import carouselRoutes from './routes/carouselRoutes.js';
 import masterStepVideoRoutes from './routes/masterStepVideoRoutes.js';
 import uploadRoutes from "./routes/uploadRoutes.js";
 import biRoutes from './routes/biRoutes.js';
+import hostingAnalyticsRoutes from './routes/hostingAnalyticsRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -48,19 +49,23 @@ app.use('/api', webhookRoutes);
 // ======================================================
 //  GLOBAL MIDDLEWARE (Body Parsers)
 // ======================================================
-// Evita parsear cuerpos en `/api/bi/v1/*` con el parser global de 50 MB:
-// los 7 endpoints GET no admiten cuerpo y `POST /api/bi/v1/users/lookup`
-// aplica su propio parser JSON estricto (<= 1 KB) tras autenticación y sin volcar cuerpos en logs.
-const skipForBiApi = (middleware) => (req, res, next) => {
-  if (req.path === '/api/bi/v1' || req.path.startsWith('/api/bi/v1/')) {
+// Evita parsear cuerpos en `/api/bi/v1/*` y `/api/hosting-analytics/*` con el parser global de 50 MB:
+// cada módulo aplica su propio parser estricto (<= 1 KB en BI lookup, <= 16 KB en ingesta /hosting, <= 2 KB en stitch).
+const skipForStrictBodyRoutes = (middleware) => (req, res, next) => {
+  if (
+    req.path === '/api/bi/v1' ||
+    req.path.startsWith('/api/bi/v1/') ||
+    req.path === '/api/hosting-analytics' ||
+    req.path.startsWith('/api/hosting-analytics/')
+  ) {
     return next();
   }
   return middleware(req, res, next);
 };
-app.use(skipForBiApi(express.json({ limit: '50mb' })));
-app.use(skipForBiApi(express.urlencoded({ limit: '50mb', extended: true })));
-app.use(skipForBiApi(bodyParser.json({ limit: '50mb' })));
-app.use(skipForBiApi(bodyParser.urlencoded({ limit: '50mb', extended: true })));
+app.use(skipForStrictBodyRoutes(express.json({ limit: '50mb' })));
+app.use(skipForStrictBodyRoutes(express.urlencoded({ limit: '50mb', extended: true })));
+app.use(skipForStrictBodyRoutes(bodyParser.json({ limit: '50mb' })));
+app.use(skipForStrictBodyRoutes(bodyParser.urlencoded({ limit: '50mb', extended: true })));
 
 // ======================================================
 //  REDIRECCIÓN WWW → DOMINIO RAÍZ (GENÉRICO)
@@ -114,6 +119,7 @@ app.use('/api/carousels', carouselRoutes);
 app.use('/api/master-step-videos', masterStepVideoRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/bi/v1', biRoutes);
+app.use('/api/hosting-analytics', hostingAnalyticsRoutes);
 
 // ======================================================
 //  REDIRECCIONES DIRECTAS EN SERVIDOR

@@ -4,6 +4,7 @@ import {
     backfillMasterStepVideoSectionKeys,
     seedEmptyMasterStepSections
 } from './implementationStepsConfig.js';
+import { ensureHostingAnalyticsTables } from './hostingAnalyticsSchema.js';
 
 /**
  * Helper para añadir columnas de forma segura en MySQL (idempotente)
@@ -447,6 +448,9 @@ const initDb = async () => {
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+        // 12B. ANALÍTICA COMERCIAL DE /hosting (Fase 1 - Tablas nuevas sin alterar tablas comerciales existentes)
+        await ensureHostingAnalyticsTables(connection, { userIdType });
 
         await connection.query(`CREATE TABLE IF NOT EXISTS crm_contacts (
             id INT AUTO_INCREMENT PRIMARY KEY,

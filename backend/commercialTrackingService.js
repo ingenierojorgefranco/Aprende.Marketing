@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import pool from './db.js';
 import { getUserAttributionWithDiagnostic } from './attributionService.js';
 import { getUserCommercialActivity } from './commercialActivityService.js';
+import { syncDreamhostOperationAnalyticsEvents } from './hostingCommercialAttributionService.js';
 import {
   DEFAULT_DREAMHOST_AFFILIATE_BASE_URL,
   DEFAULT_DREAMHOST_HOSTING_GENERIC_URL,
@@ -1227,6 +1228,21 @@ export const createDreamhostOperation = async (userId, payload = {}, adminUserId
     [insertId]
   );
 
+  // Fase 2: Sincronización analítica comercial `/hosting` no bloqueante (nunca altera el flujo DreamHost)
+  if (createdRows?.[0]) {
+    try {
+      await syncDreamhostOperationAnalyticsEvents(createdRows[0], {
+        previousOperation: null,
+        dbPool: pool
+      });
+    } catch (syncErr) {
+      console.warn(
+        '[HostingAnalyticsPhase2] Sync no bloqueante falló en createDreamhostOperation:',
+        syncErr?.code || 'SYNC_ERROR'
+      );
+    }
+  }
+
   return {
     operation: createdRows?.[0] ? formatOperationRow(createdRows[0]) : null,
     tracking: await getUserCommercialTracking(uid)
@@ -1415,6 +1431,21 @@ export const updateDreamhostOperation = async (userId, operationId, payload = {}
     'SELECT * FROM dreamhost_operations WHERE id = ? LIMIT 1',
     [opId]
   );
+
+  // Fase 2: Sincronización analítica comercial `/hosting` no bloqueante (nunca altera el flujo DreamHost)
+  if (updatedRows?.[0]) {
+    try {
+      await syncDreamhostOperationAnalyticsEvents(updatedRows[0], {
+        previousOperation: current,
+        dbPool: pool
+      });
+    } catch (syncErr) {
+      console.warn(
+        '[HostingAnalyticsPhase2] Sync no bloqueante falló en updateDreamhostOperation:',
+        syncErr?.code || 'SYNC_ERROR'
+      );
+    }
+  }
 
   return {
     operation: updatedRows?.[0] ? formatOperationRow(updatedRows[0]) : null,

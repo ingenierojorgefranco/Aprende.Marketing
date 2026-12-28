@@ -20,6 +20,7 @@ import {
     createDreamhostOperation,
     updateDreamhostOperation
 } from '../commercialTrackingService.js';
+import { syncAdminManualProActivationHostingEvent } from '../hostingCommercialAttributionService.js';
 import {
     extractGoogleAnalyticsId,
     extractFacebookPixelId,
@@ -342,6 +343,20 @@ router.put('/users/:id', async (req, res) => {
                 note: 'Asignación manual en perfil',
                 updateLastActivity: false
             });
+            try {
+                await syncAdminManualProActivationHostingEvent({
+                    userId: id,
+                    planSlug: assignedPlanSlug,
+                    proSubscriptionId: null,
+                    source: 'admin_profile_update',
+                    dbPool: pool
+                });
+            } catch (syncErr) {
+                console.warn(
+                    '[HostingAnalyticsPhase2] Sync no bloqueante PRO falló en PUT /users/:id:',
+                    syncErr?.code || 'SYNC_ERROR'
+                );
+            }
         }
 
         clearLimitsCache(id);
@@ -673,6 +688,21 @@ router.post('/users/:userId/subscriptions', async (req, res) => {
                 occurredAt: startObj,
                 updateLastActivity: false
             });
+            try {
+                await syncAdminManualProActivationHostingEvent({
+                    userId,
+                    planSlug,
+                    proSubscriptionId: result.insertId,
+                    activatedAt: startObj,
+                    source: 'admin_create_subscription',
+                    dbPool: pool
+                });
+            } catch (syncErr) {
+                console.warn(
+                    '[HostingAnalyticsPhase2] Sync no bloqueante PRO falló en POST /subscriptions:',
+                    syncErr?.code || 'SYNC_ERROR'
+                );
+            }
         }
 
         res.json(newSub[0]);
@@ -794,6 +824,21 @@ router.put('/subscriptions/:id', async (req, res) => {
                     occurredAt: startObj,
                     updateLastActivity: false
                 });
+                try {
+                    await syncAdminManualProActivationHostingEvent({
+                        userId,
+                        planSlug,
+                        proSubscriptionId: id,
+                        activatedAt: startObj,
+                        source: 'admin_update_subscription',
+                        dbPool: pool
+                    });
+                } catch (syncErr) {
+                    console.warn(
+                        '[HostingAnalyticsPhase2] Sync no bloqueante PRO falló en PUT /subscriptions/:id:',
+                        syncErr?.code || 'SYNC_ERROR'
+                    );
+                }
             }
         } else if (finalStatus === 'inactive' || finalStatus === 'canceled') {
             // Al desactivar, restauramos los límites al plan starter oficial de la DB
