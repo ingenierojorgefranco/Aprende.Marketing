@@ -120,6 +120,8 @@ export const ALLOWED_OUTBOUND_DEST_TYPES = new Set(['dreamhost_affiliate']);
 export const ALLOWED_OUTBOUND_SOURCE_PARAMS = new Set(['paginahosting']);
 
 const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_ANY_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_TOKEN_GLOBAL_REGEX = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const SESSION_SECRET_REGEX = /^[A-Za-z0-9_-]{32,128}$/;
 const SAFE_CODE_REGEX = /^[a-z0-9][a-z0-9_.:-]{0,63}$/i;
 const SAFE_ELEMENT_KEY_REGEX = /^[a-z0-9][a-z0-9_.:/-]{0,79}$/i;
@@ -127,7 +129,7 @@ const SAFE_EVENT_UID_REGEX = /^[a-zA-Z0-9_.:-]{8,100}$/;
 const SAFE_VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{6,32}$/;
 const EMAIL_LIKE_REGEX = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const URL_OR_QUERY_REGEX = /(https?:\/\/|www\.|\?[a-z0-9_-]+=|javascript:|data:)/i;
-const PHONE_LIKE_REGEX = /(\+\d{7,15}|\b\d{9,15}\b)/;
+const PHONE_LIKE_REGEX = /(\+\d{7,15}|(?:^|[^0-9])\d{9,15}(?:$|[^0-9]))/;
 
 export const FORBIDDEN_CLIENT_KEYS = new Set([
   'user_id',
@@ -229,35 +231,77 @@ export class HostingAnalyticsError extends Error {
   }
 }
 
+export const MAX_DEADLOCK_RETRIES = 5;
+export const DEADLOCK_BASE_DELAY_MS = 15;
+
 export const isDuplicateKeyError = (err) =>
   Boolean(err && (err.code === 'ER_DUP_ENTRY' || err.errno === 1062));
 
+export const isRetryableLockError = (err) =>
+  Boolean(
+    err &&
+      (err.code === 'ER_LOCK_DEADLOCK' ||
+        err.errno === 1213 ||
+        err.code === 'ER_LOCK_WAIT_TIMEOUT' ||
+        err.errno === 1205)
+  );
+
+const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /**
  * Ejecuta una unidad de trabajo dentro de una transacción real cuando el pool soporta
- * `getConnection()` (mysql2 / pool transaccional), garantizando ROLLBACK automático ante fallos.
+ * `getConnection()` (mysql2 / pool transaccional), garantizando ROLLBACK automático ante fallos
+ * y reintentos acotados con espera incremental ante interbloqueos recuperables de MySQL
+ * (`ER_LOCK_DEADLOCK` / 1213, `ER_LOCK_WAIT_TIMEOUT` / 1205).
  */
-export const withAnalyticsTransaction = async (dbPool, work) => {
-  if (typeof dbPool?.getConnection === 'function') {
-    const conn = await dbPool.getConnection();
-    try {
-      await conn.beginTransaction();
-      const result = await work(conn);
-      await conn.commit();
-      return result;
-    } catch (err) {
+export const withAnalyticsTransaction = async (
+  dbPool,
+  work,
+  { maxRetries = MAX_DEADLOCK_RETRIES, baseDelayMs = DEADLOCK_BASE_DELAY_MS } = {}
+) => {
+  const safeMaxRetries = Number.isInteger(maxRetries) && maxRetries >= 0 ? maxRetries : MAX_DEADLOCK_RETRIES;
+  const safeBaseDelay = Number.isFinite(baseDelayMs) && baseDelayMs >= 0 ? baseDelayMs : DEADLOCK_BASE_DELAY_MS;
+
+  for (let attempt = 0; attempt <= safeMaxRetries; attempt += 1) {
+    if (typeof dbPool?.getConnection === 'function') {
+      const conn = await dbPool.getConnection();
       try {
-        await conn.rollback();
-      } catch {
-        // Ignorar fallo secundario en rollback para preservar el error original
+        await conn.beginTransaction();
+        const result = await work(conn);
+        await conn.commit();
+        return result;
+      } catch (err) {
+        try {
+          await conn.rollback();
+        } catch {
+          // Ignorar fallo secundario en rollback para preservar el error original
+        }
+        if (isRetryableLockError(err) && attempt < safeMaxRetries) {
+          const jitter = Math.floor(Math.random() * Math.max(1, safeBaseDelay));
+          const delay = safeBaseDelay * (attempt + 1) + jitter;
+          await sleepMs(delay);
+          continue;
+        }
+        throw err;
+      } finally {
+        if (typeof conn.release === 'function') {
+          conn.release();
+        }
       }
-      throw err;
-    } finally {
-      if (typeof conn.release === 'function') {
-        conn.release();
+    } else {
+      try {
+        return await work(dbPool);
+      } catch (err) {
+        if (isRetryableLockError(err) && attempt < safeMaxRetries) {
+          const jitter = Math.floor(Math.random() * Math.max(1, safeBaseDelay));
+          const delay = safeBaseDelay * (attempt + 1) + jitter;
+          await sleepMs(delay);
+          continue;
+        }
+        throw err;
       }
     }
   }
-  return work(dbPool);
 };
 
 /**
@@ -326,13 +370,45 @@ const assertAllowedKeysOnly = (obj, allowedSet, pathLabel = 'payload') => {
 
 const assertSafeStringNoPiiOrUrl = (val, fieldName) => {
   if (typeof val !== 'string') return;
-  if (EMAIL_LIKE_REGEX.test(val) || URL_OR_QUERY_REGEX.test(val) || PHONE_LIKE_REGEX.test(val)) {
+  if (EMAIL_LIKE_REGEX.test(val) || URL_OR_QUERY_REGEX.test(val)) {
     throw new HostingAnalyticsError(
       `El valor de "${fieldName}" contiene patrones prohibidos (URL completa o dato personal).`,
       400,
       'HOSTING_ANALYTICS_PROHIBITED_VALUE'
     );
   }
+  // Retirar tokens UUID válidos antes de evaluar heurística de teléfonos para evitar
+  // falsos positivos cuando el segmento final de un UUID tiene 9-12 dígitos decimales.
+  const withoutValidUuids = val.replace(UUID_TOKEN_GLOBAL_REGEX, '');
+  if (PHONE_LIKE_REGEX.test(withoutValidUuids)) {
+    throw new HostingAnalyticsError(
+      `El valor de "${fieldName}" contiene patrones prohibidos (URL completa o dato personal).`,
+      400,
+      'HOSTING_ANALYTICS_PROHIBITED_VALUE'
+    );
+  }
+};
+
+export const parseEventUid = (val) => {
+  if (val === undefined || val === null || val === '') {
+    throw new HostingAnalyticsError('El campo "eventUid" es obligatorio.', 400, 'HOSTING_ANALYTICS_MISSING_FIELD');
+  }
+  if (typeof val !== 'string') {
+    throw new HostingAnalyticsError('El campo "eventUid" debe ser texto.', 400, 'HOSTING_ANALYTICS_INVALID_STRING');
+  }
+  const trimmed = val.trim();
+  if (UUID_ANY_REGEX.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  assertSafeStringNoPiiOrUrl(trimmed, 'eventUid');
+  if (trimmed.length > 100 || !SAFE_EVENT_UID_REGEX.test(trimmed)) {
+    throw new HostingAnalyticsError(
+      'El campo "eventUid" no cumple el formato de identificador permitido.',
+      400,
+      'HOSTING_ANALYTICS_INVALID_CODE'
+    );
+  }
+  return trimmed;
 };
 
 const parseUuidV4 = (val, fieldName, { required = true } = {}) => {
@@ -612,11 +688,7 @@ export const validateFrontendEvent = (rawEvent, { pagePath, serverNow }) => {
     );
   }
 
-  const eventUid = parseSafeCode(rawEvent.eventUid, 'eventUid', {
-    maxLen: 100,
-    required: true,
-    regex: SAFE_EVENT_UID_REGEX
-  });
+  const eventUid = parseEventUid(rawEvent.eventUid);
 
   const timestamps = resolveEventTimestamps(rawEvent.occurredAt, serverNow);
   const rawMeta = rawEvent.metadata === undefined || rawEvent.metadata === null ? {} : rawEvent.metadata;
@@ -1143,64 +1215,10 @@ export const ingestHostingFrontendEvents = async ({
   return withAnalyticsTransaction(dbPool, async (conn) => {
     const authReferralCode = authUid ? await lookupActiveReferralCodeForUser(conn, authUid) : null;
 
-    // 1. Insertar sesión de forma estricta; capturar SOLO ER_DUP_ENTRY (1062) ante concurrencia
-    try {
-      await conn.query(
-        `INSERT INTO hosting_visit_sessions (
-          visit_session_id, session_proof_hash, visitor_id, user_id, referral_code,
-          page_path, entry_source, landing_version, experiment_key, variant_key,
-          channel_code, utm_source, utm_medium, utm_campaign, utm_content, utm_term,
-          campaign_id, adgroup_id, ad_id, has_ad_click_id, referrer_domain,
-          device_type, os_family, browser_family, viewport_bucket,
-          consent_analytics, consent_marketing, consent_policy_version,
-          is_authenticated_entry,
-          first_event_at, last_event_at, first_received_at, last_received_at, stitched_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          validated.visitSessionId,
-          validated.sessionProofHash,
-          validated.visitorId,
-          authUid,
-          authReferralCode,
-          validated.pagePath,
-          validated.entrySource,
-          validated.landingVersion,
-          validated.experimentKey,
-          validated.variantKey,
-          validated.attribution.channelCode,
-          validated.attribution.utm_source,
-          validated.attribution.utm_medium,
-          validated.attribution.utm_campaign,
-          validated.attribution.utm_content,
-          validated.attribution.utm_term,
-          validated.attribution.campaign_id,
-          validated.attribution.adgroup_id,
-          validated.attribution.ad_id,
-          validated.attribution.has_ad_click_id,
-          validated.attribution.referrer_domain,
-          validated.device.deviceType,
-          validated.device.osFamily,
-          validated.device.browserFamily,
-          validated.viewportBucket,
-          1,
-          validated.consent.marketing ? 1 : 0,
-          validated.consent.policyVersion,
-          authUid ? 1 : 0,
-          toMySqlDateTime(earliestEventAt),
-          toMySqlDateTime(latestEventAt),
-          sqlReceivedNow,
-          sqlReceivedNow,
-          authUid ? sqlReceivedNow : null
-        ]
-      );
-    } catch (err) {
-      if (!isDuplicateKeyError(err)) {
-        throw err;
-      }
-    }
-
-    // 2. Bloqueo pesimista (FOR UPDATE) de la sesión para serializar contra revocación/logout concurrentes
-    const [sessionRows] = await conn.query(
+    // 1. Adquirir primero bloqueo exclusivo de fila (FOR UPDATE) si la sesión ya existe.
+    //    Esto evita el patrón InnoDB INSERT-dup (S-lock) -> SELECT FOR UPDATE (upgrade a X-lock)
+    //    que provocaba ER_LOCK_DEADLOCK (1213) bajo 5 solicitudes simultáneas.
+    let [sessionRows] = await conn.query(
       `SELECT visit_session_id, session_proof_hash, visitor_id, user_id, referral_code,
               consent_analytics, consent_revoked_at, session_closed_at,
               landing_version, experiment_key, variant_key
@@ -1210,6 +1228,75 @@ export const ingestHostingFrontendEvents = async ({
        FOR UPDATE`,
       [validated.visitSessionId]
     );
+
+    if (!sessionRows || sessionRows.length === 0) {
+      // 2. La sesión aún no existe: insertar de forma estricta capturando SOLO ER_DUP_ENTRY (1062)
+      try {
+        await conn.query(
+          `INSERT INTO hosting_visit_sessions (
+            visit_session_id, session_proof_hash, visitor_id, user_id, referral_code,
+            page_path, entry_source, landing_version, experiment_key, variant_key,
+            channel_code, utm_source, utm_medium, utm_campaign, utm_content, utm_term,
+            campaign_id, adgroup_id, ad_id, has_ad_click_id, referrer_domain,
+            device_type, os_family, browser_family, viewport_bucket,
+            consent_analytics, consent_marketing, consent_policy_version,
+            is_authenticated_entry,
+            first_event_at, last_event_at, first_received_at, last_received_at, stitched_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            validated.visitSessionId,
+            validated.sessionProofHash,
+            validated.visitorId,
+            authUid,
+            authReferralCode,
+            validated.pagePath,
+            validated.entrySource,
+            validated.landingVersion,
+            validated.experimentKey,
+            validated.variantKey,
+            validated.attribution.channelCode,
+            validated.attribution.utm_source,
+            validated.attribution.utm_medium,
+            validated.attribution.utm_campaign,
+            validated.attribution.utm_content,
+            validated.attribution.utm_term,
+            validated.attribution.campaign_id,
+            validated.attribution.adgroup_id,
+            validated.attribution.ad_id,
+            validated.attribution.has_ad_click_id,
+            validated.attribution.referrer_domain,
+            validated.device.deviceType,
+            validated.device.osFamily,
+            validated.device.browserFamily,
+            validated.viewportBucket,
+            1,
+            validated.consent.marketing ? 1 : 0,
+            validated.consent.policyVersion,
+            authUid ? 1 : 0,
+            toMySqlDateTime(earliestEventAt),
+            toMySqlDateTime(latestEventAt),
+            sqlReceivedNow,
+            sqlReceivedNow,
+            authUid ? sqlReceivedNow : null
+          ]
+        );
+      } catch (err) {
+        if (!isDuplicateKeyError(err)) {
+          throw err;
+        }
+      }
+
+      [sessionRows] = await conn.query(
+        `SELECT visit_session_id, session_proof_hash, visitor_id, user_id, referral_code,
+                consent_analytics, consent_revoked_at, session_closed_at,
+                landing_version, experiment_key, variant_key
+         FROM hosting_visit_sessions
+         WHERE visit_session_id = ?
+         LIMIT 1
+         FOR UPDATE`,
+        [validated.visitSessionId]
+      );
+    }
 
     if (!sessionRows || sessionRows.length === 0) {
       throw new HostingAnalyticsError('No se pudo inicializar la sesión de visita.', 500, 'HOSTING_SESSION_INIT_FAILED');
@@ -1323,7 +1410,16 @@ export const ingestHostingFrontendEvents = async ({
     let faqOpensDelta = 0;
     let outboundClicksDelta = 0;
 
-    for (const evt of validated.events) {
+    // Orden determinista de eventos por (dedupeKey, eventUid) para garantizar un orden uniforme
+    // de adquisición de bloqueos en índices secundarios bajo solicitudes concurrentes.
+    const orderedEvents = [...validated.events].sort((a, b) => {
+      const dkA = a.dedupeKey || '';
+      const dkB = b.dedupeKey || '';
+      if (dkA !== dkB) return dkA < dkB ? -1 : 1;
+      return a.eventUid < b.eventUid ? -1 : a.eventUid > b.eventUid ? 1 : 0;
+    });
+
+    for (const evt of orderedEvents) {
       let inserted = false;
       try {
         const [insRes] = await conn.query(
@@ -1577,20 +1673,89 @@ export const closeHostingVisitSessionsForUser = async (
   }
 };
 
+const PAID_MARKETING_CHANNELS = new Set([
+  'youtube_ads',
+  'google_ads_unspecified',
+  'facebook_ads',
+  'instagram_ads'
+]);
+
+const scrubBackendEventMetadataForConsent = (rawMetadata, { analyticsRevoked, marketingRevoked, nowIso }) => {
+  let meta = {};
+  try {
+    meta = typeof rawMetadata === 'string' ? JSON.parse(rawMetadata) : isPlainObject(rawMetadata) ? { ...rawMetadata } : {};
+  } catch {
+    meta = {};
+  }
+
+  if (analyticsRevoked) {
+    return {
+      ...meta,
+      hostingVisitChannel: null,
+      hostingUtmSource: null,
+      hostingUtmMedium: null,
+      hostingUtmCampaign: null,
+      hostingEntrySource: null,
+      userAcquisitionChannel: null,
+      userFirstTouchChannel: null,
+      userLastPaidTouchChannel: null,
+      outboundClickEventUid: null,
+      outboundClickAt: null,
+      daysFromVisitToPurchase: null,
+      attributionMatchMethod: 'consent_revoked',
+      attributionConfidence: 'none',
+      isAttributedToHostingLanding: false,
+      isVerifiedLandingConversion: false,
+      consentAnalyticsRevoked: true,
+      consentMarketingRevoked: true,
+      consentScrubbedAt: meta.consentScrubbedAt || nowIso
+    };
+  }
+
+  if (marketingRevoked) {
+    const nextHostingChannel = PAID_MARKETING_CHANNELS.has(meta.hostingVisitChannel)
+      ? 'unknown'
+      : meta.hostingVisitChannel ?? null;
+    const nextUserAcq = PAID_MARKETING_CHANNELS.has(meta.userAcquisitionChannel)
+      ? null
+      : meta.userAcquisitionChannel ?? null;
+    const nextUserFirst = PAID_MARKETING_CHANNELS.has(meta.userFirstTouchChannel)
+      ? null
+      : meta.userFirstTouchChannel ?? null;
+
+    return {
+      ...meta,
+      hostingVisitChannel: nextHostingChannel,
+      hostingUtmSource: null,
+      hostingUtmMedium: null,
+      hostingUtmCampaign: null,
+      userAcquisitionChannel: nextUserAcq,
+      userFirstTouchChannel: nextUserFirst,
+      userLastPaidTouchChannel: null,
+      consentMarketingRevoked: true,
+      marketingScrubbedAt: meta.marketingScrubbedAt || nowIso
+    };
+  }
+
+  return meta;
+};
+
 /**
  * Trata la revocación independiente del consentimiento de analítica y/o marketing de forma atómica (`FOR UPDATE`):
  * - Revocación de analítica (`analytics === false`):
- *   1. Bloquea las sesiones del usuario (`FOR UPDATE`) para impedir inserciones concurrentes posteriores.
- *   2. ELIMINA todos los eventos comportamentales frontend vinculados al usuario
- *      (`DELETE FROM hosting_commercial_events WHERE user_id = ? AND event_source = 'frontend'`).
+ *   1. Bloquea las sesiones y eventos backend del usuario (`FOR UPDATE`) en orden determinista.
+ *   2. ELIMINA todos los eventos comportamentales frontend vinculados al usuario.
  *   3. Desvincula `user_id = NULL`, borra identificadores seudonimizados, atribución y contadores
  *      comportamentales en `hosting_visit_sessions`, dejando únicamente el bloqueo `consent_revoked_at`
- *      y `session_closed_at` para rechazar reintentos tardíos de pestañas abiertas.
- *   4. Jamás toca registros comerciales autoritativos (`event_source = 'backend'`, `dreamhost_operations`,
- *      `user_commercial_profiles`, `user_dreamhost_referral_codes`).
+ *      y `session_closed_at`.
+ *   4. Limpia los vínculos y metadatos de atribución/marketing en los eventos comerciales `event_source = 'backend'`
+ *      (`visit_session_id = NULL`, `landing_version = NULL`, `experiment_key = NULL`, `variant_key = NULL`,
+ *      `consentAnalyticsRevoked = true`) preservando intactos los registros comerciales operativos
+ *      (`dreamhost_operation_id`, `pro_subscription_id`, fechas comerciales, importes y estados).
  * - Revocación independiente de marketing (`analytics === true && marketing === false`):
- *   Purga exclusivamente `utm_*`, `campaign_id`, `adgroup_id`, `ad_id`, `has_ad_click_id` y canales pagados
- *   en `hosting_visit_sessions`, preservando analítica no publicitaria.
+ *   Purga `utm_*`, `campaign_id`, `adgroup_id`, `ad_id`, `has_ad_click_id` y canales pagados tanto en
+ *   `hosting_visit_sessions` como en los metadatos de eventos `event_source = 'backend'`, preservando
+ *   analítica no publicitaria y registros comerciales operativos.
  */
 export const handleHostingAnalyticsConsentRevocation = async (
   userId,
@@ -1599,16 +1764,23 @@ export const handleHostingAnalyticsConsentRevocation = async (
 ) => {
   const uid = Number(userId);
   if (!Number.isInteger(uid) || uid <= 0) {
-    return { updatedSessions: 0, deletedFrontendEvents: 0, action: 'ignored_invalid_user' };
+    return {
+      updatedSessions: 0,
+      deletedFrontendEvents: 0,
+      scrubbedBackendEvents: 0,
+      action: 'ignored_invalid_user'
+    };
   }
 
-  const nowSql = toMySqlDateTime(nowProvider());
+  const now = nowProvider();
+  const nowSql = toMySqlDateTime(now);
+  const nowIso = now instanceof Date ? now.toISOString() : new Date(now).toISOString();
 
   try {
     return await withAnalyticsTransaction(dbPool, async (conn) => {
-      // Bloquear sesiones del usuario para serializar contra cualquier ingesta concurrente
+      // Bloquear sesiones del usuario en orden determinista para serializar contra ingesta concurrente
       await conn.query(
-        `SELECT visit_session_id FROM hosting_visit_sessions WHERE user_id = ? FOR UPDATE`,
+        `SELECT visit_session_id FROM hosting_visit_sessions WHERE user_id = ? ORDER BY visit_session_id ASC FOR UPDATE`,
         [uid]
       );
 
@@ -1655,9 +1827,43 @@ export const handleHostingAnalyticsConsentRevocation = async (
           [nowSql, nowSql, uid]
         );
 
+        // Limpiar atribución y metadatos comportamentales/marketing en eventos backend preservando datos operativos
+        const [backendRows] = await conn.query(
+          `SELECT event_uid, metadata_json
+           FROM hosting_commercial_events
+           WHERE user_id = ?
+             AND event_source = 'backend'
+           ORDER BY id ASC
+           FOR UPDATE`,
+          [uid]
+        );
+
+        let scrubbedBackendEvents = 0;
+        for (const row of backendRows || []) {
+          const scrubbedMeta = scrubBackendEventMetadataForConsent(row.metadata_json, {
+            analyticsRevoked: true,
+            marketingRevoked: true,
+            nowIso
+          });
+          await conn.query(
+            `UPDATE hosting_commercial_events
+             SET visit_session_id = NULL,
+                 visitor_id = NULL,
+                 landing_version = NULL,
+                 experiment_key = NULL,
+                 variant_key = NULL,
+                 metadata_json = ?
+             WHERE event_uid = ?
+               AND event_source = 'backend'`,
+            [JSON.stringify(scrubbedMeta), row.event_uid]
+          );
+          scrubbedBackendEvents += 1;
+        }
+
         return {
           updatedSessions: Number(sessRes?.affectedRows || 0),
           deletedFrontendEvents: Number(delFrontendRes?.affectedRows || 0),
+          scrubbedBackendEvents,
           action: 'analytics_revoked_unlinked_and_deleted'
         };
       }
@@ -1685,18 +1891,56 @@ export const handleHostingAnalyticsConsentRevocation = async (
           [uid]
         );
 
+        const [backendRows] = await conn.query(
+          `SELECT event_uid, metadata_json
+           FROM hosting_commercial_events
+           WHERE user_id = ?
+             AND event_source = 'backend'
+           ORDER BY id ASC
+           FOR UPDATE`,
+          [uid]
+        );
+
+        let scrubbedBackendEvents = 0;
+        for (const row of backendRows || []) {
+          const scrubbedMeta = scrubBackendEventMetadataForConsent(row.metadata_json, {
+            analyticsRevoked: false,
+            marketingRevoked: true,
+            nowIso
+          });
+          await conn.query(
+            `UPDATE hosting_commercial_events
+             SET metadata_json = ?
+             WHERE event_uid = ?
+               AND event_source = 'backend'`,
+            [JSON.stringify(scrubbedMeta), row.event_uid]
+          );
+          scrubbedBackendEvents += 1;
+        }
+
         return {
           updatedSessions: Number(sessRes?.affectedRows || 0),
           deletedFrontendEvents: 0,
+          scrubbedBackendEvents,
           action: 'marketing_revoked_scrubbed'
         };
       }
 
-      return { updatedSessions: 0, deletedFrontendEvents: 0, action: 'no_revocation_needed' };
+      return {
+        updatedSessions: 0,
+        deletedFrontendEvents: 0,
+        scrubbedBackendEvents: 0,
+        action: 'no_revocation_needed'
+      };
     });
   } catch (err) {
     if (err?.code === 'ER_NO_SUCH_TABLE') {
-      return { updatedSessions: 0, deletedFrontendEvents: 0, action: 'tables_not_initialized' };
+      return {
+        updatedSessions: 0,
+        deletedFrontendEvents: 0,
+        scrubbedBackendEvents: 0,
+        action: 'tables_not_initialized'
+      };
     }
     throw err;
   }
@@ -1970,11 +2214,19 @@ export const recordAuthoritativeHostingEvent = async (
           existingMeta = {};
         }
 
-        const mergedMeta = { ...existingMeta, ...incomingMeta };
+        let mergedMeta = { ...existingMeta, ...incomingMeta };
         for (const key of preserveMetadataKeys) {
           if (existingMeta[key] !== undefined && existingMeta[key] !== null) {
             mergedMeta[key] = existingMeta[key];
           }
+        }
+        // Nunca recuperar datos de marketing/atribución si el evento ya fue depurado por revocación de consentimiento
+        if (existingMeta.consentAnalyticsRevoked === true || existingMeta.consentMarketingRevoked === true) {
+          mergedMeta = scrubBackendEventMetadataForConsent(mergedMeta, {
+            analyticsRevoked: existingMeta.consentAnalyticsRevoked === true,
+            marketingRevoked: existingMeta.consentMarketingRevoked === true,
+            nowIso: serverNow.toISOString()
+          });
         }
         const mergedMetaStr = JSON.stringify(mergedMeta);
 

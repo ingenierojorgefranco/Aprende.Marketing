@@ -15,6 +15,7 @@ import {
   MAX_EVENTS_PER_BATCH,
   generateCryptographicSessionSecret,
   parseSessionSecret,
+  parseEventUid,
   validateFrontendIngestPayload,
   resolveEventTimestamps,
   ingestHostingFrontendEvents,
@@ -26,6 +27,11 @@ import {
   recordAuthoritativeHostingEvent,
   revertAuthoritativeHostingEvent
 } from '../hostingAnalyticsService.js';
+import poolDefault, {
+  isTestRuntime,
+  assertSafeTestDatabaseName,
+  resolveTestDbConfig
+} from '../db.js';
 import {
   createHostingAnalyticsRouter,
   resetHostingAnalyticsRateLimitStore
@@ -449,6 +455,46 @@ const createTransactionalInMemoryDb = ({
         }
       }
       return [{ affectedRows: deleted }];
+    }
+
+    // 18b. Select backend events for consent scrubbing
+    if (/^SELECT event_uid, metadata_json FROM hosting_commercial_events WHERE user_id = \? AND event_source = 'backend'/i.test(sql)) {
+      const uid = Number(params[0]);
+      const matched = state.events
+        .filter((e) => Number(e.user_id) === uid && e.event_source === 'backend')
+        .map((e) => ({ event_uid: e.event_uid, metadata_json: e.metadata_json }));
+      return [matched];
+    }
+
+    // 18c. Scrub analytics/attribution on backend event
+    if (/^UPDATE hosting_commercial_events SET visit_session_id = NULL/i.test(sql)) {
+      const [metaJson, uid] = params;
+      let count = 0;
+      for (const e of state.events) {
+        if (e.event_uid === uid && e.event_source === 'backend') {
+          e.visit_session_id = null;
+          e.visitor_id = null;
+          e.landing_version = null;
+          e.experiment_key = null;
+          e.variant_key = null;
+          e.metadata_json = metaJson;
+          count += 1;
+        }
+      }
+      return [{ affectedRows: count }];
+    }
+
+    // 18d. Scrub marketing metadata on backend event
+    if (/^UPDATE hosting_commercial_events SET metadata_json = \? WHERE event_uid = \? AND event_source = 'backend'/i.test(sql)) {
+      const [metaJson, uid] = params;
+      let count = 0;
+      for (const e of state.events) {
+        if (e.event_uid === uid && e.event_source === 'backend') {
+          e.metadata_json = metaJson;
+          count += 1;
+        }
+      }
+      return [{ affectedRows: count }];
     }
 
     // 19. Retention dry-run & delete queries
@@ -925,24 +971,54 @@ test('7. Revocación independiente, concurrencia segura y purga que protege sesi
     { dbPool: db, nowProvider: () => new Date('2025-01-12T08:00:05.000Z') }
   );
 
-  // Luis (202): revoca SOLO marketing (conserva analítica)
+  // Luis (202): sesión + evento backend con metadatos de marketing para probar revocación selectiva y protección de purga
   await ingestHostingFrontendEvents({
     body: makeBasePayload({ visitSessionId: sessionLuis, sessionSecret: secretLuis }),
     authenticatedUserId: 202,
     dbPool: db,
     nowProvider: () => baseDate
   });
+  await recordAuthoritativeHostingEvent(
+    {
+      eventName: 'dreamhost_purchase_confirmed',
+      userId: 202,
+      dreamhostOperationId: 88,
+      referralCode: 'amref_112233445566',
+      visitSessionId: sessionLuis,
+      reportedPurchaseDate: '2025-01-12',
+      purchaseVerifiedAt: '2025-01-13T08:00:00.000Z',
+      metadata: {
+        hostingVisitChannel: 'youtube_ads',
+        hostingUtmSource: 'youtube',
+        hostingUtmCampaign: 'promo_pro_enero',
+        userLastPaidTouchChannel: 'youtube_ads',
+        currency: 'USD',
+        actualCommission: 95
+      }
+    },
+    { dbPool: db, nowProvider: () => new Date('2025-01-13T08:00:05.000Z') }
+  );
+
+  // Luis (202): revoca SOLO marketing (conserva analítica y registro comercial operativo)
   const revMkt = await handleHostingAnalyticsConsentRevocation(
     202,
     { analytics: true, marketing: false },
     { dbPool: db, nowProvider: () => new Date('2025-01-15T10:00:00.000Z') }
   );
   assert.equal(revMkt.action, 'marketing_revoked_scrubbed');
+  assert.equal(revMkt.scrubbedBackendEvents, 1);
   assert.equal(db.sessions.get(sessionLuis).consent_analytics, 1);
   assert.equal(db.sessions.get(sessionLuis).consent_marketing, 0);
   assert.equal(db.sessions.get(sessionLuis).utm_campaign, null);
   assert.equal(db.sessions.get(sessionLuis).user_id, 202);
   assert.equal(db.events.filter((e) => e.user_id === 202 && e.event_source === 'frontend').length, 1);
+  const luisBackendEvt = db.events.find((e) => e.user_id === 202 && e.event_source === 'backend');
+  const luisMeta = JSON.parse(luisBackendEvt.metadata_json);
+  assert.equal(luisMeta.hostingUtmCampaign, null);
+  assert.equal(luisMeta.hostingVisitChannel, 'unknown');
+  assert.equal(luisMeta.userLastPaidTouchChannel, null);
+  assert.equal(luisMeta.consentMarketingRevoked, true);
+  assert.equal(luisMeta.actualCommission, 95); // Operativo intacto
 
   // Ana (101): revoca ANALÍTICA concurrentemente con un nuevo evento => CERO eventos comportamentales vinculados a Ana
   const [revAna, concurrentIngest] = await Promise.all([
@@ -971,27 +1047,31 @@ test('7. Revocación independiente, concurrencia segura y purga que protege sesi
   ]);
 
   assert.equal(revAna.action, 'analytics_revoked_unlinked_and_deleted');
+  assert.equal(revAna.scrubbedBackendEvents, 1);
   assert.equal(concurrentIngest.accepted, 0);
   assert.equal(concurrentIngest.reason, 'session_consent_revoked');
   // Ningún evento comportamental frontend sigue vinculado a Ana ni la sesión conserva user_id
   assert.equal(db.events.filter((e) => e.user_id === 101 && e.event_source === 'frontend').length, 0);
   assert.equal(db.sessions.get(sessionAna).user_id, null);
   assert.equal(db.sessions.get(sessionAna).cta_clicks_count, 0);
-  // El evento autoritativo backend de Ana permanece INTACTO
+  // Auditoría #4: el evento comercial operativo de Ana sobrevive, pero desvinculado de la sesión y sin metadatos de atribución
   const backendEvt = db.events.find((e) => e.user_id === 101 && e.event_source === 'backend');
   assert.ok(backendEvt);
-  assert.equal(backendEvt.visit_session_id, sessionAna);
+  assert.equal(backendEvt.dreamhost_operation_id, 77);
+  assert.equal(backendEvt.reported_purchase_date, '2025-01-11');
+  assert.equal(backendEvt.visit_session_id, null);
+  assert.equal(JSON.parse(backendEvt.metadata_json).consentAnalyticsRevoked, true);
 
-  // Purga tras 400 días: elimina sesión de Luis (sin eventos backend), pero NO elimina ni invalida sessionAna
+  // Purga tras 400 días: elimina sessionAna (ya desvinculada), pero protege sessionLuis (referenciada por evento backend activo)
   const purge = await purgeExpiredHostingAnalytics({
     dbPool: db,
     env: { HOSTING_ANALYTICS_RETENTION_DAYS: '365', HOSTING_ANALYTICS_ANONYMOUS_RETENTION_DAYS: '180' },
     nowProvider: () => new Date('2026-03-01T10:00:00.000Z')
   });
   assert.equal(purge.deletedSessions, 1);
-  assert.equal(db.sessions.has(sessionLuis), false);
-  assert.equal(db.sessions.has(sessionAna), true); // Protegida por referencia backend
-  assert.equal(db.events.some((e) => e.event_source === 'backend' && e.visit_session_id === sessionAna), true);
+  assert.equal(db.sessions.has(sessionAna), false);
+  assert.equal(db.sessions.has(sessionLuis), true); // Protegida por referencia backend
+  assert.equal(db.events.some((e) => e.event_source === 'backend' && e.visit_session_id === sessionLuis), true);
 
   // Reversión de evento backend conserva auditoría sin borrar fila
   const uid = buildDeterministicBackendEventUid('dreamhost_purchase_confirmed', { operationId: 77 });
@@ -1068,5 +1148,155 @@ test('8. Anti-abuso y validación: bloquea eventos backend, PII, >16KB, >15 even
     );
   } finally {
     await close();
+  }
+});
+
+// 9. Regresión Auditoría #1: 5 solicitudes concurrentes x 10 repeticiones con recuperación de ER_LOCK_DEADLOCK (1213)
+test('9. Regresión Auditoría #1: 5 solicitudes concurrentes de una misma sesión x 10 repeticiones con reintento ante ER_LOCK_DEADLOCK (1213)', async () => {
+  const fixedNow = new Date('2026-05-10T12:00:00.000Z');
+
+  for (let rep = 1; rep <= 10; rep += 1) {
+    const baseDb = createTransactionalInMemoryDb();
+    let injectedDeadlocks = 0;
+
+    // Envolver getConnection para inyectar ER_LOCK_DEADLOCK (1213) en los primeros 2 intentos de cada repetición
+    const deadlockPool = {
+      ...baseDb,
+      async getConnection() {
+        const conn = await baseDb.getConnection();
+        const origQuery = conn.query.bind(conn);
+        let failedThisConn = false;
+        return {
+          ...conn,
+          async query(sql, params) {
+            if (!failedThisConn && injectedDeadlocks < 2 && /INSERT INTO hosting_commercial_events/i.test(sql)) {
+              injectedDeadlocks += 1;
+              failedThisConn = true;
+              const dl = new Error('Deadlock found when trying to get lock; try restarting transaction');
+              dl.code = 'ER_LOCK_DEADLOCK';
+              dl.errno = 1213;
+              throw dl;
+            }
+            return origQuery(sql, params);
+          }
+        };
+      }
+    };
+
+    const visitSessionId = crypto.randomUUID();
+    const sessionSecret = makeSessionSecret();
+    const sharedPageViewUid = crypto.randomUUID();
+
+    const batchPromises = Array.from({ length: 5 }, (_, idx) =>
+      ingestHostingFrontendEvents({
+        body: makeBasePayload({
+          visitSessionId,
+          sessionSecret,
+          events: [
+            {
+              eventUid: sharedPageViewUid,
+              eventName: 'hosting_page_view',
+              metadata: { entrySource: 'direct' }
+            },
+            {
+              eventUid: crypto.randomUUID(),
+              eventName: 'hosting_cta_click',
+              elementKey: `cta_rep_${rep}_${idx}`,
+              metadata: { ctaType: 'dreamhost', placement: `cta_rep_${rep}_${idx}` }
+            }
+          ]
+        }),
+        dbPool: deadlockPool,
+        nowProvider: () => fixedNow
+      })
+    );
+
+    const results = await Promise.all(batchPromises);
+    assert.equal(results.every((r) => r.ok === true), true);
+    assert.equal(injectedDeadlocks, 2);
+
+    const totalAccepted = results.reduce((sum, r) => sum + r.accepted, 0);
+    // 1 page_view único + 5 cta_click únicos = 6 eventos exactos sin pérdida ni duplicación
+    assert.equal(totalAccepted, 6, `Repetición ${rep}: totalAccepted debe ser 6`);
+    assert.equal(baseDb.events.length, 6, `Repetición ${rep}: eventos en BD deben ser 6`);
+    assert.equal(baseDb.sessions.get(visitSessionId).cta_clicks_count, 5, `Repetición ${rep}: contador CTA debe ser 5`);
+  }
+});
+
+// 10. Regresión Auditoría #8: Aislamiento estricto de backend/db.js en pruebas
+test('10. Regresión Auditoría #8: importar backend/db.js en pruebas no abre conexiones y bloquea producción/credenciales genéricas', async () => {
+  assert.equal(isTestRuntime(), true);
+
+  // Sin TEST_DB_* ni HOSTING_MYSQL_TEST_*, resolveTestDbConfig devuelve null aunque existan DB_HOST/DB_NAME genéricos
+  assert.equal(
+    resolveTestDbConfig({
+      NODE_ENV: 'test',
+      DB_HOST: 'prod-db.internal',
+      DB_USER: 'prod_user',
+      DB_NAME: 'aprende_marketing_prod',
+      INSTANCE_CONNECTION_NAME: 'proj:region:prod-instance'
+    }),
+    null
+  );
+
+  // Rechaza bases de datos que parezcan producción o sin etiqueta de aislamiento
+  assert.throws(() => assertSafeTestDatabaseName('aprende_marketing_prod'), (err) => err.code === 'DB_TEST_UNSAFE_DATABASE');
+  assert.throws(() => assertSafeTestDatabaseName('production'), (err) => err.code === 'DB_TEST_UNSAFE_DATABASE');
+  assert.throws(() => assertSafeTestDatabaseName('aprende_marketing'), (err) => err.code === 'DB_TEST_UNSAFE_DATABASE');
+  assert.equal(assertSafeTestDatabaseName('aprende_marketing_test'), 'aprende_marketing_test');
+
+  // Si se intenta ejecutar query sin configuración de prueba explícita, falla cerrado sin tocar la red
+  if (!process.env.TEST_DB_HOST && !process.env.HOSTING_MYSQL_TEST_HOST) {
+    await assert.rejects(() => poolDefault.query('SELECT 1'), (err) => err.code === 'DB_TEST_ISOLATION_BLOCKED');
+  }
+  // pool.end() sin pool abierto resuelve limpiamente
+  await poolDefault.end();
+});
+
+// 11. Regresión Auditoría #9: UUID válidos con segmentos numéricos no se rechazan como teléfonos; teléfonos reales sí se bloquean
+test('11. Regresión Auditoría #9: UUID válidos con 9-12 dígitos consecutivos se aceptan; teléfonos reales siguen bloqueados', () => {
+  const fixedNow = new Date('2026-05-01T12:00:00.000Z');
+  const numericSegmentUuids = [
+    '550e8400-e29b-41d4-a716-446655440000',
+    '12345678-1234-4123-8123-123456789012',
+    'a1b2c3d4-0000-4000-9000-987654321098'
+  ];
+
+  for (const uuid of numericSegmentUuids) {
+    assert.equal(parseEventUid(uuid), uuid);
+    const validated = validateFrontendIngestPayload(
+      makeBasePayload({
+        events: [
+          {
+            eventUid: uuid,
+            eventName: 'hosting_page_view',
+            metadata: { entrySource: 'direct' }
+          }
+        ]
+      }),
+      { serverNow: fixedNow }
+    );
+    assert.equal(validated.events[0].eventUid, uuid);
+  }
+
+  // Teléfonos reales, correos y URLs siguen siendo rechazados en campos de texto
+  for (const badVal of ['+573001234567', '3001234567', 'tel_3001234567', 'user@example.com']) {
+    assert.throws(
+      () =>
+        validateFrontendIngestPayload(
+          makeBasePayload({
+            events: [
+              {
+                eventUid: crypto.randomUUID(),
+                eventName: 'hosting_cta_click',
+                elementKey: badVal,
+                metadata: { ctaType: 'dreamhost', placement: 'hero' }
+              }
+            ]
+          }),
+          { serverNow: fixedNow }
+        ),
+      (err) => err.code === 'HOSTING_ANALYTICS_PROHIBITED_VALUE' || err.code === 'HOSTING_ANALYTICS_INVALID_CODE'
+    );
   }
 });

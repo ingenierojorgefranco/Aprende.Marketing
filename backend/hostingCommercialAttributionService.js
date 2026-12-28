@@ -7,46 +7,68 @@ import {
 } from './hostingAnalyticsService.js';
 
 /**
- * Fase 2 — Motor de Integración Comercial `/hosting` ↔ DreamHost ↔ Plan PRO.
+ * Fase 2 (Endurecida tras auditoría independiente de Codex) — Motor de Integración Comercial
+ * `/hosting` ↔ DreamHost ↔ Plan PRO.
  *
- * Responsabilidades:
- * 1. Emitir y sincronizar el evento autoritativo de backend `dreamhost_purchase_confirmed`
- *    únicamente cuando `dreamhost_operations.purchase_verification_status === 'verified'`
- *    y `commission_status !== 'cancelled'`, con idempotencia estricta por operación.
- * 2. Emitir y sincronizar `hosting_pro_activated` distinguiendo con total claridad:
- *    - `explicit_operation_link`: vinculado explícitamente a una operación DreamHost (`pro_activation_linked = 1`).
- *    - `inferred_admin_window`: activación manual PRO por administrador dentro de la ventana de atribución
- *      con operación DreamHost no rechazada o clic saliente `/hosting` (marcado con
- *      `isVerifiedLandingConversion: false` para nunca confundirse con conversiones verificadas).
- *    - `unrelated`: activación PRO sin vínculo DreamHost/hosting (no emite evento).
- * 3. Resolver atribución `/hosting` usando `user_id`, códigos opacos activos e históricos
- *    (`user_dreamhost_referral_codes`), sesiones `hosting_visit_sessions`, clics salientes
- *    `hosting_outbound_click`, fecha de compra y ventana configurable (`HOSTING_ATTRIBUTION_WINDOW_DAYS`).
- *    Separa estrictamente el canal original de adquisición del usuario (`user_attribution`)
- *    del canal de la visita a `/hosting` (`hosting_visit_sessions`).
- * 4. Conciliación idempotente (`reconcileHostingCommercialEvents`) con soporte `dryRun: true`,
- *    preservación de fechas comerciales históricas (sin inflar ventas del periodo actual) y salida sin PII.
- * 5. NUNCA altera la lógica de asignación de suscripciones ni activa planes automáticamente.
+ * Reglas garantizadas:
+ * 1. Separación estricta entre:
+ *    - Activación PRO (`isProActivation`),
+ *    - Vínculo con operación DreamHost (`isDreamhostLinked`, `isPurchaseVerified`),
+ *    - Conversión atribuida a la landing `/hosting` (`isAttributedToHostingLanding`, `isVerifiedLandingConversion`).
+ *    Ninguna activación o compra sin evidencia suficiente de visita previa (o con orden temporal
+ *    ambiguo por fecha sin hora) se contabiliza como conversión verificada de `/hosting`.
+ * 2. Una única activación PRO contabilizable (`event_status = 'active'`) por suscripción:
+ *    al vincular explícitamente una operación DreamHost, cualquier activación previa inferida
+ *    para esa suscripción/usuario pasa a `reverted` preservando trazabilidad completa (`supersededByEventUid`).
+ * 3. Separación total entre verificación de compra (`purchase_verification_status === 'verified'`)
+ *    y estado económico de comisión (`pending` | `approved` | `paid` | `cancelled`):
+ *    cancelar una comisión jamás revierte una compra que sigue verificada.
+ * 4. Precisión temporal estricta: nunca atribuye clics posteriores a la hora real de compra/registro,
+ *    nunca inventa una hora arbitraria cuando solo existe `DATE`, y clasifica honestamente las
+ *    coincidencias del mismo día sin hora como ambiguas (`confidence: 'low'`, `isVerifiedLandingConversion: false`).
+ * 5. Respeto estricto a la revocación de consentimiento: ni las actualizaciones posteriores ni la
+ *    conciliación recuperan metadatos de marketing o atribución cuya conservación fue revocada.
+ * 6. Conciliación idempotente por lotes con paginación por cursor (`id > ?`), procesando cualquier
+ *    volumen más allá de 500 operaciones sin inflar ventas del período actual.
  */
 
 export const DEFAULT_HOSTING_ATTRIBUTION_WINDOW_DAYS = 30;
 export const MIN_HOSTING_ATTRIBUTION_WINDOW_DAYS = 1;
 export const MAX_HOSTING_ATTRIBUTION_WINDOW_DAYS = 365;
 
-export const DEFAULT_RECONCILIATION_LIMIT = 500;
-export const MAX_RECONCILIATION_LIMIT = 2000;
+export const DEFAULT_RECONCILIATION_BATCH_SIZE = 250;
+export const MAX_RECONCILIATION_BATCH_SIZE = 500;
+
+const PAID_MARKETING_CHANNELS = new Set([
+  'youtube_ads',
+  'google_ads_unspecified',
+  'facebook_ads',
+  'instagram_ads'
+]);
+
+const REVOKED_CONSENT_STATUSES = new Set(['revoked', 'denied', 'rejected']);
 
 export const ATTRIBUTION_MATCH_METHODS = Object.freeze({
   DIRECT_OUTBOUND_CLICK_REFERRAL_CODE: 'direct_outbound_click_referral_code',
   DIRECT_OUTBOUND_CLICK_USER: 'direct_outbound_click_user',
   PRIOR_HOSTING_VISIT_ONLY: 'prior_hosting_visit_only',
-  UNATTRIBUTED_TO_HOSTING: 'unattributed_to_hosting'
+  SAME_DAY_OUTBOUND_CLICK_AMBIGUOUS: 'same_day_outbound_click_ambiguous',
+  SAME_DAY_VISIT_AMBIGUOUS: 'same_day_visit_ambiguous',
+  UNATTRIBUTED_TO_HOSTING: 'unattributed_to_hosting',
+  CONSENT_REVOKED: 'consent_revoked'
 });
 
 export const ATTRIBUTION_CONFIDENCE_LEVELS = Object.freeze({
   HIGH: 'high',
   MEDIUM: 'medium',
+  LOW: 'low',
   NONE: 'none'
+});
+
+export const TEMPORAL_ORDER_STATUSES = Object.freeze({
+  CONFIRMED_BEFORE_PURCHASE: 'confirmed_before_purchase',
+  AMBIGUOUS_SAME_DAY_DATE_ONLY: 'ambiguous_same_day_date_only',
+  NOT_APPLICABLE: 'not_applicable'
 });
 
 export const PRO_LINKAGE_TYPES = Object.freeze({
@@ -89,6 +111,13 @@ const normalizeDateOnlyOrNull = (value) => {
   return match ? match[1] : null;
 };
 
+const hasExplicitTimeComponent = (value) => {
+  if (!value) return false;
+  if (value instanceof Date) return !Number.isNaN(value.getTime());
+  const str = String(value).trim();
+  return /[T ]\d{2}:\d{2}/.test(str);
+};
+
 const parseDateOrNull = (value) => {
   if (!value) return null;
   if (value instanceof Date) {
@@ -96,13 +125,13 @@ const parseDateOrNull = (value) => {
   }
   const str = String(value).trim();
   if (!str) return null;
-  // MySQL DATETIME 'YYYY-MM-DD HH:MM:SS' interpretado como UTC de forma consistente
   if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(str)) {
     const parsed = new Date(`${str.replace(' ', 'T')}Z`);
     return Number.isNaN(parsed.getTime()) ? null : parsed;
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
-    const parsed = new Date(`${str}T12:00:00.000Z`);
+    // Límite canónico de inicio de día UTC (00:00:00Z), nunca inventar hora de mediodía
+    const parsed = new Date(`${str}T00:00:00.000Z`);
     return Number.isNaN(parsed.getTime()) ? null : parsed;
   }
   const parsed = new Date(str);
@@ -114,17 +143,6 @@ const toIsoOrNull = (value) => {
   return d ? d.toISOString() : null;
 };
 
-const resolveWindowEndDate = (referenceDate, reportedPurchaseDate = null, fallbackNow = new Date()) => {
-  const dateOnly = normalizeDateOnlyOrNull(reportedPurchaseDate);
-  if (dateOnly) {
-    // Fin del día UTC de la fecha de compra reportada para incluir clics del mismo día
-    return new Date(`${dateOnly}T23:59:59.999Z`);
-  }
-  const parsedRef = parseDateOrNull(referenceDate);
-  if (parsedRef) return parsedRef;
-  return fallbackNow instanceof Date ? new Date(fallbackNow.getTime()) : new Date(fallbackNow);
-};
-
 const isMissingTableError = (err) =>
   Boolean(err && (err.code === 'ER_NO_SUCH_TABLE' || err.errno === 1146));
 
@@ -134,11 +152,106 @@ const normalizeCodeOrNull = (code) => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const parseMetadataSafe = (raw) => {
+  if (!raw) return {};
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  try {
+    const parsed = JSON.parse(String(raw));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
 /**
- * Consulta el canal original de adquisición del usuario en `user_attribution`.
- * Se mantiene estrictamente separado del canal de visita en `/hosting`.
+ * Resuelve los límites temporales exactos y la precisión temporal de la compra:
+ * - Si existe hora exacta (`exactPurchaseAt` o no hay `reported_purchase_date` date-only):
+ *   `precision = 'exact'` y `effectiveUpperBound = exactDate`. Todo clic posterior queda excluido.
+ * - Si solo existe `reported_purchase_date` (`DATE`, sin hora):
+ *   `precision = 'date_only'`, `strictPriorCutoff = (reportedDate - 1 día) 23:59:59.999Z`,
+ *   y `effectiveUpperBound = min(reportedDate 23:59:59.999Z, operationCreatedAt si cae en el mismo día)`.
+ *   Cualquier toque del mismo día queda marcado como ambiguo (`low` confidence) y jamás como
+ *   coincidencia inequívoca de alta confianza.
  */
-const fetchUserAcquisitionContext = async (dbPool, userId) => {
+const resolveTemporalBounds = ({
+  reportedPurchaseDate = null,
+  purchaseTimestamp = null,
+  referenceDate = null,
+  operationCreatedAt = null,
+  windowDays = DEFAULT_HOSTING_ATTRIBUTION_WINDOW_DAYS,
+  fallbackNow = new Date()
+}) => {
+  const now = fallbackNow instanceof Date ? new Date(fallbackNow.getTime()) : new Date(fallbackNow);
+  const windowMs = windowDays * 24 * 60 * 60 * 1000;
+
+  // 1. Si se proporcionó explícitamente una marca de tiempo real de compra (con hora)
+  if (purchaseTimestamp && hasExplicitTimeComponent(purchaseTimestamp)) {
+    const exact = parseDateOrNull(purchaseTimestamp);
+    if (exact) {
+      return {
+        purchaseTimePrecision: 'exact',
+        dateOnly: exact.toISOString().slice(0, 10),
+        effectiveUpperBound: exact,
+        strictPriorCutoff: exact,
+        windowStart: new Date(exact.getTime() - windowMs)
+      };
+    }
+  }
+
+  // 2. Si existe reported_purchase_date (DATE sin hora)
+  const dateOnly = normalizeDateOnlyOrNull(reportedPurchaseDate);
+  if (dateOnly && !hasExplicitTimeComponent(reportedPurchaseDate)) {
+    const dayStartUtc = new Date(`${dateOnly}T00:00:00.000Z`);
+    const dayEndUtc = new Date(`${dateOnly}T23:59:59.999Z`);
+    const strictPriorCutoff = new Date(dayStartUtc.getTime() - 1); // Día anterior 23:59:59.999Z
+
+    // Si la operación ya fue creada/registrada ese mismo día, la compra NO pudo ocurrir después de crearse
+    let effectiveUpperBound = dayEndUtc;
+    const candidateBounds = [parseDateOrNull(operationCreatedAt), parseDateOrNull(referenceDate)].filter(Boolean);
+    for (const bound of candidateBounds) {
+      if (bound.toISOString().slice(0, 10) === dateOnly && bound.getTime() < effectiveUpperBound.getTime()) {
+        effectiveUpperBound = bound;
+      }
+    }
+
+    return {
+      purchaseTimePrecision: 'date_only',
+      dateOnly,
+      effectiveUpperBound,
+      strictPriorCutoff,
+      windowStart: new Date(dayStartUtc.getTime() - windowMs)
+    };
+  }
+
+  // 3. Caso sin reported_purchase_date date-only: usar timestamp exacto (referenceDate / created_at / now)
+  const exactRef =
+    parseDateOrNull(reportedPurchaseDate) ||
+    parseDateOrNull(referenceDate) ||
+    parseDateOrNull(operationCreatedAt) ||
+    now;
+
+  return {
+    purchaseTimePrecision: 'exact',
+    dateOnly: exactRef.toISOString().slice(0, 10),
+    effectiveUpperBound: exactRef,
+    strictPriorCutoff: exactRef,
+    windowStart: new Date(exactRef.getTime() - windowMs)
+  };
+};
+
+/**
+ * Evalúa el estado de consentimiento vigente del usuario a partir de `user_attribution`
+ * y marcas de revocación previas en eventos backend, evitando que la conciliación recupere
+ * metadatos cuya conservación fue revocada.
+ */
+const fetchUserConsentAndAcquisitionContext = async (dbPool, userId) => {
+  let consentStatus = 'unknown';
+  let userAcquisitionChannel = null;
+  let userFirstTouchChannel = null;
+  let userLastPaidTouchChannel = null;
+  let analyticsRevoked = false;
+  let marketingRevoked = false;
+
   try {
     const [rows] = await dbPool.query(
       `SELECT acquisition_channel, first_touch_channel, last_touch_channel,
@@ -149,28 +262,81 @@ const fetchUserAcquisitionContext = async (dbPool, userId) => {
       [userId]
     );
     const row = rows?.[0];
-    if (!row) {
-      return {
-        userAcquisitionChannel: null,
-        userFirstTouchChannel: null,
-        userLastPaidTouchChannel: null
-      };
+    if (row) {
+      consentStatus = String(row.consent_status || 'unknown').trim().toLowerCase();
+      if (REVOKED_CONSENT_STATUSES.has(consentStatus)) {
+        analyticsRevoked = true;
+        marketingRevoked = true;
+      } else if (consentStatus === 'granted') {
+        userAcquisitionChannel = row.acquisition_channel || null;
+        userFirstTouchChannel = row.first_touch_channel || null;
+        userLastPaidTouchChannel = row.last_paid_touch_channel || null;
+      } else {
+        // Sin consentimiento explícito de marketing: no exponer canales pagados
+        marketingRevoked = true;
+        userAcquisitionChannel = PAID_MARKETING_CHANNELS.has(row.acquisition_channel)
+          ? null
+          : row.acquisition_channel || null;
+        userFirstTouchChannel = PAID_MARKETING_CHANNELS.has(row.first_touch_channel)
+          ? null
+          : row.first_touch_channel || null;
+        userLastPaidTouchChannel = null;
+      }
     }
-    return {
-      userAcquisitionChannel: row.acquisition_channel || null,
-      userFirstTouchChannel: row.first_touch_channel || null,
-      userLastPaidTouchChannel: row.last_paid_touch_channel || null
-    };
   } catch (err) {
-    if (isMissingTableError(err)) {
-      return {
-        userAcquisitionChannel: null,
-        userFirstTouchChannel: null,
-        userLastPaidTouchChannel: null
-      };
-    }
-    throw err;
+    if (!isMissingTableError(err)) throw err;
   }
+
+  // Verificar si ya existen eventos backend depurados por revocación para este usuario
+  try {
+    const [backendRows] = await dbPool.query(
+      `SELECT metadata_json
+       FROM hosting_commercial_events
+       WHERE user_id = ?
+         AND event_source = 'backend'`,
+      [userId]
+    );
+    for (const row of backendRows || []) {
+      const meta = parseMetadataSafe(row.metadata_json);
+      if (meta.consentAnalyticsRevoked === true) {
+        analyticsRevoked = true;
+        marketingRevoked = true;
+      }
+      if (meta.consentMarketingRevoked === true) {
+        marketingRevoked = true;
+      }
+    }
+  } catch (err) {
+    if (!isMissingTableError(err)) throw err;
+  }
+
+  if (analyticsRevoked) {
+    return {
+      analyticsRevoked: true,
+      marketingRevoked: true,
+      userAcquisitionChannel: null,
+      userFirstTouchChannel: null,
+      userLastPaidTouchChannel: null
+    };
+  }
+
+  if (marketingRevoked) {
+    return {
+      analyticsRevoked: false,
+      marketingRevoked: true,
+      userAcquisitionChannel: PAID_MARKETING_CHANNELS.has(userAcquisitionChannel) ? null : userAcquisitionChannel,
+      userFirstTouchChannel: PAID_MARKETING_CHANNELS.has(userFirstTouchChannel) ? null : userFirstTouchChannel,
+      userLastPaidTouchChannel: null
+    };
+  }
+
+  return {
+    analyticsRevoked: false,
+    marketingRevoked: false,
+    userAcquisitionChannel,
+    userFirstTouchChannel,
+    userLastPaidTouchChannel
+  };
 };
 
 /**
@@ -225,22 +391,25 @@ const fetchUserReferralCodeHistory = async (dbPool, userId) => {
 /**
  * Motor de atribución comercial `/hosting` ↔ DreamHost.
  *
- * Prioridad determinista dentro de la ventana configurable (`[windowStart, windowEnd]`):
- * 1. `direct_outbound_click_referral_code` (`high`): sesión del usuario con evento
- *    `hosting_outbound_click` previo a la compra cuyo `referral_code` coincide con el código
- *    de la operación (activo o histórico rotado perteneciente al usuario).
- * 2. `direct_outbound_click_user` (`high`): sesión del usuario con evento `hosting_outbound_click`
- *    previo a la compra (ej. clic con enlace genérico previo al login o código rotado posterior).
- * 3. `prior_hosting_visit_only` (`medium`): sesión de visita previa a `/hosting` dentro de la
- *    ventana sin evento `hosting_outbound_click` registrado.
- * 4. `unattributed_to_hosting` (`none`): sin sesión `/hosting` previa dentro de la ventana.
- *    Retorna `visitSessionId: null` sin inventar atribución.
+ * Prioridad determinista:
+ * 1. Si el consentimiento de analítica fue revocado → `consent_revoked`, `visitSessionId: null`.
+ * 2. Toques probadamente anteriores a la compra (`touchAt <= strictPriorCutoff`):
+ *    a. `direct_outbound_click_referral_code` (`high`, `confirmed_before_purchase`)
+ *    b. `direct_outbound_click_user` (`high`, `confirmed_before_purchase`)
+ *    c. `prior_hosting_visit_only` (`medium`, `confirmed_before_purchase`)
+ * 3. Solo cuando `purchaseTimePrecision === 'date_only'` y NO existe toque de día anterior:
+ *    toques del mismo día con `touchAt <= effectiveUpperBound` (nunca posteriores al registro):
+ *    a. `same_day_outbound_click_ambiguous` (`low`, `ambiguous_same_day_date_only`)
+ *    b. `same_day_visit_ambiguous` (`low`, `ambiguous_same_day_date_only`)
+ * 4. Sin evidencia en ventana → `unattributed_to_hosting` (`none`), `visitSessionId: null`.
  */
 export const resolveDreamhostHostingAttribution = async ({
   userId,
   referralCode = null,
   reportedPurchaseDate = null,
+  purchaseTimestamp = null,
   referenceDate = null,
+  operationCreatedAt = null,
   dbPool = pool,
   env = process.env,
   nowProvider = () => new Date()
@@ -248,20 +417,28 @@ export const resolveDreamhostHostingAttribution = async ({
   const uid = normalizePositiveInt(userId);
   const windowDays = getHostingAttributionWindowDays(env);
   const now = nowProvider();
-  const windowEnd = resolveWindowEndDate(referenceDate, reportedPurchaseDate, now);
-  const windowStart = new Date(windowEnd.getTime() - windowDays * 24 * 60 * 60 * 1000);
-  const windowStartSql = toMySqlDateTime(windowStart);
-  const windowEndSql = toMySqlDateTime(windowEnd);
+  const bounds = resolveTemporalBounds({
+    reportedPurchaseDate,
+    purchaseTimestamp,
+    referenceDate,
+    operationCreatedAt,
+    windowDays,
+    fallbackNow: now
+  });
 
+  const windowStartSql = toMySqlDateTime(bounds.windowStart);
+  const upperBoundSql = toMySqlDateTime(bounds.effectiveUpperBound);
   const opCode = normalizeCodeOrNull(referralCode);
 
   const emptyAttribution = {
     visitSessionId: null,
     attributionMatchMethod: ATTRIBUTION_MATCH_METHODS.UNATTRIBUTED_TO_HOSTING,
     attributionConfidence: ATTRIBUTION_CONFIDENCE_LEVELS.NONE,
+    temporalOrderStatus: TEMPORAL_ORDER_STATUSES.NOT_APPLICABLE,
+    purchaseTimePrecision: bounds.purchaseTimePrecision,
     windowDays,
-    windowStart: windowStart.toISOString(),
-    windowEnd: windowEnd.toISOString(),
+    windowStart: bounds.windowStart.toISOString(),
+    windowEnd: bounds.effectiveUpperBound.toISOString(),
     userAcquisitionChannel: null,
     userFirstTouchChannel: null,
     userLastPaidTouchChannel: null,
@@ -278,19 +455,34 @@ export const resolveDreamhostHostingAttribution = async ({
     outboundClickEventUid: null,
     outboundClickAt: null,
     sessionFirstEventAt: null,
-    daysFromVisitToPurchase: null
+    daysFromVisitToPurchase: null,
+    consentAnalyticsRevoked: false,
+    consentMarketingRevoked: false
   };
 
   if (!uid) return emptyAttribution;
 
-  const [userAcq, codeHistory] = await Promise.all([
-    fetchUserAcquisitionContext(dbPool, uid),
+  const [consentAndAcq, codeHistory] = await Promise.all([
+    fetchUserConsentAndAcquisitionContext(dbPool, uid),
     fetchUserReferralCodeHistory(dbPool, uid)
   ]);
 
   const usedHistoricalReferralCode = Boolean(
     opCode && codeHistory.retiredCodes.has(opCode) && !codeHistory.activeCodes.has(opCode)
   );
+
+  // Respeto estricto a la revocación de analítica: nunca recuperar sesión ni atribución
+  if (consentAndAcq.analyticsRevoked) {
+    return {
+      ...emptyAttribution,
+      attributionMatchMethod: ATTRIBUTION_MATCH_METHODS.CONSENT_REVOKED,
+      attributionConfidence: ATTRIBUTION_CONFIDENCE_LEVELS.NONE,
+      temporalOrderStatus: TEMPORAL_ORDER_STATUSES.NOT_APPLICABLE,
+      usedHistoricalReferralCode,
+      consentAnalyticsRevoked: true,
+      consentMarketingRevoked: true
+    };
+  }
 
   const allowedCodesForQuery = new Set(codeHistory.allCodes);
   if (opCode && codeHistory.allCodes.has(opCode)) {
@@ -306,7 +498,7 @@ export const resolveDreamhostHostingAttribution = async ({
         `SELECT visit_session_id, user_id, referral_code, page_path, entry_source,
                 landing_version, experiment_key, variant_key,
                 channel_code, utm_source, utm_medium, utm_campaign,
-                outbound_clicks_count, first_event_at, last_event_at
+                consent_marketing, outbound_clicks_count, first_event_at, last_event_at
          FROM hosting_visit_sessions
          WHERE consent_revoked_at IS NULL
            AND first_event_at <= ?
@@ -317,7 +509,7 @@ export const resolveDreamhostHostingAttribution = async ({
              OR (user_id = ? AND referral_code IN (${placeholders}))
            )
          ORDER BY last_event_at DESC`,
-        [windowEndSql, windowStartSql, uid, ...codeList, uid, ...codeList]
+        [upperBoundSql, windowStartSql, uid, ...codeList, uid, ...codeList]
       );
       candidateSessions = rows || [];
     } else {
@@ -325,14 +517,14 @@ export const resolveDreamhostHostingAttribution = async ({
         `SELECT visit_session_id, user_id, referral_code, page_path, entry_source,
                 landing_version, experiment_key, variant_key,
                 channel_code, utm_source, utm_medium, utm_campaign,
-                outbound_clicks_count, first_event_at, last_event_at
+                consent_marketing, outbound_clicks_count, first_event_at, last_event_at
          FROM hosting_visit_sessions
          WHERE consent_revoked_at IS NULL
            AND user_id = ?
            AND first_event_at <= ?
            AND last_event_at >= ?
          ORDER BY last_event_at DESC`,
-        [uid, windowEndSql, windowStartSql]
+        [uid, upperBoundSql, windowStartSql]
       );
       candidateSessions = rows || [];
     }
@@ -340,8 +532,11 @@ export const resolveDreamhostHostingAttribution = async ({
     if (isMissingTableError(err)) {
       return {
         ...emptyAttribution,
-        ...userAcq,
-        usedHistoricalReferralCode
+        userAcquisitionChannel: consentAndAcq.userAcquisitionChannel,
+        userFirstTouchChannel: consentAndAcq.userFirstTouchChannel,
+        userLastPaidTouchChannel: consentAndAcq.userLastPaidTouchChannel,
+        usedHistoricalReferralCode,
+        consentMarketingRevoked: consentAndAcq.marketingRevoked
       };
     }
     throw err;
@@ -350,8 +545,11 @@ export const resolveDreamhostHostingAttribution = async ({
   if (candidateSessions.length === 0) {
     return {
       ...emptyAttribution,
-      ...userAcq,
-      usedHistoricalReferralCode
+      userAcquisitionChannel: consentAndAcq.userAcquisitionChannel,
+      userFirstTouchChannel: consentAndAcq.userFirstTouchChannel,
+      userLastPaidTouchChannel: consentAndAcq.userLastPaidTouchChannel,
+      usedHistoricalReferralCode,
+      consentMarketingRevoked: consentAndAcq.marketingRevoked
     };
   }
 
@@ -374,57 +572,128 @@ export const resolveDreamhostHostingAttribution = async ({
          AND occurred_at >= ?
          AND occurred_at <= ?
        ORDER BY occurred_at DESC`,
-      [...sessionIds, windowStartSql, windowEndSql]
+      [...sessionIds, windowStartSql, upperBoundSql]
     );
     outboundClicks = clickRows || [];
   } catch (err) {
     if (!isMissingTableError(err)) throw err;
   }
 
+  const isStrictlyPrior = (ts) => {
+    const d = parseDateOrNull(ts);
+    return Boolean(d && d.getTime() <= bounds.strictPriorCutoff.getTime());
+  };
+
+  const isWithinUpperBound = (ts) => {
+    const d = parseDateOrNull(ts);
+    return Boolean(d && d.getTime() <= bounds.effectiveUpperBound.getTime());
+  };
+
+  const clickMatchesOpCode = (clk) => {
+    if (!opCode) return false;
+    const sess = sessionMap.get(clk.visit_session_id);
+    const clickCode = normalizeCodeOrNull(clk.referral_code);
+    const sessCode = normalizeCodeOrNull(sess?.referral_code);
+    return clickCode === opCode || sessCode === opCode;
+  };
+
+  // Particionar clics y sesiones entre probadamente previos vs ambiguos del mismo día (date_only)
+  const confirmedClicks = outboundClicks.filter((clk) => isStrictlyPrior(clk.occurred_at));
+  const sameDayAmbiguousClicks =
+    bounds.purchaseTimePrecision === 'date_only'
+      ? outboundClicks.filter((clk) => !isStrictlyPrior(clk.occurred_at) && isWithinUpperBound(clk.occurred_at))
+      : [];
+
+  const confirmedSessions = candidateSessions.filter((s) => isStrictlyPrior(s.first_event_at));
+  const sameDayAmbiguousSessions =
+    bounds.purchaseTimePrecision === 'date_only'
+      ? candidateSessions.filter((s) => !isStrictlyPrior(s.first_event_at) && isWithinUpperBound(s.first_event_at))
+      : [];
+
   let matchedSession = null;
   let matchedClick = null;
   let matchMethod = ATTRIBUTION_MATCH_METHODS.UNATTRIBUTED_TO_HOSTING;
   let confidence = ATTRIBUTION_CONFIDENCE_LEVELS.NONE;
+  let temporalOrderStatus = TEMPORAL_ORDER_STATUSES.NOT_APPLICABLE;
 
-  // Prioridad 1: clic saliente + coincidencia de código opaco (activo o histórico rotado)
-  if (opCode && outboundClicks.length > 0) {
-    const directCodeClick = outboundClicks.find((clk) => {
-      const sess = sessionMap.get(clk.visit_session_id);
-      const clickCode = normalizeCodeOrNull(clk.referral_code);
-      const sessCode = normalizeCodeOrNull(sess?.referral_code);
-      return clickCode === opCode || sessCode === opCode;
-    });
-    if (directCodeClick) {
-      matchedClick = directCodeClick;
-      matchedSession = sessionMap.get(directCodeClick.visit_session_id);
-      matchMethod = ATTRIBUTION_MATCH_METHODS.DIRECT_OUTBOUND_CLICK_REFERRAL_CODE;
-      confidence = ATTRIBUTION_CONFIDENCE_LEVELS.HIGH;
-    }
+  // 1. Clic saliente probadamente previo + coincidencia de código opaco (activo o histórico)
+  const directCodeClick = confirmedClicks.find(clickMatchesOpCode);
+  if (directCodeClick) {
+    matchedClick = directCodeClick;
+    matchedSession = sessionMap.get(directCodeClick.visit_session_id);
+    matchMethod = ATTRIBUTION_MATCH_METHODS.DIRECT_OUTBOUND_CLICK_REFERRAL_CODE;
+    confidence = ATTRIBUTION_CONFIDENCE_LEVELS.HIGH;
+    temporalOrderStatus = TEMPORAL_ORDER_STATUSES.CONFIRMED_BEFORE_PURCHASE;
   }
 
-  // Prioridad 2: clic saliente del usuario en /hosting dentro de la ventana
-  if (!matchedSession && outboundClicks.length > 0) {
-    matchedClick = outboundClicks[0];
+  // 2. Clic saliente probadamente previo del usuario en /hosting
+  if (!matchedSession && confirmedClicks.length > 0) {
+    matchedClick = confirmedClicks[0];
     matchedSession = sessionMap.get(matchedClick.visit_session_id);
     matchMethod = ATTRIBUTION_MATCH_METHODS.DIRECT_OUTBOUND_CLICK_USER;
     confidence = ATTRIBUTION_CONFIDENCE_LEVELS.HIGH;
+    temporalOrderStatus = TEMPORAL_ORDER_STATUSES.CONFIRMED_BEFORE_PURCHASE;
   }
 
-  // Prioridad 3: visita previa a /hosting dentro de la ventana sin clic saliente registrado
-  if (!matchedSession) {
-    // Preferir sesión que coincida en código opaco si existe, o la más reciente del usuario
+  // 3. Visita previa probadamente anterior sin clic saliente registrado
+  if (!matchedSession && confirmedSessions.length > 0) {
     const codeMatchedSession = opCode
-      ? candidateSessions.find((s) => normalizeCodeOrNull(s.referral_code) === opCode)
+      ? confirmedSessions.find((s) => normalizeCodeOrNull(s.referral_code) === opCode)
       : null;
-    matchedSession = codeMatchedSession || candidateSessions[0];
+    matchedSession = codeMatchedSession || confirmedSessions[0];
     matchMethod = ATTRIBUTION_MATCH_METHODS.PRIOR_HOSTING_VISIT_ONLY;
     confidence = ATTRIBUTION_CONFIDENCE_LEVELS.MEDIUM;
+    temporalOrderStatus = TEMPORAL_ORDER_STATUSES.CONFIRMED_BEFORE_PURCHASE;
   }
+
+  // 4. Solo cuando la fecha no tiene hora y no hubo toque en días previos: coincidencia ambigua del mismo día
+  if (!matchedSession && sameDayAmbiguousClicks.length > 0) {
+    matchedClick = sameDayAmbiguousClicks.find(clickMatchesOpCode) || sameDayAmbiguousClicks[0];
+    matchedSession = sessionMap.get(matchedClick.visit_session_id);
+    matchMethod = ATTRIBUTION_MATCH_METHODS.SAME_DAY_OUTBOUND_CLICK_AMBIGUOUS;
+    confidence = ATTRIBUTION_CONFIDENCE_LEVELS.LOW;
+    temporalOrderStatus = TEMPORAL_ORDER_STATUSES.AMBIGUOUS_SAME_DAY_DATE_ONLY;
+  }
+
+  if (!matchedSession && sameDayAmbiguousSessions.length > 0) {
+    const codeMatchedSession = opCode
+      ? sameDayAmbiguousSessions.find((s) => normalizeCodeOrNull(s.referral_code) === opCode)
+      : null;
+    matchedSession = codeMatchedSession || sameDayAmbiguousSessions[0];
+    matchMethod = ATTRIBUTION_MATCH_METHODS.SAME_DAY_VISIT_AMBIGUOUS;
+    confidence = ATTRIBUTION_CONFIDENCE_LEVELS.LOW;
+    temporalOrderStatus = TEMPORAL_ORDER_STATUSES.AMBIGUOUS_SAME_DAY_DATE_ONLY;
+  }
+
+  if (!matchedSession) {
+    return {
+      ...emptyAttribution,
+      userAcquisitionChannel: consentAndAcq.userAcquisitionChannel,
+      userFirstTouchChannel: consentAndAcq.userFirstTouchChannel,
+      userLastPaidTouchChannel: consentAndAcq.userLastPaidTouchChannel,
+      usedHistoricalReferralCode,
+      consentMarketingRevoked: consentAndAcq.marketingRevoked
+    };
+  }
+
+  const marketingRevokedEffective = Boolean(
+    consentAndAcq.marketingRevoked ||
+      (matchedSession.consent_marketing !== undefined &&
+        matchedSession.consent_marketing !== null &&
+        Number(matchedSession.consent_marketing) === 0)
+  );
+
+  const rawHostingChannel = matchedSession.channel_code || 'unknown';
+  const safeHostingChannel =
+    marketingRevokedEffective && PAID_MARKETING_CHANNELS.has(rawHostingChannel) ? 'unknown' : rawHostingChannel;
 
   const touchAt = parseDateOrNull(matchedClick?.occurred_at || matchedSession.first_event_at);
   const daysFromVisitToPurchase =
-    touchAt && windowEnd
-      ? Math.max(0, Number(((windowEnd.getTime() - touchAt.getTime()) / (24 * 60 * 60 * 1000)).toFixed(2)))
+    touchAt && bounds.effectiveUpperBound
+      ? Math.max(
+          0,
+          Number(((bounds.effectiveUpperBound.getTime() - touchAt.getTime()) / (24 * 60 * 60 * 1000)).toFixed(2))
+        )
       : null;
 
   const sessionCode = normalizeCodeOrNull(matchedClick?.referral_code || matchedSession.referral_code);
@@ -437,14 +706,22 @@ export const resolveDreamhostHostingAttribution = async ({
     visitSessionId: matchedSession.visit_session_id,
     attributionMatchMethod: matchMethod,
     attributionConfidence: confidence,
+    temporalOrderStatus,
+    purchaseTimePrecision: bounds.purchaseTimePrecision,
     windowDays,
-    windowStart: windowStart.toISOString(),
-    windowEnd: windowEnd.toISOString(),
-    ...userAcq,
-    hostingVisitChannel: matchedSession.channel_code || 'unknown',
-    hostingUtmSource: matchedSession.utm_source || null,
-    hostingUtmMedium: matchedSession.utm_medium || null,
-    hostingUtmCampaign: matchedSession.utm_campaign || null,
+    windowStart: bounds.windowStart.toISOString(),
+    windowEnd: bounds.effectiveUpperBound.toISOString(),
+    userAcquisitionChannel: marketingRevokedEffective && PAID_MARKETING_CHANNELS.has(consentAndAcq.userAcquisitionChannel)
+      ? null
+      : consentAndAcq.userAcquisitionChannel,
+    userFirstTouchChannel: marketingRevokedEffective && PAID_MARKETING_CHANNELS.has(consentAndAcq.userFirstTouchChannel)
+      ? null
+      : consentAndAcq.userFirstTouchChannel,
+    userLastPaidTouchChannel: marketingRevokedEffective ? null : consentAndAcq.userLastPaidTouchChannel,
+    hostingVisitChannel: safeHostingChannel,
+    hostingUtmSource: marketingRevokedEffective ? null : matchedSession.utm_source || null,
+    hostingUtmMedium: marketingRevokedEffective ? null : matchedSession.utm_medium || null,
+    hostingUtmCampaign: marketingRevokedEffective ? null : matchedSession.utm_campaign || null,
     hostingEntrySource: matchedSession.entry_source || 'unknown',
     landingVersion: matchedSession.landing_version || null,
     experimentKey: matchedSession.experiment_key || null,
@@ -454,7 +731,9 @@ export const resolveDreamhostHostingAttribution = async ({
     outboundClickEventUid: matchedClick?.event_uid || null,
     outboundClickAt: toIsoOrNull(matchedClick?.occurred_at),
     sessionFirstEventAt: toIsoOrNull(matchedSession.first_event_at),
-    daysFromVisitToPurchase
+    daysFromVisitToPurchase,
+    consentAnalyticsRevoked: false,
+    consentMarketingRevoked: marketingRevokedEffective
   };
 };
 
@@ -476,21 +755,54 @@ const resolveOperationVerificationTimestamp = (op, { previousOperation = null, i
   if (createdAt) return createdAt;
 
   const reportedDate = normalizeDateOnlyOrNull(op.reported_purchase_date);
-  if (reportedDate) return new Date(`${reportedDate}T12:00:00.000Z`);
+  if (reportedDate) return new Date(`${reportedDate}T00:00:00.000Z`);
 
   return now;
 };
 
-const resolvePurchaseEventOccurredAt = (reportedPurchaseDate, purchaseVerifiedAt) => {
-  const dateOnly = normalizeDateOnlyOrNull(reportedPurchaseDate);
-  if (!dateOnly) return purchaseVerifiedAt;
-
-  const verifiedDateOnly = purchaseVerifiedAt.toISOString().slice(0, 10);
-  if (verifiedDateOnly === dateOnly) {
-    return purchaseVerifiedAt;
+/**
+ * Determina `occurred_at` sin inventar horas arbitrarias:
+ * - Si solo se conoce `reported_purchase_date` (DATE), usa `YYYY-MM-DD 00:00:00` (límite de día UTC)
+ *   y señala `occurredAtIsDateBoundary: true`, `purchaseTimePrecision: 'date_only'`.
+ * - Si hay hora exacta (o no hay `reported_purchase_date`), usa la marca temporal exacta real.
+ */
+const resolvePurchaseOccurredAt = ({ reportedPurchaseDate, purchaseTimestamp, purchaseVerifiedAt }) => {
+  if (purchaseTimestamp && hasExplicitTimeComponent(purchaseTimestamp)) {
+    const exact = parseDateOrNull(purchaseTimestamp);
+    if (exact) {
+      return {
+        occurredAt: exact,
+        purchaseTimePrecision: 'exact',
+        occurredAtIsDateBoundary: false
+      };
+    }
   }
-  return new Date(`${dateOnly}T12:00:00.000Z`);
+
+  const dateOnly = normalizeDateOnlyOrNull(reportedPurchaseDate);
+  if (dateOnly && !hasExplicitTimeComponent(reportedPurchaseDate)) {
+    return {
+      occurredAt: new Date(`${dateOnly}T00:00:00.000Z`),
+      purchaseTimePrecision: 'date_only',
+      occurredAtIsDateBoundary: true
+    };
+  }
+
+  return {
+    occurredAt: purchaseVerifiedAt,
+    purchaseTimePrecision: 'exact',
+    occurredAtIsDateBoundary: false
+  };
 };
+
+const hasVerifiedLandingVisitEvidence = (attribution) =>
+  Boolean(
+    attribution &&
+      attribution.visitSessionId &&
+      !attribution.consentAnalyticsRevoked &&
+      attribution.temporalOrderStatus === TEMPORAL_ORDER_STATUSES.CONFIRMED_BEFORE_PURCHASE &&
+      (attribution.attributionConfidence === ATTRIBUTION_CONFIDENCE_LEVELS.HIGH ||
+        attribution.attributionConfidence === ATTRIBUTION_CONFIDENCE_LEVELS.MEDIUM)
+  );
 
 const fetchSubscriptionContext = async (dbPool, userId, proSubscriptionId) => {
   const subId = normalizePositiveInt(proSubscriptionId);
@@ -511,18 +823,70 @@ const fetchSubscriptionContext = async (dbPool, userId, proSubscriptionId) => {
 };
 
 /**
+ * Reemplaza (marca como `reverted` con trazabilidad completa) cualquier evento `hosting_pro_activated`
+ * inferido previamente activo para la misma suscripción (o usuario sin suscripción aún vinculada)
+ * al ascender a un vínculo explícito con una operación DreamHost, garantizando exactamente
+ * UNA única activación PRO contabilizable por suscripción.
+ */
+const supersedeInferredProActivationsForExplicitLink = async (
+  dbPool,
+  { userId, proSubscriptionId, operationId, explicitEventUid, nowProvider }
+) => {
+  const supersededUids = [];
+  const nowIso = nowProvider().toISOString();
+
+  try {
+    const [activeProRows] = await dbPool.query(
+      `SELECT event_uid, pro_subscription_id, dreamhost_operation_id, metadata_json
+       FROM hosting_commercial_events
+       WHERE user_id = ?
+         AND event_name = 'hosting_pro_activated'
+         AND event_source = 'backend'
+         AND event_status = 'active'
+         AND event_uid <> ?`,
+      [userId, explicitEventUid]
+    );
+
+    for (const row of activeProRows || []) {
+      const meta = parseMetadataSafe(row.metadata_json);
+      const isInferred = meta.linkageType === PRO_LINKAGE_TYPES.INFERRED_ADMIN_WINDOW;
+      const sameSubscription =
+        proSubscriptionId !== null &&
+        row.pro_subscription_id !== null &&
+        Number(row.pro_subscription_id) === Number(proSubscriptionId);
+      const sameOperation =
+        row.dreamhost_operation_id !== null && Number(row.dreamhost_operation_id) === Number(operationId);
+      const unlinkedProfileInferred = isInferred && row.pro_subscription_id === null && row.dreamhost_operation_id === null;
+
+      if (sameSubscription || (isInferred && (sameOperation || unlinkedProfileInferred))) {
+        const rev = await revertAuthoritativeHostingEvent(
+          {
+            eventUid: row.event_uid,
+            metadataPatch: {
+              isCountableActivation: false,
+              isVerifiedLandingConversion: false,
+              supersededByEventUid: explicitEventUid,
+              supersededReason: 'upgraded_to_explicit_dreamhost_operation_link',
+              supersededAt: nowIso
+            }
+          },
+          { dbPool, nowProvider }
+        );
+        if (rev.reverted) {
+          supersededUids.push(row.event_uid);
+        }
+      }
+    }
+  } catch (err) {
+    if (!isMissingTableError(err)) throw err;
+  }
+
+  return supersededUids;
+};
+
+/**
  * Sincroniza los eventos autoritativos backend (`dreamhost_purchase_confirmed` y
  * `hosting_pro_activated`) a partir de una fila de `dreamhost_operations`.
- *
- * Garantías:
- * - Solo emite `dreamhost_purchase_confirmed` cuando `purchase_verification_status === 'verified'`
- *   y `commission_status !== 'cancelled'`.
- * - Nunca duplica eventos ante ediciones posteriores (actualiza metadatos financieros en el
- *   mismo registro preservando las fechas comerciales originales).
- * - Si una operación verificada pasa a `rejected`, `unverified` o `cancelled`, revierte el
- *   evento (`event_status = 'reverted'`) sin borrar el historial de auditoría.
- * - Maneja `hosting_pro_activated` con `linkageType: 'explicit_operation_link'` cuando
- *   `pro_activation_linked = 1` y lo revierte si se desvincula.
  */
 export const syncDreamhostOperationAnalyticsEvents = async (
   operationRow,
@@ -569,55 +933,79 @@ export const syncDreamhostOperationAnalyticsEvents = async (
   );
   const proSubscriptionId = normalizePositiveInt(operationRow.pro_subscription_id);
 
-  const isConfirmedPurchase = verificationStatus === 'verified' && commissionStatus !== 'cancelled';
+  // Separación estricta: la verificación de compra es independiente de si la comisión fue cancelada.
+  const isPurchaseVerified = verificationStatus === 'verified';
+  const commissionApproved = commissionStatus === 'approved' || commissionStatus === 'paid';
+  const commissionPaid = commissionStatus === 'paid';
+  const commissionCancelled = commissionStatus === 'cancelled';
+  const approvedCommissionAmount = commissionApproved ? (actualCommission ?? estimatedCommission) : null;
+  const paidCommissionAmount = commissionPaid ? actualCommission : null;
 
   const purchaseEventUid = buildDeterministicBackendEventUid('dreamhost_purchase_confirmed', { operationId });
   const proEventUid = buildDeterministicBackendEventUid('hosting_pro_activated', { operationId });
 
   let cachedAttribution = null;
-  const getAttribution = async (referenceDateForAttribution) => {
-    if (cachedAttribution) return cachedAttribution;
-    cachedAttribution = await resolveDreamhostHostingAttribution({
+  const getAttribution = async (referenceDateForAttribution, { useOperationPurchaseDate = true } = {}) => {
+    if (cachedAttribution && useOperationPurchaseDate) return cachedAttribution;
+    const resolved = await resolveDreamhostHostingAttribution({
       userId,
       referralCode,
-      reportedPurchaseDate,
+      reportedPurchaseDate: useOperationPurchaseDate ? operationRow.reported_purchase_date : null,
+      purchaseTimestamp: useOperationPurchaseDate ? operationRow.purchase_occurred_at || null : null,
       referenceDate: referenceDateForAttribution,
+      operationCreatedAt: operationRow.created_at || null,
       dbPool,
       env,
       nowProvider
     });
-    return cachedAttribution;
+    if (useOperationPurchaseDate) cachedAttribution = resolved;
+    return resolved;
   };
 
   let purchaseResult;
   try {
-    if (isConfirmedPurchase) {
+    if (isPurchaseVerified) {
       const purchaseVerifiedAt = resolveOperationVerificationTimestamp(operationRow, {
         previousOperation,
         isReconciliation,
         now
       });
-      const occurredAt = resolvePurchaseEventOccurredAt(reportedPurchaseDate, purchaseVerifiedAt);
-      const attribution = await getAttribution(purchaseVerifiedAt);
+      const { occurredAt, purchaseTimePrecision, occurredAtIsDateBoundary } = resolvePurchaseOccurredAt({
+        reportedPurchaseDate: operationRow.reported_purchase_date,
+        purchaseTimestamp: operationRow.purchase_occurred_at || null,
+        purchaseVerifiedAt
+      });
+      const attribution = await getAttribution(purchaseVerifiedAt, { useOperationPurchaseDate: true });
+      const isAttributedToHostingLanding = Boolean(attribution.visitSessionId && !attribution.consentAnalyticsRevoked);
+      const isVerifiedLandingConversion = Boolean(isPurchaseVerified && hasVerifiedLandingVisitEvidence(attribution));
 
       const purchaseMetadata = {
         operationId,
         verificationStatus,
+        isPurchaseVerified: true,
+        isDreamhostLinked: true,
+        isAttributedToHostingLanding,
+        isVerifiedLandingConversion,
         commissionStatus,
-        isValidConversion: true,
+        commissionApproved,
+        commissionPaid,
+        commissionCancelled,
         currency,
         estimatedCommission,
         actualCommission,
+        approvedCommissionAmount,
+        paidCommissionAmount,
         reportedPurchaseDate,
         purchaseVerifiedAt: purchaseVerifiedAt.toISOString(),
+        purchaseTimePrecision,
+        occurredAtIsDateBoundary,
         approvedAt: approvedAtIso,
         paidAt: paidAtIso,
-        commissionApproved: commissionStatus === 'approved' || commissionStatus === 'paid',
-        commissionPaid: commissionStatus === 'paid',
         proActivationLinked,
         proSubscriptionId,
         attributionMatchMethod: attribution.attributionMatchMethod,
         attributionConfidence: attribution.attributionConfidence,
+        temporalOrderStatus: attribution.temporalOrderStatus,
         attributionWindowDays: attribution.windowDays,
         userAcquisitionChannel: attribution.userAcquisitionChannel,
         userFirstTouchChannel: attribution.userFirstTouchChannel,
@@ -631,6 +1019,8 @@ export const syncDreamhostOperationAnalyticsEvents = async (
         outboundClickEventUid: attribution.outboundClickEventUid,
         outboundClickAt: attribution.outboundClickAt,
         daysFromVisitToPurchase: attribution.daysFromVisitToPurchase,
+        consentAnalyticsRevoked: attribution.consentAnalyticsRevoked,
+        consentMarketingRevoked: attribution.consentMarketingRevoked,
         backfilledByReconciliation: Boolean(isReconciliation)
       };
 
@@ -645,14 +1035,21 @@ export const syncDreamhostOperationAnalyticsEvents = async (
           referralCode: referralCode || attribution.matchedReferralCode,
           dreamhostOperationId: operationId,
           proSubscriptionId,
-          visitSessionId: attribution.visitSessionId,
-          landingVersion: attribution.landingVersion,
-          experimentKey: attribution.experimentKey,
-          variantKey: attribution.variantKey,
+          visitSessionId: attribution.consentAnalyticsRevoked ? null : attribution.visitSessionId,
+          landingVersion: attribution.consentAnalyticsRevoked ? null : attribution.landingVersion,
+          experimentKey: attribution.consentAnalyticsRevoked ? null : attribution.experimentKey,
+          variantKey: attribution.consentAnalyticsRevoked ? null : attribution.variantKey,
           metadata: purchaseMetadata,
           reactivateIfReverted: true,
           updateMetadataOnDuplicate: true,
-          preserveMetadataKeys: ['purchaseVerifiedAt', 'backfilledByReconciliation']
+          preserveMetadataKeys: [
+            'purchaseVerifiedAt',
+            'backfilledByReconciliation',
+            'consentAnalyticsRevoked',
+            'consentMarketingRevoked',
+            'consentScrubbedAt',
+            'marketingScrubbedAt'
+          ]
         },
         { dbPool, nowProvider }
       );
@@ -668,25 +1065,27 @@ export const syncDreamhostOperationAnalyticsEvents = async (
               : 'deduplicated',
         attributionMatchMethod: attribution.attributionMatchMethod,
         attributionConfidence: attribution.attributionConfidence,
-        visitSessionId: attribution.visitSessionId
+        temporalOrderStatus: attribution.temporalOrderStatus,
+        visitSessionId: attribution.visitSessionId,
+        isVerifiedLandingConversion
       };
     } else {
       const revertReason =
-        commissionStatus === 'cancelled'
-          ? 'commission_cancelled'
-          : verificationStatus === 'rejected'
-            ? 'purchase_rejected'
-            : 'verification_reverted_to_unverified';
+        verificationStatus === 'rejected' ? 'purchase_rejected' : 'verification_reverted_to_unverified';
 
       const rev = await revertAuthoritativeHostingEvent(
         {
           eventUid: purchaseEventUid,
           metadataPatch: {
             verificationStatus,
+            isPurchaseVerified: false,
+            isVerifiedLandingConversion: false,
             commissionStatus,
-            isValidConversion: false,
-            commissionApproved: false,
-            commissionPaid: false,
+            commissionApproved,
+            commissionPaid,
+            commissionCancelled,
+            approvedCommissionAmount,
+            paidCommissionAmount,
             revertReason
           }
         },
@@ -726,28 +1125,55 @@ export const syncDreamhostOperationAnalyticsEvents = async (
         subStartDate ||
         (!isReconciliation && previousOperation && !wasPreviouslyLinked ? now : fallbackOpDate || now);
 
-      const attribution = await getAttribution(proActivatedAt);
+      const attribution = await getAttribution(proActivatedAt, { useOperationPurchaseDate: true });
+      const isAttributedToHostingLanding = Boolean(attribution.visitSessionId && !attribution.consentAnalyticsRevoked);
+      // Estrictamente: requiere compra verificada + vínculo explícito + evidencia temporal válida de visita en /hosting
+      const isVerifiedLandingConversion = Boolean(isPurchaseVerified && hasVerifiedLandingVisitEvidence(attribution));
+
+      // Garantizar una sola activación PRO contabilizable por suscripción (reemplazando inferidas previas)
+      const supersededEventUids = await supersedeInferredProActivationsForExplicitLink(dbPool, {
+        userId,
+        proSubscriptionId,
+        operationId,
+        explicitEventUid: proEventUid,
+        nowProvider
+      });
 
       const proMetadata = {
+        isProActivation: true,
+        isCountableActivation: true,
+        isDreamhostLinked: true,
+        isPurchaseVerified,
+        isAttributedToHostingLanding,
+        isVerifiedLandingConversion,
         linkageType: PRO_LINKAGE_TYPES.EXPLICIT_OPERATION_LINK,
         linkageConfidence: 'explicit',
-        isVerifiedLandingConversion: isConfirmedPurchase,
         operationId,
         proSubscriptionId,
         planSlug: subRow?.plan_slug || null,
         verificationStatus,
         commissionStatus,
+        commissionApproved,
+        commissionPaid,
+        commissionCancelled,
         currency,
         reportedPurchaseDate,
         proActivatedAt: proActivatedAt.toISOString(),
         attributionMatchMethod: attribution.attributionMatchMethod,
         attributionConfidence: attribution.attributionConfidence,
+        temporalOrderStatus: attribution.temporalOrderStatus,
         attributionWindowDays: attribution.windowDays,
         userAcquisitionChannel: attribution.userAcquisitionChannel,
         userLastPaidTouchChannel: attribution.userLastPaidTouchChannel,
         hostingVisitChannel: attribution.hostingVisitChannel,
+        hostingUtmSource: attribution.hostingUtmSource,
+        hostingUtmMedium: attribution.hostingUtmMedium,
         hostingUtmCampaign: attribution.hostingUtmCampaign,
         usedHistoricalReferralCode: attribution.usedHistoricalReferralCode,
+        consentAnalyticsRevoked: attribution.consentAnalyticsRevoked,
+        consentMarketingRevoked: attribution.consentMarketingRevoked,
+        supersedesEventUids: supersededEventUids.length > 0 ? supersededEventUids : undefined,
+        attributionTransition: supersededEventUids.length > 0 ? 'inferred_to_explicit' : undefined,
         backfilledByReconciliation: Boolean(isReconciliation)
       };
 
@@ -762,14 +1188,23 @@ export const syncDreamhostOperationAnalyticsEvents = async (
           referralCode: referralCode || attribution.matchedReferralCode,
           dreamhostOperationId: operationId,
           proSubscriptionId,
-          visitSessionId: attribution.visitSessionId,
-          landingVersion: attribution.landingVersion,
-          experimentKey: attribution.experimentKey,
-          variantKey: attribution.variantKey,
+          visitSessionId: attribution.consentAnalyticsRevoked ? null : attribution.visitSessionId,
+          landingVersion: attribution.consentAnalyticsRevoked ? null : attribution.landingVersion,
+          experimentKey: attribution.consentAnalyticsRevoked ? null : attribution.experimentKey,
+          variantKey: attribution.consentAnalyticsRevoked ? null : attribution.variantKey,
           metadata: proMetadata,
           reactivateIfReverted: true,
           updateMetadataOnDuplicate: true,
-          preserveMetadataKeys: ['proActivatedAt', 'backfilledByReconciliation']
+          preserveMetadataKeys: [
+            'proActivatedAt',
+            'backfilledByReconciliation',
+            'supersedesEventUids',
+            'attributionTransition',
+            'consentAnalyticsRevoked',
+            'consentMarketingRevoked',
+            'consentScrubbedAt',
+            'marketingScrubbedAt'
+          ]
         },
         { dbPool, nowProvider }
       );
@@ -784,13 +1219,16 @@ export const syncDreamhostOperationAnalyticsEvents = async (
               ? 'updated_metadata_no_duplicate'
               : 'deduplicated',
         linkageType: PRO_LINKAGE_TYPES.EXPLICIT_OPERATION_LINK,
-        isVerifiedLandingConversion: isConfirmedPurchase
+        isAttributedToHostingLanding,
+        isVerifiedLandingConversion,
+        supersededEventUids
       };
     } else {
       const rev = await revertAuthoritativeHostingEvent(
         {
           eventUid: proEventUid,
           metadataPatch: {
+            isCountableActivation: false,
             proActivationLinked: false,
             isVerifiedLandingConversion: false,
             revertReason: 'pro_activation_unlinked'
@@ -823,19 +1261,12 @@ export const syncDreamhostOperationAnalyticsEvents = async (
 
 /**
  * Sincroniza una activación manual de Plan PRO desde administración (`adminRoutes.js`).
- *
- * Reglas estrictas de clasificación:
- * 1. Si el usuario ya tiene un evento `hosting_pro_activated` vinculado explícitamente a una
- *    operación DreamHost (`explicit_operation_link`), NO crea duplicados.
- * 2. Si el usuario tiene una operación DreamHost no rechazada o un `hosting_outbound_click`
- *    dentro de la ventana de atribución previa a la activación, registra `hosting_pro_activated`
- *    etiquetado explícitamente como:
- *    - `linkageType: 'inferred_admin_window'`
- *    - `linkageConfidence: 'inferred'`
- *    - `isVerifiedLandingConversion: false` (para nunca mezclarlo con conversiones verificadas).
- * 3. Si NO existe vínculo DreamHost ni clic saliente reciente en `/hosting`, NO emite ningún
- *    evento (`unrelated_pro_activation`), evitando contaminar la analítica de `/hosting` con
- *    activaciones manuales, Stripe o Hotmart ajenas a la promoción.
+ * - Si ya existe una activación PRO activa para esa suscripción (o una explícita para el usuario),
+ *   NO emite duplicados.
+ * - Solo emite `inferred_admin_window` (con `isVerifiedLandingConversion: false`) si existe
+ *   operación DreamHost no rechazada o clic saliente previo válido en `/hosting` dentro de ventana.
+ * - Si el consentimiento de analítica fue revocado o no existe relación DreamHost/hosting,
+ *   no emite evento inferido.
  */
 export const syncAdminManualProActivationHostingEvent = async ({
   userId,
@@ -859,29 +1290,37 @@ export const syncAdminManualProActivationHostingEvent = async ({
   const subId = normalizePositiveInt(proSubscriptionId);
 
   try {
-    // 1. Verificar si ya existe una activación PRO explícitamente vinculada a operación DreamHost
-    const [existingExplicit] = await dbPool.query(
-      `SELECT event_uid, dreamhost_operation_id
+    // 1. Verificar si ya existe una activación PRO activa para esta suscripción o vinculada explícitamente
+    const [existingActive] = await dbPool.query(
+      `SELECT event_uid, dreamhost_operation_id, pro_subscription_id
        FROM hosting_commercial_events
        WHERE user_id = ?
          AND event_name = 'hosting_pro_activated'
          AND event_source = 'backend'
          AND event_status = 'active'
-         AND dreamhost_operation_id IS NOT NULL
+         AND (
+           dreamhost_operation_id IS NOT NULL
+           OR (? IS NOT NULL AND pro_subscription_id = ?)
+         )
        LIMIT 1`,
-      [uid]
+      [uid, subId, subId]
     );
-    if (existingExplicit && existingExplicit.length > 0) {
+    if (existingActive && existingActive.length > 0) {
+      const existing = existingActive[0];
       return {
         recorded: false,
         deduplicated: true,
-        linkageType: PRO_LINKAGE_TYPES.EXPLICIT_OPERATION_LINK,
-        reason: 'already_linked_to_dreamhost_operation',
-        existingEventUid: existingExplicit[0].event_uid
+        linkageType: existing.dreamhost_operation_id
+          ? PRO_LINKAGE_TYPES.EXPLICIT_OPERATION_LINK
+          : PRO_LINKAGE_TYPES.INFERRED_ADMIN_WINDOW,
+        reason: existing.dreamhost_operation_id
+          ? 'already_linked_to_dreamhost_operation'
+          : 'already_recorded_for_subscription',
+        existingEventUid: existing.event_uid
       };
     }
 
-    // 2. Buscar operación DreamHost no rechazada ni cancelada dentro de la ventana
+    // 2. Buscar operación DreamHost no rechazada dentro de la ventana (compra verificada independiente de comisión)
     let matchedOperation = null;
     try {
       const [opRows] = await dbPool.query(
@@ -890,7 +1329,6 @@ export const syncAdminManualProActivationHostingEvent = async ({
          FROM dreamhost_operations
          WHERE user_id = ?
            AND purchase_verification_status <> 'rejected'
-           AND commission_status <> 'cancelled'
            AND COALESCE(TIMESTAMP(reported_purchase_date), created_at) >= ?
            AND COALESCE(TIMESTAMP(reported_purchase_date), created_at) <= ?
          ORDER BY created_at DESC
@@ -902,7 +1340,7 @@ export const syncAdminManualProActivationHostingEvent = async ({
       if (!isMissingTableError(err)) throw err;
     }
 
-    // 3. Resolver atribución /hosting dentro de la ventana
+    // 3. Resolver atribución /hosting exacta hasta la fecha/hora real de activación
     const attribution = await resolveDreamhostHostingAttribution({
       userId: uid,
       referralCode: matchedOperation?.referral_code || null,
@@ -913,10 +1351,10 @@ export const syncAdminManualProActivationHostingEvent = async ({
     });
 
     const hasDirectOutboundClick =
-      attribution.attributionMatchMethod === ATTRIBUTION_MATCH_METHODS.DIRECT_OUTBOUND_CLICK_REFERRAL_CODE ||
-      attribution.attributionMatchMethod === ATTRIBUTION_MATCH_METHODS.DIRECT_OUTBOUND_CLICK_USER;
+      !attribution.consentAnalyticsRevoked &&
+      (attribution.attributionMatchMethod === ATTRIBUTION_MATCH_METHODS.DIRECT_OUTBOUND_CLICK_REFERRAL_CODE ||
+        attribution.attributionMatchMethod === ATTRIBUTION_MATCH_METHODS.DIRECT_OUTBOUND_CLICK_USER);
 
-    // Solo inferir relación si existe operación DreamHost vigente en ventana O clic saliente directo en /hosting
     if (!matchedOperation && !hasDirectOutboundClick) {
       return {
         recorded: false,
@@ -930,10 +1368,17 @@ export const syncAdminManualProActivationHostingEvent = async ({
       userId: uid
     });
 
+    const isAttributedToHostingLanding = Boolean(attribution.visitSessionId && !attribution.consentAnalyticsRevoked);
+
     const metadata = {
+      isProActivation: true,
+      isCountableActivation: true,
+      isDreamhostLinked: Boolean(matchedOperation),
+      isPurchaseVerified: matchedOperation?.purchase_verification_status === 'verified',
+      isAttributedToHostingLanding,
+      isVerifiedLandingConversion: false,
       linkageType: PRO_LINKAGE_TYPES.INFERRED_ADMIN_WINDOW,
       linkageConfidence: 'inferred',
-      isVerifiedLandingConversion: false,
       triggerSource: String(source || 'admin_manual').slice(0, 40),
       planSlug: planSlug ? String(planSlug).slice(0, 64) : null,
       proSubscriptionId: subId,
@@ -945,14 +1390,19 @@ export const syncAdminManualProActivationHostingEvent = async ({
       proActivatedAt: activationDate.toISOString(),
       attributionMatchMethod: attribution.attributionMatchMethod,
       attributionConfidence: attribution.attributionConfidence,
+      temporalOrderStatus: attribution.temporalOrderStatus,
       attributionWindowDays: attribution.windowDays,
       userAcquisitionChannel: attribution.userAcquisitionChannel,
       userLastPaidTouchChannel: attribution.userLastPaidTouchChannel,
       hostingVisitChannel: attribution.hostingVisitChannel,
+      hostingUtmSource: attribution.hostingUtmSource,
+      hostingUtmMedium: attribution.hostingUtmMedium,
       hostingUtmCampaign: attribution.hostingUtmCampaign,
       usedHistoricalReferralCode: attribution.usedHistoricalReferralCode,
       outboundClickEventUid: attribution.outboundClickEventUid,
-      outboundClickAt: attribution.outboundClickAt
+      outboundClickAt: attribution.outboundClickAt,
+      consentAnalyticsRevoked: attribution.consentAnalyticsRevoked,
+      consentMarketingRevoked: attribution.consentMarketingRevoked
     };
 
     const res = await recordAuthoritativeHostingEvent(
@@ -966,10 +1416,10 @@ export const syncAdminManualProActivationHostingEvent = async ({
         referralCode: normalizeCodeOrNull(matchedOperation?.referral_code) || attribution.matchedReferralCode,
         dreamhostOperationId: matchedOperation ? Number(matchedOperation.id) : null,
         proSubscriptionId: subId,
-        visitSessionId: attribution.visitSessionId,
-        landingVersion: attribution.landingVersion,
-        experimentKey: attribution.experimentKey,
-        variantKey: attribution.variantKey,
+        visitSessionId: attribution.consentAnalyticsRevoked ? null : attribution.visitSessionId,
+        landingVersion: attribution.consentAnalyticsRevoked ? null : attribution.landingVersion,
+        experimentKey: attribution.consentAnalyticsRevoked ? null : attribution.experimentKey,
+        variantKey: attribution.consentAnalyticsRevoked ? null : attribution.variantKey,
         metadata,
         reactivateIfReverted: false,
         updateMetadataOnDuplicate: false
@@ -980,6 +1430,7 @@ export const syncAdminManualProActivationHostingEvent = async ({
     return {
       ...res,
       linkageType: PRO_LINKAGE_TYPES.INFERRED_ADMIN_WINDOW,
+      isAttributedToHostingLanding,
       isVerifiedLandingConversion: false,
       attributionMatchMethod: attribution.attributionMatchMethod
     };
@@ -992,104 +1443,45 @@ export const syncAdminManualProActivationHostingEvent = async ({
 };
 
 /**
- * Mecanismo de conciliación idempotente entre `dreamhost_operations` y
- * `hosting_commercial_events` (sin PII en salida ni en logs).
+ * Conciliación idempotente con procesamiento progresivo por lotes y paginación por cursor (`id > ?`).
  *
- * - `dryRun: true` (por defecto): únicamente detecta operaciones pendientes y devuelve el
- *   resumen estructurado y los IDs de operación pendientes sin escribir en la base de datos.
- * - `dryRun: false`: sincroniza operaciones pendientes preservando las fechas comerciales
- *   originales (`reported_purchase_date`, `purchase_verified_at`, `pro_activated_at`, `occurred_at`)
- *   para no inflar ventas del periodo actual.
- * - Ejecuciones repetidas son estrictamente idempotentes (0 duplicados).
+ * - Procesa TODOS los registros coincidentes más allá de 500 operaciones en lotes acotados (`batchSize`).
+ * - Soporta reanudación por cursor (`afterOperationId`) y tope opcional (`maxOperations`).
+ * - En `dryRun: true` devuelve resumen estructurado sin PII ni escrituras en BD.
+ * - En `dryRun: false` preserva fechas comerciales originales (nunca infla ventas del periodo actual)
+ *   y respeta consentimientos revocados.
  */
 export const reconcileHostingCommercialEvents = async ({
   dryRun = true,
   fromDate = null,
   toDate = null,
-  limit = DEFAULT_RECONCILIATION_LIMIT,
+  batchSize = DEFAULT_RECONCILIATION_BATCH_SIZE,
+  afterOperationId = 0,
+  maxOperations = null,
+  limit = null,
   dbPool = pool,
   env = process.env,
   nowProvider = () => new Date()
 } = {}) => {
-  const safeLimit =
-    Number.isInteger(Number(limit)) && Number(limit) >= 1 && Number(limit) <= MAX_RECONCILIATION_LIMIT
-      ? Number(limit)
-      : DEFAULT_RECONCILIATION_LIMIT;
+  const safeBatchSize =
+    Number.isInteger(Number(batchSize)) && Number(batchSize) >= 1 && Number(batchSize) <= MAX_RECONCILIATION_BATCH_SIZE
+      ? Number(batchSize)
+      : DEFAULT_RECONCILIATION_BATCH_SIZE;
+
+  const effectiveMaxOpsRaw = maxOperations !== null ? maxOperations : limit;
+  const safeMaxOps =
+    effectiveMaxOpsRaw !== null &&
+    effectiveMaxOpsRaw !== undefined &&
+    Number.isInteger(Number(effectiveMaxOpsRaw)) &&
+    Number(effectiveMaxOpsRaw) >= 1
+      ? Number(effectiveMaxOpsRaw)
+      : null;
+
+  let cursorId =
+    Number.isInteger(Number(afterOperationId)) && Number(afterOperationId) > 0 ? Number(afterOperationId) : 0;
 
   const cleanFrom = normalizeDateOnlyOrNull(fromDate);
   const cleanTo = normalizeDateOnlyOrNull(toDate);
-
-  const whereClauses = [];
-  const queryParams = [];
-
-  if (cleanFrom) {
-    whereClauses.push('COALESCE(reported_purchase_date, DATE(created_at)) >= ?');
-    queryParams.push(cleanFrom);
-  }
-  if (cleanTo) {
-    whereClauses.push('COALESCE(reported_purchase_date, DATE(created_at)) <= ?');
-    queryParams.push(cleanTo);
-  }
-
-  const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
-  const [operations] = await dbPool.query(
-    `SELECT id, user_id, referral_code, reported_purchase_date,
-            estimated_commission, actual_commission, currency,
-            purchase_verification_status, commission_status,
-            approved_at, paid_at,
-            pro_activation_linked, pro_subscription_id,
-            created_at, updated_at
-     FROM dreamhost_operations
-     ${whereSql}
-     ORDER BY id ASC
-     LIMIT ?`,
-    [...queryParams, safeLimit]
-  );
-
-  const opList = operations || [];
-  if (opList.length === 0) {
-    return {
-      dryRun: Boolean(dryRun),
-      filters: { fromDate: cleanFrom, toDate: cleanTo, limit: safeLimit },
-      scannedOperations: 0,
-      pendingOperationsCount: 0,
-      pendingOperationIds: [],
-      plannedActions: {
-        purchaseConfirmedToCreate: [],
-        purchaseConfirmedToReactivate: [],
-        purchaseConfirmedToRevert: [],
-        proActivatedToCreate: [],
-        proActivatedToReactivate: [],
-        proActivatedToRevert: []
-      },
-      applied: dryRun
-        ? null
-        : {
-            purchaseEventsCreated: 0,
-            purchaseEventsReactivated: 0,
-            purchaseEventsReverted: 0,
-            proEventsCreated: 0,
-            proEventsReactivated: 0,
-            proEventsReverted: 0,
-            errors: []
-          }
-    };
-  }
-
-  const opIds = opList.map((op) => Number(op.id));
-  const placeholders = opIds.map(() => '?').join(', ');
-  const [existingEvents] = await dbPool.query(
-    `SELECT event_uid, event_name, event_status, dreamhost_operation_id
-     FROM hosting_commercial_events
-     WHERE event_source = 'backend'
-       AND dreamhost_operation_id IN (${placeholders})`,
-    opIds
-  );
-
-  const existingByUid = new Map();
-  for (const evt of existingEvents || []) {
-    existingByUid.set(evt.event_uid, evt);
-  }
 
   const plannedActions = {
     purchaseConfirmedToCreate: [],
@@ -1100,106 +1492,186 @@ export const reconcileHostingCommercialEvents = async ({
     proActivatedToRevert: []
   };
 
-  const pendingOps = [];
+  const applied = dryRun
+    ? null
+    : {
+        purchaseEventsCreated: 0,
+        purchaseEventsReactivated: 0,
+        purchaseEventsReverted: 0,
+        proEventsCreated: 0,
+        proEventsReactivated: 0,
+        proEventsReverted: 0,
+        errors: []
+      };
 
-  for (const op of opList) {
-    const opId = Number(op.id);
-    const verificationStatus = String(op.purchase_verification_status || 'unverified').toLowerCase();
-    const commissionStatus = String(op.commission_status || 'pending').toLowerCase();
-    const isConfirmedPurchase = verificationStatus === 'verified' && commissionStatus !== 'cancelled';
-    const isProLinked = Boolean(op.pro_activation_linked === 1 || op.pro_activation_linked === true);
+  const pendingOperationIds = [];
+  let scannedOperations = 0;
+  let batchesProcessed = 0;
+  let lastProcessedOperationId = cursorId;
+  let hasMore = false;
 
-    const purchaseUid = buildDeterministicBackendEventUid('dreamhost_purchase_confirmed', { operationId: opId });
-    const proUid = buildDeterministicBackendEventUid('hosting_pro_activated', { operationId: opId });
+  while (true) {
+    const remainingBudget = safeMaxOps !== null ? safeMaxOps - scannedOperations : safeBatchSize;
+    if (remainingBudget <= 0) {
+      hasMore = true;
+      break;
+    }
+    const pageLimit = Math.min(safeBatchSize, remainingBudget);
 
-    const existingPurchase = existingByUid.get(purchaseUid) || null;
-    const existingPro = existingByUid.get(proUid) || null;
+    const whereClauses = ['id > ?'];
+    const queryParams = [cursorId];
+    if (cleanFrom) {
+      whereClauses.push('COALESCE(reported_purchase_date, DATE(created_at)) >= ?');
+      queryParams.push(cleanFrom);
+    }
+    if (cleanTo) {
+      whereClauses.push('COALESCE(reported_purchase_date, DATE(created_at)) <= ?');
+      queryParams.push(cleanTo);
+    }
 
-    let opNeedsWork = false;
+    const [batch] = await dbPool.query(
+      `SELECT id, user_id, referral_code, reported_purchase_date,
+              estimated_commission, actual_commission, currency,
+              purchase_verification_status, commission_status,
+              approved_at, paid_at,
+              pro_activation_linked, pro_subscription_id,
+              created_at, updated_at
+       FROM dreamhost_operations
+       WHERE ${whereClauses.join(' AND ')}
+       ORDER BY id ASC
+       LIMIT ?`,
+      [...queryParams, pageLimit]
+    );
 
-    if (isConfirmedPurchase) {
-      if (!existingPurchase) {
-        plannedActions.purchaseConfirmedToCreate.push(opId);
-        opNeedsWork = true;
-      } else if (existingPurchase.event_status === 'reverted') {
-        plannedActions.purchaseConfirmedToReactivate.push(opId);
+    const opList = batch || [];
+    if (opList.length === 0) {
+      hasMore = false;
+      break;
+    }
+
+    batchesProcessed += 1;
+    scannedOperations += opList.length;
+    lastProcessedOperationId = Number(opList[opList.length - 1].id);
+    cursorId = lastProcessedOperationId;
+
+    const opIds = opList.map((op) => Number(op.id));
+    const placeholders = opIds.map(() => '?').join(', ');
+    const [existingEvents] = await dbPool.query(
+      `SELECT event_uid, event_name, event_status, dreamhost_operation_id
+       FROM hosting_commercial_events
+       WHERE event_source = 'backend'
+         AND dreamhost_operation_id IN (${placeholders})`,
+      opIds
+    );
+
+    const existingByUid = new Map();
+    for (const evt of existingEvents || []) {
+      existingByUid.set(evt.event_uid, evt);
+    }
+
+    const batchPendingOps = [];
+
+    for (const op of opList) {
+      const opId = Number(op.id);
+      const verificationStatus = String(op.purchase_verification_status || 'unverified').toLowerCase();
+      // Separación estricta: compra verificada es independiente del estado económico de la comisión
+      const isPurchaseVerified = verificationStatus === 'verified';
+      const isProLinked = Boolean(op.pro_activation_linked === 1 || op.pro_activation_linked === true);
+
+      const purchaseUid = buildDeterministicBackendEventUid('dreamhost_purchase_confirmed', { operationId: opId });
+      const proUid = buildDeterministicBackendEventUid('hosting_pro_activated', { operationId: opId });
+
+      const existingPurchase = existingByUid.get(purchaseUid) || null;
+      const existingPro = existingByUid.get(proUid) || null;
+
+      let opNeedsWork = false;
+
+      if (isPurchaseVerified) {
+        if (!existingPurchase) {
+          plannedActions.purchaseConfirmedToCreate.push(opId);
+          opNeedsWork = true;
+        } else if (existingPurchase.event_status === 'reverted') {
+          plannedActions.purchaseConfirmedToReactivate.push(opId);
+          opNeedsWork = true;
+        }
+      } else if (existingPurchase && existingPurchase.event_status === 'active') {
+        plannedActions.purchaseConfirmedToRevert.push(opId);
         opNeedsWork = true;
       }
-    } else if (existingPurchase && existingPurchase.event_status === 'active') {
-      plannedActions.purchaseConfirmedToRevert.push(opId);
-      opNeedsWork = true;
-    }
 
-    if (isProLinked) {
-      if (!existingPro) {
-        plannedActions.proActivatedToCreate.push(opId);
-        opNeedsWork = true;
-      } else if (existingPro.event_status === 'reverted') {
-        plannedActions.proActivatedToReactivate.push(opId);
+      if (isProLinked) {
+        if (!existingPro) {
+          plannedActions.proActivatedToCreate.push(opId);
+          opNeedsWork = true;
+        } else if (existingPro.event_status === 'reverted') {
+          plannedActions.proActivatedToReactivate.push(opId);
+          opNeedsWork = true;
+        }
+      } else if (existingPro && existingPro.event_status === 'active') {
+        plannedActions.proActivatedToRevert.push(opId);
         opNeedsWork = true;
       }
-    } else if (existingPro && existingPro.event_status === 'active') {
-      plannedActions.proActivatedToRevert.push(opId);
-      opNeedsWork = true;
+
+      if (opNeedsWork) {
+        batchPendingOps.push(op);
+        pendingOperationIds.push(opId);
+      }
     }
 
-    if (opNeedsWork) {
-      pendingOps.push(op);
+    if (!dryRun && batchPendingOps.length > 0) {
+      for (const op of batchPendingOps) {
+        try {
+          const result = await syncDreamhostOperationAnalyticsEvents(op, {
+            dbPool,
+            env,
+            nowProvider,
+            isReconciliation: true
+          });
+
+          if (result.purchaseEvent?.action === 'created') applied.purchaseEventsCreated += 1;
+          else if (result.purchaseEvent?.action === 'reactivated') applied.purchaseEventsReactivated += 1;
+          else if (result.purchaseEvent?.action === 'reverted') applied.purchaseEventsReverted += 1;
+
+          if (result.proActivationEvent?.action === 'created') applied.proEventsCreated += 1;
+          else if (result.proActivationEvent?.action === 'reactivated') applied.proEventsReactivated += 1;
+          else if (result.proActivationEvent?.action === 'reverted') applied.proEventsReverted += 1;
+        } catch (err) {
+          applied.errors.push({
+            operationId: Number(op.id),
+            code: err?.code || 'RECONCILE_OPERATION_ERROR'
+          });
+        }
+      }
     }
-  }
 
-  const pendingOperationIds = pendingOps.map((op) => Number(op.id));
+    if (opList.length < pageLimit) {
+      hasMore = false;
+      break;
+    }
 
-  if (dryRun) {
-    return {
-      dryRun: true,
-      filters: { fromDate: cleanFrom, toDate: cleanTo, limit: safeLimit },
-      scannedOperations: opList.length,
-      pendingOperationsCount: pendingOperationIds.length,
-      pendingOperationIds,
-      plannedActions,
-      applied: null
-    };
-  }
-
-  const applied = {
-    purchaseEventsCreated: 0,
-    purchaseEventsReactivated: 0,
-    purchaseEventsReverted: 0,
-    proEventsCreated: 0,
-    proEventsReactivated: 0,
-    proEventsReverted: 0,
-    errors: []
-  };
-
-  for (const op of pendingOps) {
-    try {
-      const result = await syncDreamhostOperationAnalyticsEvents(op, {
-        dbPool,
-        env,
-        nowProvider,
-        isReconciliation: true
-      });
-
-      if (result.purchaseEvent?.action === 'created') applied.purchaseEventsCreated += 1;
-      else if (result.purchaseEvent?.action === 'reactivated') applied.purchaseEventsReactivated += 1;
-      else if (result.purchaseEvent?.action === 'reverted') applied.purchaseEventsReverted += 1;
-
-      if (result.proActivationEvent?.action === 'created') applied.proEventsCreated += 1;
-      else if (result.proActivationEvent?.action === 'reactivated') applied.proEventsReactivated += 1;
-      else if (result.proActivationEvent?.action === 'reverted') applied.proEventsReverted += 1;
-    } catch (err) {
-      applied.errors.push({
-        operationId: Number(op.id),
-        code: err?.code || 'RECONCILE_OPERATION_ERROR'
-      });
+    if (safeMaxOps !== null && scannedOperations >= safeMaxOps) {
+      hasMore = true;
+      break;
     }
   }
 
   return {
-    dryRun: false,
-    filters: { fromDate: cleanFrom, toDate: cleanTo, limit: safeLimit },
-    scannedOperations: opList.length,
+    dryRun: Boolean(dryRun),
+    filters: {
+      fromDate: cleanFrom,
+      toDate: cleanTo,
+      batchSize: safeBatchSize,
+      afterOperationId: Number(afterOperationId) || 0,
+      maxOperations: safeMaxOps
+    },
+    pagination: {
+      batchesProcessed,
+      batchSize: safeBatchSize,
+      lastProcessedOperationId,
+      hasMore,
+      nextCursorOperationId: hasMore ? lastProcessedOperationId : null
+    },
+    scannedOperations,
     pendingOperationsCount: pendingOperationIds.length,
     pendingOperationIds,
     plannedActions,
