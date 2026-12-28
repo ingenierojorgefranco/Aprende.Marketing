@@ -150,15 +150,15 @@ export const HOSTING_OFFER_SLIDES: HostingOfferSlide[] = [
   {
     id: 'slide-ahorro-pro',
     type: 'image',
-    label: 'Plan PRO ~$87 vs $297/año',
+    label: 'Plan PRO $87 vs $297/año',
     thumbLabel: 'Ahorro $210',
     imageUrl: '',
-    imageAlt: 'Comparativa Plan PRO de $297 al año frente a la oferta de ~$87 por 2 años con DreamHost',
+    imageAlt: 'Comparativa Plan PRO de $297 al año frente a la oferta de $87 por 2 años con DreamHost',
     visualKey: 'savings',
     eyebrow: 'ALIANZA OFICIAL DREAMHOST',
     headline: 'No pagues $297/año por el Plan PRO',
-    subcopy: 'Activa tu hosting por 2 años (~$87 pago único) y desbloquea 12 meses de Plan PRO 100% incluidos.',
-    highlights: ['Ahorras $210 USD hoy', 'Solo $3,63/mes aprox.', 'Sin cuotas mensuales'],
+    subcopy: 'Activa tu hosting por 2 años ($87 pago único) y desbloquea 12 meses de Plan PRO 100% incluidos.',
+    highlights: ['Ahorras $210 USD hoy', 'Solo $3,63/mes', 'Sin cuotas mensuales'],
   },
   {
     id: 'slide-herramientas-pro',
@@ -218,11 +218,9 @@ export const HOSTING_OFFER_SLIDES: HostingOfferSlide[] = [
  * BULLET POINTS INMEDIATAMENTE DEBAJO DEL SLIDER (ARRIBA DEL PLIEGUE)
  */
 export const HOSTING_OFFER_HIGHLIGHT_BULLETS: string[] = [
-  '12 meses de Plan PRO incluidos gratis (en lugar de pagar $297/año)',
-  'Tu propio hosting y dominio .com pagos por 2 años (~$3,63/mes)',
-  'Sesión personalizada 1-a-1 conmigo para dejar tu proyecto andando',
+  '12 Meses Gratis AprendeMarketing PRO',
+  'Tu propio hosting y dominio por 1 año',
   'Tu web configurada + Reels, Carruseles y Artículos durante 1 año',
-  'Activación rápida por WhatsApp y soporte real sin experiencia previa',
 ];
 
 /**
@@ -309,7 +307,7 @@ export const HOSTING_OFFER_REVIEWS: HostingOfferReview[] = [
     rating: 5,
     title: 'Por fin dejé de ver cursos sueltos y lancé algo propio',
     comment:
-      'Había gastado más de 400 dólares en cursos donde solo te muestran diapositivas. Aquí con un pago único de ~$87 tuve mi dominio .com, mi página de captura montada y las herramientas de Reels y Carruseles funcionando todo el año. Esta semana entraron mis primeros 23 leads.',
+      'Había gastado más de 400 dólares en cursos donde solo te muestran diapositivas. Aquí con un pago único de $87 tuve mi dominio .com, mi página de captura montada y las herramientas de Reels y Carruseles funcionando todo el año. Esta semana entraron mis primeros 23 leads.',
     likes: 64,
     time: 'Hace 1 semana',
     verifiedLabel: 'Miembro verificado',
@@ -476,3 +474,103 @@ export const HOSTING_OFFER_REVIEWS: HostingOfferReview[] = [
     verifiedLabel: 'Miembro verificado',
   },
 ];
+
+export interface HostingOfferToolItem {
+  id: string;
+  iconKey: 'web' | 'reels' | 'carousels' | 'blog' | 'strategy';
+  title: string;
+  description: string;
+  imageUrl: string;
+  imageAlt: string;
+}
+
+export interface HostingOfferFaqItem {
+  id: string;
+  question: string;
+  answer: string;
+}
+
+export const EDITORIAL_CREATOR_IMAGE_URL = '/assets/offer/editorial-creator.jpg';
+
+export const HOSTING_OFFER_TOOLS: HostingOfferToolItem[] = [
+  {
+    id: 'tool-web',
+    iconKey: 'web',
+    title: 'Páginas web',
+    description: 'Crea sitios profesionales y páginas de captura para tu negocio o proyecto.',
+    imageUrl: '/assets/offer/tool-web.jpg',
+    imageAlt: 'Creación de páginas web profesionales en Aprende.Marketing PRO',
+  },
+  {
+    id: 'tool-reels',
+    iconKey: 'reels',
+    title: 'Reels',
+    description: 'Planifica, produce y publica videos cortos de atracción con un proceso claro.',
+    imageUrl: '/assets/offer/tool-reels.jpg',
+    imageAlt: 'Creación de Reels magnéticos para redes sociales',
+  },
+  {
+    id: 'tool-carousels',
+    iconKey: 'carousels',
+    title: 'Carruseles',
+    description: 'Diseña carruseles visuales para educar, explicar y atraer nuevos clientes.',
+    imageUrl: '/assets/offer/tool-carousels.jpg',
+    imageAlt: 'Diseño de carruseles magnéticos para Instagram y redes',
+  },
+  {
+    id: 'tool-blog',
+    iconKey: 'blog',
+    title: 'Artículos de blog',
+    description: 'Escribe, estructura y publica contenido que posicione tu proyecto en buscadores.',
+    imageUrl: '/assets/offer/tool-blog.jpg',
+    imageAlt: 'Creación de artículos de blog optimizados en tu propio dominio',
+  },
+  {
+    id: 'tool-strategy',
+    iconKey: 'strategy',
+    title: 'Estrategia',
+    description: 'Define tu mensaje, tu producto digital y un plan de acción simple y aplicable.',
+    imageUrl: '/assets/offer/tool-strategy.jpg',
+    imageAlt: 'Estrategia de marketing paso a paso para tu negocio digital',
+  },
+];
+
+export const HOSTING_OFFER_FAQS: HostingOfferFaqItem[] = [
+  {
+    id: 'faq-1',
+    question: '¿Qué incluye exactamente la oferta?',
+    answer:
+      'Al contratar tu alojamiento web en DreamHost con nuestro enlace oficial ($87 USD pago único por 2 años), recibes tu propio hosting durante 2 años, tu dominio propio (www.tunegocio.com), 12 meses de acceso completo al Plan PRO de Aprende.Marketing (valorado en $297/año), una sesión personalizada 1-a-1 con Jorge Franco para configurar tu proyecto, tu web lista, estrategia personalizada, herramientas de Reels, Carruseles y Blog durante un año, y acompañamiento en nuestra comunidad.',
+  },
+  {
+    id: 'faq-2',
+    question: '¿Cómo activo mi Plan PRO?',
+    answer:
+      'Es muy rápido: primero contratas tu plan de hosting en DreamHost usando el botón oficial de esta página (puedes guiarte con el video de "Cómo comprar"). Luego nos envías una captura de tu comprobante por WhatsApp con el correo de tu cuenta en Aprende.Marketing y ese mismo día activamos tus 12 meses de Plan PRO y agendamos tu sesión 1-a-1.',
+  },
+  {
+    id: 'faq-3',
+    question: '¿Por qué necesito contratar el alojamiento con DreamHost?',
+    answer:
+      'Por dos razones: primero, porque para tener un negocio digital serio y propio necesitas tu alojamiento y dominio (www.tunegocio.com) a tu nombre; y segundo, porque DreamHost nos paga una comisión oficial por referirte. En lugar de cobrarte $297 al año a ti, dejamos que ellos cubran esa comisión y nosotros te entregamos 12 meses de Plan PRO + sesión 1-a-1 sin costo adicional.',
+  },
+  {
+    id: 'faq-4',
+    question: '¿El precio de $87 USD es el final?',
+    answer:
+      'El valor de $87 USD por 2 años ($3,63/mes en un pago único) corresponde al plan promocional en DreamHost. Antes de confirmar tu pago, DreamHost te mostrará el detalle completo del plan, impuestos locales si aplican según tu país y las condiciones de renovación.',
+  },
+  {
+    id: 'faq-5',
+    question: '¿Incluye sesiones personalizadas o asesorías individuales?',
+    answer:
+      'Sí. Incluye una sesión personalizada 1-a-1 conmigo sin costo adicional para ayudarte a definir tu proyecto, elegir tu producto digital, configurar tus enlaces de afiliado y dejar tu página web lista. Además cuentas con soporte por WhatsApp y nuestra comunidad privada.',
+  },
+  {
+    id: 'faq-6',
+    question: '¿Puedo renovar mi Plan PRO después de los 12 meses?',
+    answer:
+      'Claro que sí. Durante los primeros 12 meses disfrutas el Plan PRO 100% gratis sin compromisos ni cobros automáticos ocultos. Cuando se cumpla el año, tú decides libremente si deseas renovar tu acceso PRO, y tu hosting + dominio siguen siendo 100% tuyos durante los 2 años contratados.',
+  },
+];
+
