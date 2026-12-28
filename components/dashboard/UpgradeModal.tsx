@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   X, Check, Crown, ShieldCheck, Loader2, Star, Sparkles, Zap, Rocket, Shield, ArrowRight,
@@ -35,7 +34,6 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   projectId,
   initialBillingPeriod = 'yearly'
 }) => {
-  const navigate = useNavigate();
   const [plans, setPlans] = useState<Plan[]>([]);
   const [loading, setLoading] = useState(true);
   const [activePaymentMethod, setActivePaymentMethod] = useState<'stripe' | 'hotmart'>('stripe');
@@ -45,12 +43,6 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   // const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'yearly'>(initialBillingPeriod);
   const [billingPeriod] = useState<'monthly' | 'yearly'>('yearly');
   const [openFaq, setOpenFaq] = useState<number | null>(null);
-
-  const handleGoToHostingOffer = () => {
-    trackPersonalizedSupportAccess('upgrade_modal_dreamhost');
-    onClose?.();
-    navigate('/hosting');
-  };
 
   const isUserFreePlan = (() => {
     const rawPlan = (currentPlan || user?.planLimits?.planName || (user as any)?.plan || 'starter').toLowerCase();
@@ -323,7 +315,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                         Llévate 1 Año de Plan PRO (
                         <span className="text-zinc-400 line-through decoration-red-500 decoration-2">$297</span>
                         ) + 2 Años de Hosting y Dominio + Sesión 1-a-1 por solo{' '}
-                        <span className="text-[#00DF8F]">~$87 USD</span>
+                        <span className="text-[#00DF8F]">$87 USD</span>
                       </h3>
 
                       <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
@@ -361,23 +353,25 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                             $297
                           </span>
                           <span className="text-4xl font-black text-[#00DF8F] tracking-tight">
-                            ~$87
+                            $87
                           </span>
                           <span className="text-xs font-bold text-zinc-300">USD</span>
                         </div>
                         <p className="text-xs text-zinc-400 mt-1">
-                          Solo ~$3.63/mes · Sin cargos extra por 12 meses
+                          Solo $3.63/mes · Sin cargos extra por 12 meses
                         </p>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={handleGoToHostingOffer}
+                      <a
+                        href="/hosting"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => trackPersonalizedSupportAccess('upgrade_modal_dreamhost')}
                         className="w-full py-3.5 px-5 rounded-xl bg-[#00DF8F] hover:bg-[#19f0a3] text-black font-black text-sm sm:text-base transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 shadow-lg shadow-[#00DF8F]/25 active:scale-[0.98]"
                       >
                         <span>Ver beneficio de $87</span>
                         <ArrowRight className="w-4 h-4" />
-                      </button>
+                      </a>
 
                       <p className="text-[11px] text-zinc-400 leading-snug">
                         O elige suscripción directa abajo si ya cuentas con tu propio hosting.

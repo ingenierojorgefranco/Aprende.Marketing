@@ -910,19 +910,20 @@ export const DashboardLayout = ({
                                         <span className="text-zinc-400 line-through decoration-red-500">$297</span>
                                         ) +{' '}
                                         <strong className="text-white">1 sesión 1-a-1</strong> + 2 años de hosting y dominio propio por solo{' '}
-                                        <strong className="text-[#00DF8F]">~$87</strong>.
+                                        <strong className="text-[#00DF8F]">$87</strong>.
                                     </p>
                                 </div>
 
                                 <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                                    <button
-                                        type="button"
-                                        onClick={() => navigate('/hosting')}
+                                    <a
+                                        href="/hosting"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
                                         className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl bg-[#00DF8F] hover:bg-[#19f0a3] text-black font-extrabold text-xs transition-all cursor-pointer active:scale-[0.98] whitespace-nowrap shadow-md shadow-[#00DF8F]/20"
                                     >
                                         <span>Ver beneficio</span>
                                         <ArrowRight className="w-3.5 h-3.5" />
-                                    </button>
+                                    </a>
                                     <button
                                         type="button"
                                         onClick={handleDismissHostingBanner}
