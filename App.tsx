@@ -424,6 +424,7 @@ const App: React.FC = () => {
         <Route path="/bienvenida" element={<Navigate to="/aprendemarketing/bienvenida" replace />} />
         <Route path="/aprendemarketing" element={<Navigate to="/aprendemarketing/bienvenida" replace />} />
         <Route path="/hosting" element={<HostingOfferPage user={user} />} />
+        <Route path="/oferta" element={<HostingOfferPage user={user} />} />
 
         {/* LANDINGS DE CAMPAÑAS GOOGLE ADS (/empieza/*) */}
         <Route

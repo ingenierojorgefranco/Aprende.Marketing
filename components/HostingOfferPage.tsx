@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   ArrowLeft,
@@ -10,6 +10,8 @@ import {
   ShieldCheck,
   MessageCircle,
   HelpCircle,
+  Star,
+  Check,
 } from 'lucide-react';
 import { User } from '../types';
 import { api } from '../services/api';
@@ -18,6 +20,16 @@ import {
   buildDreamhostGenericAffiliateLink,
   DREAMHOST_SOURCES,
 } from '../shared/dreamhostAffiliateLink';
+import {
+  HOSTING_OFFER_FULL_BENEFITS,
+  HOSTING_OFFER_HIGHLIGHT_BULLETS,
+  HOSTING_OFFER_REVIEWS,
+  HOSTING_OFFER_SLIDES,
+  OFFER_RATING_SUMMARY,
+} from '../config/hostingOfferContent';
+import { HostingOfferMediaSlider } from './HostingOfferMediaSlider';
+import { HostingOfferCountdownBanner } from './HostingOfferCountdownBanner';
+import { HostingOfferReviews } from './HostingOfferReviews';
 
 interface HostingOfferPageProps {
   user: User | null;
@@ -39,26 +51,12 @@ const isSafeDreamhostLink = (candidate: unknown): candidate is string => {
 
 const SUPPORT_WHATSAPP_NUMBER = '34641941902';
 
-const MAIN_VIDEO_EMBED_URL =
-  'https://www.youtube.com/embed/BLsUomgV88c?rel=0&modestbranding=1';
-
 const HOW_TO_BUY_VIDEO_EMBED_URL =
   'https://www.youtube.com/embed/_Tr7My6cYD0?autoplay=1&rel=0&modestbranding=1';
 
-const BENEFITS: string[] = [
-  'Tu propio hosting durante 2 años.',
-  'Tu dominio propio (www.tunegocio.com)',
-  'Una sesión personalizada conmigo para construir tu negocio digital.',
-  'Tu página web creada y configurada.',
-  'Selección de tu producto digital y configuración de tus enlaces de afiliado.',
-  'Tu estrategia de marketing personalizada.',
-  'Herramientas para crear reels, carruseles y artículos de blog durante un año',
-  '12 meses de acceso al Plan PRO de Aprende.Marketing sin coste adicional.',
-  'Formación y acompañamiento a través de nuestra comunidad.',
-];
-
 export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [isHowToBuyOpen, setIsHowToBuyOpen] = useState(false);
   const [personalizedHostingUrl, setPersonalizedHostingUrl] = useState<string | null>(null);
 
@@ -118,7 +116,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
   }, [accountEmail]);
 
   useEffect(() => {
-    document.title = '¡Hagamos realidad tu negocio digital! | Aprende.Marketing';
+    document.title = 'Oferta Plan PRO + Hosting (~$87 en vez de $297) | Aprende.Marketing';
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
@@ -149,9 +147,17 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
 
   const handleGoToLogin = () => {
     if (typeof window !== 'undefined') {
-      localStorage.setItem('pre_login_redirect', '/hosting');
+      const targetPath = location.pathname === '/oferta' ? '/oferta' : '/hosting';
+      localStorage.setItem('pre_login_redirect', targetPath);
     }
     navigate('/login');
+  };
+
+  const scrollToSection = (sectionId: string) => {
+    const el = document.getElementById(sectionId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   };
 
   return (
@@ -159,12 +165,12 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
       {/* Subtle top corporate glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-[780px] h-[360px] bg-[#FF5A1F]/12 rounded-full blur-[150px]"
+        className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-[860px] h-[380px] bg-[#FF5A1F]/12 rounded-full blur-[160px]"
       />
 
-      {/* Minimal Top Navigation */}
-      <header className="relative z-20 border-b border-white/[0.06] bg-[#0B0B0B]/85 backdrop-blur-md">
-        <div className="max-w-5xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
+      {/* Clean Top Navigation */}
+      <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#0B0B0B]/90 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={() => navigate(user ? '/dashboard' : '/')}
@@ -177,6 +183,30 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
               Aprende<span className="text-[#FF5A1F]">.Marketing</span>
             </span>
           </button>
+
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-300">
+            <button
+              type="button"
+              onClick={() => scrollToSection('comparativa')}
+              className="hover:text-white transition-colors cursor-pointer"
+            >
+              $87 vs $297
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('que-incluye')}
+              className="hover:text-white transition-colors cursor-pointer"
+            >
+              Qué incluye
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('resenas')}
+              className="hover:text-white transition-colors cursor-pointer"
+            >
+              Reseñas ({OFFER_RATING_SUMMARY.score}★)
+            </button>
+          </nav>
 
           {user ? (
             <button
@@ -201,135 +231,222 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
 
       {/* Main Content */}
       <main className="relative z-10 flex-1 w-full">
-        {/* HERO SECTION */}
-        <section className="max-w-4xl mx-auto px-5 sm:px-8 pt-10 sm:pt-14 pb-12 sm:pb-16">
-          <div className="text-center max-w-3xl mx-auto mb-8 sm:mb-10">
-            <p className="text-xs sm:text-sm font-bold uppercase tracking-[0.2em] text-[#FF5A1F] mb-3">
-              {firstName
-                ? `Hola, ${firstName} — Beneficio exclusivo para miembros`
-                : 'Beneficio exclusivo para miembros de Aprende.Marketing'}
-            </p>
-
-            <h1 className="text-3xl sm:text-5xl lg:text-[3.25rem] font-black tracking-tight leading-[1.1] text-white text-balance">
-              🚀 ¡Hagamos realidad tu negocio digital!
-            </h1>
-          </div>
-
-          {/* Primary Video */}
-          <div className="w-full max-w-4xl mx-auto">
-            <div className="relative rounded-2xl overflow-hidden bg-[#121318] border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.65)] aspect-video">
-              <iframe
-                src={MAIN_VIDEO_EMBED_URL}
-                title="¡Hagamos realidad tu negocio digital! - Aprende.Marketing"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                referrerPolicy="strict-origin-when-cross-origin"
-                allowFullScreen
-                className="w-full h-full border-0"
-              />
+        {/* HERO OFFER GRID — Desktop 2-column split, Mobile product-offer flow */}
+        <section className="max-w-6xl mx-auto px-4 sm:px-8 pt-6 sm:pt-10 lg:pt-12 pb-12 sm:pb-16">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-start">
+            {/* Left Column: Video + Replaceable Image Slider + Thumbnails */}
+            <div className="lg:col-span-7">
+              <HostingOfferMediaSlider slides={HOSTING_OFFER_SLIDES} />
             </div>
-          </div>
 
-          {/* Primary & Secondary CTA Stack */}
-          <div className="mt-8 sm:mt-10 flex flex-col items-center gap-3.5 max-w-md mx-auto">
-            <a
-              href={hostingUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => user?.id && trackPersonalizedSupportAccess('hosting_dreamhost_cta')}
-              className="w-full py-4 sm:py-[1.125rem] px-8 rounded-xl bg-[#FF5A1F] hover:bg-[#FF6D2E] active:scale-[0.99] text-white font-extrabold text-base sm:text-lg tracking-tight shadow-[0_14px_38px_rgba(255,90,31,0.35)] hover:shadow-[0_18px_46px_rgba(255,90,31,0.48)] transition-all duration-200 flex items-center justify-center gap-2.5 group"
-            >
-              <span>Quiero el Hosting</span>
-              <ArrowRight className="w-5 h-5 transition-transform duration-200 group-hover:translate-x-1" />
-            </a>
+            {/* Right Column: Social Proof Rating + Headline + Bullets + Urgency Banner + CTA */}
+            <div className="lg:col-span-5 flex flex-col gap-5">
+              {/* Verified Rating Row (matching Reference Image 4: stacked avatars + 5 stars + verified count) */}
+              <div className="space-y-2.5">
+                {firstName && (
+                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#FF5A1F]">
+                    Hola, {firstName} · Beneficio exclusivo para miembros
+                  </p>
+                )}
 
-            <div className="flex flex-wrap items-center justify-center gap-2.5 w-full">
-              <button
-                type="button"
-                onClick={() => setIsHowToBuyOpen(true)}
-                className="inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-lg text-sm font-semibold text-zinc-300 hover:text-white border border-white/10 hover:border-white/25 bg-white/[0.02] hover:bg-white/[0.05] transition-colors cursor-pointer"
-              >
-                <PlayCircle className="w-4 h-4 text-[#FF5A1F]" />
-                <span>Cómo comprar</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('resenas')}
+                  className="inline-flex items-center gap-2.5 text-left group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A1F] rounded-lg"
+                >
+                  <div className="flex -space-x-2">
+                    {OFFER_RATING_SUMMARY.featuredAvatars.map((member) => (
+                      <img
+                        key={member.name}
+                        src={member.avatar}
+                        alt={member.name}
+                        referrerPolicy="no-referrer"
+                        className="w-7 h-7 rounded-full object-cover ring-2 ring-[#0B0B0B]"
+                      />
+                    ))}
+                  </div>
 
-              <a
-                href={helpWhatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => user?.id && trackPersonalizedSupportAccess('hosting_whatsapp_help')}
-                className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold text-emerald-300 hover:text-white border border-emerald-500/35 hover:border-emerald-400 bg-emerald-500/[0.07] hover:bg-emerald-500/15 transition-colors"
-              >
-                <MessageCircle className="w-4 h-4 text-[#25D366] shrink-0" />
-                <span>¿Dudas al pagar? Escríbeme</span>
-              </a>
+                  <div className="flex items-center gap-0.5" aria-hidden="true">
+                    {[1, 2, 3, 4, 5].map((i) => (
+                      <Star
+                        key={i}
+                        className="w-4 h-4 text-[#F59E0B] fill-[#F59E0B]"
+                      />
+                    ))}
+                  </div>
+
+                  <span className="text-xs sm:text-sm font-semibold text-zinc-200 group-hover:text-white transition-colors tabular-nums">
+                    <strong className="text-white">{OFFER_RATING_SUMMARY.score}</strong>
+                    {' · '}
+                    <span className="underline underline-offset-4 decoration-white/30 group-hover:decoration-[#FF5A1F]">
+                      {OFFER_RATING_SUMMARY.totalReviewsCount} reseñas verificadas
+                    </span>
+                  </span>
+                </button>
+              </div>
+
+              {/* Offer Title + Anchor Price */}
+              <div className="space-y-2">
+                <h1 className="text-2xl sm:text-[2rem] lg:text-[2.1rem] font-black tracking-tight leading-[1.12] text-white text-balance">
+                  Activa tu Plan PRO + Hosting por{' '}
+                  <span className="text-[#FF5A1F] tabular-nums">~$87</span> en vez de{' '}
+                  <span className="text-zinc-500 line-through decoration-zinc-500 tabular-nums">
+                    $297
+                  </span>
+                </h1>
+                <p className="text-sm sm:text-[15px] text-zinc-300 leading-relaxed">
+                  Un solo pago de ~$87 USD por 2 años de hosting y dominio propio en DreamHost — y
+                  recibes 12 meses de Plan PRO + sesión 1-a-1 sin costo adicional.
+                </p>
+              </div>
+
+              {/* Scannable Checkmark Bullets (matching Reference Image 4) */}
+              <ul className="space-y-2.5">
+                {HOSTING_OFFER_HIGHLIGHT_BULLETS.map((bullet, idx) => (
+                  <li
+                    key={idx}
+                    className="flex items-start gap-2.5 text-sm sm:text-[15px] text-zinc-100 leading-snug"
+                  >
+                    <span className="w-5 h-5 rounded-full bg-[#FF5A1F] text-white flex items-center justify-center shrink-0 mt-0.5">
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    </span>
+                    <span>{bullet}</span>
+                  </li>
+                ))}
+              </ul>
+
+              {/* Urgency Countdown Banner (matching Reference Image 2 in AM branding) */}
+              <HostingOfferCountdownBanner />
+
+              {/* Primary + Secondary Conversion Actions */}
+              <div className="space-y-3 pt-1">
+                <a
+                  href={hostingUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => user?.id && trackPersonalizedSupportAccess('hosting_dreamhost_cta')}
+                  className="w-full py-4 px-6 rounded-xl bg-[#FF5A1F] hover:bg-[#FF6D2E] active:scale-[0.99] text-white font-extrabold text-base sm:text-[17px] tracking-tight shadow-[0_14px_38px_rgba(255,90,31,0.36)] hover:shadow-[0_18px_46px_rgba(255,90,31,0.5)] transition-all duration-200 flex items-center justify-center gap-2.5 group"
+                >
+                  <span>Activar Plan PRO + Hosting (~$87)</span>
+                  <ArrowRight className="w-5 h-5 transition-transform duration-200 group-hover:translate-x-1 shrink-0" />
+                </a>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsHowToBuyOpen(true)}
+                    className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold text-zinc-200 hover:text-white border border-white/12 hover:border-white/25 bg-white/[0.03] hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  >
+                    <PlayCircle className="w-4 h-4 text-[#FF5A1F] shrink-0" />
+                    <span>Cómo comprar</span>
+                  </button>
+
+                  <a
+                    href={helpWhatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => user?.id && trackPersonalizedSupportAccess('hosting_whatsapp_help')}
+                    className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold text-emerald-300 hover:text-white border border-emerald-500/35 hover:border-emerald-400 bg-emerald-500/[0.07] hover:bg-emerald-500/15 transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4 text-[#25D366] shrink-0" />
+                    <span>¿Dudas? Escríbeme</span>
+                  </a>
+                </div>
+
+                <div className="flex items-center justify-center gap-2 text-xs text-zinc-400 pt-0.5">
+                  <ShieldCheck className="w-4 h-4 text-[#00DF8F] shrink-0" />
+                  <span>Enlace oficial de la alianza Aprende.Marketing &amp; DreamHost</span>
+                </div>
+              </div>
             </div>
           </div>
         </section>
 
         {/* Hairline Section Divider */}
-        <div className="max-w-3xl mx-auto px-5 sm:px-8">
+        <div className="max-w-4xl mx-auto px-5 sm:px-8">
           <div className="h-px bg-gradient-to-r from-transparent via-white/12 to-transparent" />
         </div>
 
-        {/* SALES LETTER */}
-        <article className="max-w-3xl mx-auto px-5 sm:px-8 py-12 sm:py-16 space-y-12 sm:space-y-14">
-          {/* Section 1: Opportunity Narrative */}
-          <section className="space-y-6">
-            <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight leading-[1.18] text-white text-balance">
-              Una oportunidad especial para los miembros de{' '}
-              <span className="text-[#FF5A1F]">Aprende.Marketing</span>
-            </h2>
-
-            <div className="space-y-5 text-base sm:text-[1.125rem] leading-[1.8] text-zinc-300">
-              <p>
-                Sabemos que uno de los principales obstáculos para comenzar un negocio digital es no
-                contar con los conocimientos, las herramientas y la orientación necesaria.
+        {/* BODY CONTENT */}
+        <article className="max-w-4xl mx-auto px-5 sm:px-8 py-12 sm:py-16 space-y-14 sm:space-y-16">
+          {/* Section 1: $297 vs ~$87 Comparison + Transparency Block */}
+          <section id="comparativa" className="scroll-mt-24 space-y-7">
+            <div className="space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#FF5A1F]">
+                Compara antes de decidir
               </p>
+              <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight leading-[1.15] text-white text-balance">
+                ¿Por qué pagar $297 al año si puedes activarlo por ~$87?
+              </h2>
+            </div>
 
-              <p>
-                Por eso, gracias a nuestro programa de afiliación con{' '}
-                <strong className="text-white font-semibold">DreamHost</strong>, hemos preparado un
-                beneficio especial para los miembros de nuestra comunidad.
+            <div className="grid sm:grid-cols-2 gap-4 tabular-nums">
+              <div className="rounded-2xl bg-[#121318] border border-white/[0.08] p-5 sm:p-6">
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-zinc-400 mb-2">
+                  Plan PRO directo en Aprende.Marketing
+                </p>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-3xl sm:text-4xl font-extrabold text-zinc-400 line-through decoration-zinc-500">
+                    $297 USD
+                  </span>
+                  <span className="text-sm text-zinc-500">/ año</span>
+                </div>
+                <p className="text-sm text-zinc-400 mt-2">
+                  Valor regular $948 USD al año · No incluye hosting ni dominio .com propio
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-[#FF5A1F]/[0.08] border border-[#FF5A1F]/45 p-5 sm:p-6 shadow-[0_14px_40px_rgba(255,90,31,0.12)]">
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#FF5A1F] mb-2">
+                  Oferta especial · Alianza DreamHost
+                </p>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-3xl sm:text-4xl font-black text-white">~$87 USD</span>
+                  <span className="text-sm font-medium text-zinc-200">pago único · 2 años</span>
+                </div>
+                <p className="text-sm text-zinc-100 mt-2 font-medium">
+                  Solo $3,63/mes + 12 meses Plan PRO 100% Gratis + Sesión 1-a-1
+                </p>
+              </div>
+            </div>
+
+            {/* Transparency Block */}
+            <div className="rounded-2xl bg-[#0D1612] border border-emerald-500/30 p-5 sm:p-7 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] text-[#00DF8F]">
+                <HelpCircle className="w-4 h-4 shrink-0" />
+                <span>Transparencia total: ¿por qué solo ~$87 si el Plan PRO cuesta $297/año?</span>
+              </div>
+              <p className="text-sm sm:text-base text-zinc-200 leading-relaxed">
+                Muy sencillo:{' '}
+                <strong className="text-white">DreamHost nos paga una comisión oficial</strong> cada
+                vez que un miembro contrata su hosting con nuestro enlace. En lugar de cobrarte $297
+                al año a ti, dejamos que ellos nos paguen esa comisión y nosotros te entregamos{' '}
+                <strong className="text-white">
+                  12 meses de Plan PRO + tu sesión 1-a-1 sin costo adicional
+                </strong>
+                .
               </p>
-
-              <p>
-                Imagina tener tu propia página web, saber qué producto digital promocionar, contar
-                con una estrategia de marketing y tener las herramientas necesarias para crear tus
-                contenidos durante todo un año.
-              </p>
-
-              <p className="text-xl sm:text-2xl font-bold text-white tracking-tight pt-1">
-                Y lo mejor de todo: no tendrás que hacerlo solo.
-              </p>
-
-              <p>
-                Quiero trabajar personalmente contigo para ayudarte a superar esas dificultades que
-                hasta ahora te han impedido comenzar.
-              </p>
-
-              <p>
-                <strong className="text-white font-semibold">DreamHost</strong> es una reconocida
-                empresa internacional de hosting y dominios, y gracias a una alianza estratégica que
-                hemos establecido podemos ofrecerte un beneficio único que te permitirá tener un
-                plan de Hosting (Alojamiento para tu página web) y dominio (el nombre de tu negocio{' '}
-                <span className="text-zinc-100 font-medium">www.tunegocio.com</span>) durante dos
-                años.
+              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                Todos ganamos: tú te quedas con tu propio hosting y dominio durante 2 años (y ahorras
+                $210 USD), y nosotros podemos acompañarte personalmente para que lances tu proyecto.
               </p>
             </div>
           </section>
 
-          {/* Section 2: Benefits Checklist */}
-          <section className="bg-[#121318] border border-white/[0.08] rounded-2xl p-6 sm:p-10">
+          {/* Section 2: Complete Benefits Checklist */}
+          <section
+            id="que-incluye"
+            className="scroll-mt-24 bg-[#121318] border border-white/[0.08] rounded-2xl p-6 sm:p-10"
+          >
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#FF5A1F] mb-2.5">
-              Todo lo que incluye este beneficio
+              Todo lo que recibes al activar esta oferta
             </p>
-            <h3 className="text-xl sm:text-2xl font-bold text-white leading-snug mb-7 text-balance">
-              Al contratar el alojamiento de tu página web con DreamHost, recibirás los siguientes
-              beneficios:
-            </h3>
+            <h2 className="text-xl sm:text-3xl font-extrabold text-white leading-snug mb-7 text-balance">
+              Al activar tu alojamiento web con DreamHost, desbloqueas estos 9 beneficios:
+            </h2>
 
             <ul className="divide-y divide-white/[0.06]">
-              {BENEFITS.map((benefit, index) => (
+              {HOSTING_OFFER_FULL_BENEFITS.map((benefit, index) => (
                 <li
                   key={index}
                   className="py-3.5 first:pt-0 last:pb-0 flex items-start gap-3.5 text-base sm:text-[1.0625rem] leading-relaxed text-zinc-200"
@@ -341,113 +458,55 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
             </ul>
           </section>
 
-          {/* Section 3: What You Need to Start + Transparent Pricing Comparison */}
-          <section className="space-y-7">
-            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white text-balance">
-              ¿Qué necesitas para comenzar?
+          {/* Section 3: Concise Opportunity Narrative */}
+          <section className="space-y-5 text-base sm:text-[1.075rem] leading-[1.8] text-zinc-300 tabular-nums">
+            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-[1.18] text-white text-balance">
+              No tendrás que construir tu negocio digital solo
             </h2>
-
-            {/* Clear Value Anchoring Strip */}
-            <div className="grid sm:grid-cols-2 gap-4 tabular-nums">
-              <div className="rounded-xl bg-[#121318] border border-white/[0.08] p-5 sm:p-6">
-                <p className="text-xs font-bold uppercase tracking-[0.14em] text-zinc-400 mb-2">
-                  Plan PRO directo en Aprende.Marketing
-                </p>
-                <div className="flex items-baseline gap-2">
-                  <span className="text-2xl sm:text-3xl font-extrabold text-zinc-400 line-through decoration-zinc-500">
-                    $297 USD
-                  </span>
-                  <span className="text-sm text-zinc-500">/ año</span>
-                </div>
-                <p className="text-sm text-zinc-400 mt-1.5">
-                  {/* Anterior con plan mensual: O $39/mes · Valor regular $79/mes ($948/año) */}
-                  Valor regular $948 USD al año
-                </p>
-              </div>
-
-              <div className="rounded-xl bg-[#FF5A1F]/[0.07] border border-[#FF5A1F]/40 p-5 sm:p-6">
-                <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#FF5A1F] mb-2">
-                  Con tu alianza DreamHost
-                </p>
-                <div className="flex items-baseline gap-2">
-                  <span className="text-2xl sm:text-3xl font-black text-white">~$87 USD</span>
-                  <span className="text-sm font-medium text-zinc-300">pago único · 2 años</span>
-                </div>
-                <p className="text-sm text-zinc-200 mt-1.5">
-                  Solo $3,63/mes + 12 meses Plan PRO 100% Gratis
-                </p>
-              </div>
-            </div>
-
-            {/* Transparency Block: Why it's ~$87 instead of $297/year */}
-            <div className="rounded-2xl bg-[#0D1612] border border-emerald-500/30 p-5 sm:p-6 space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] text-[#00DF8F]">
-                <HelpCircle className="w-4 h-4 shrink-0" />
-                <span>Transparencia total: ¿por qué solo ~$87 si el Plan PRO cuesta $297/año?</span>
-              </div>
-              <p className="text-sm sm:text-base text-zinc-200 leading-relaxed">
-                Muy sencillo: <strong className="text-white">DreamHost nos paga una comisión oficial</strong> cada vez que un miembro contrata su hosting con nuestro enlace. En lugar de cobrarte $297 al año a ti, dejamos que ellos nos paguen esa comisión y nosotros te entregamos <strong className="text-white">12 meses de Plan PRO + tu sesión 1-a-1 sin costo adicional</strong>.
-              </p>
-              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                Todos ganamos: tú te quedas con tu propio hosting y dominio durante 2 años (y ahorras $210 USD), y nosotros podemos acompañarte personalmente para que lances tu proyecto.
-              </p>
-            </div>
-
-            <div className="space-y-5 text-base sm:text-[1.125rem] leading-[1.8] text-zinc-300 tabular-nums">
-              <p>
-                Únicamente realizar la inversión inicial en el alojamiento de tu página web, que
-                actualmente es de aproximadamente{' '}
-                <strong className="text-white font-semibold">87 dólares por dos años</strong>. Esto
-                equivale a tan solo{' '}
-                <strong className="text-white font-semibold">3,63 dólares al mes</strong>, mediante
-                un único pago.
-              </p>
-
-              <p>
-                Normalmente Aprende.Marketing tiene un valor de $79 dólares mensuales ($948 dólares
-                al año) pero con este beneficio tienes acceso durante{' '}
-                <strong className="text-white font-semibold">12 meses 100% Gratis</strong> +
-                Hosting y Dominio incluido durante dos años.
-              </p>
-
-              <p>
-                No tendrás que realizar ningún pago adicional por la sesión personalizada, la
-                implementación ni el acceso a Aprende.Marketing durante los primeros 12 meses.
-              </p>
-
-              <p>
-                Antes de contratar, conocerás el precio definitivo, los impuestos aplicables y las
-                condiciones de renovación del hosting y del dominio.
-              </p>
-
-              <p>Yo me encargaré de guiarte y ayudarte a poner en marcha tu proyecto.</p>
-
-              <p>
-                La sesión personalizada es gratuita y no tienes ninguna obligación de compra.
-                Durante nuestra reunión podrás conocer cómo funcionaría tu negocio y decidir si esta
-                oportunidad es adecuada para ti.
-              </p>
-
-              <p className="text-lg sm:text-xl font-bold text-white leading-relaxed pt-2">
-                No necesitas experiencia, solo ganas de aprender, compromiso y deseos de construir
-                algo propio.
-              </p>
-            </div>
+            <p>
+              Sabemos que uno de los mayores frenos al empezar en internet es no contar con las
+              herramientas, el orden ni la orientación real. Por eso, con nuestra alianza oficial
+              con <strong className="text-white font-semibold">DreamHost</strong>, resuelves en un
+              solo paso tu web profesional (
+              <span className="text-zinc-100 font-medium">www.tunegocio.com</span>) por dos años y
+              recibes 12 meses completos del Plan PRO de{' '}
+              <strong className="text-white font-semibold">Aprende.Marketing</strong>.
+            </p>
+            <p>
+              Únicamente realizas la inversión inicial en el alojamiento de tu página web
+              (aproximadamente <strong className="text-white font-semibold">$87 USD por 2 años</strong>
+              , equivalente a <strong className="text-white font-semibold">$3,63 al mes</strong>).
+              Antes de confirmar el pago verás el precio definitivo, impuestos aplicables y
+              condiciones de renovación directamente en DreamHost.
+            </p>
+            <p className="text-lg sm:text-xl font-bold text-white leading-relaxed pt-1">
+              No necesitas experiencia previa, solo ganas de aprender, compromiso y deseos de
+              construir algo propio.
+            </p>
           </section>
 
-          {/* Section 4: Closing Conversion Block */}
-          <section className="rounded-2xl bg-[#121318] border border-white/10 p-7 sm:p-10 text-center">
-            <h3 className="text-2xl sm:text-3xl font-black text-white tracking-tight mb-3 text-balance">
-              {firstName
-                ? `${firstName}, empieza hoy tu negocio digital`
-                : 'Empieza hoy tu negocio digital'}
-            </h3>
-            <p className="text-sm sm:text-base text-zinc-300 max-w-xl mx-auto mb-7 leading-relaxed">
-              Asegura tus 2 años de hosting y dominio propio con DreamHost y recibe 12 meses de
-              acceso al Plan PRO de Aprende.Marketing más tu sesión personalizada.
-            </p>
+          {/* Section 4: Facebook-Style Verified Client Reviews (Reference Image 3) */}
+          <HostingOfferReviews reviews={HOSTING_OFFER_REVIEWS} />
 
-            <div className="flex flex-col items-center gap-3.5 max-w-md mx-auto">
+          {/* Section 5: Closing Conversion Block */}
+          <section className="rounded-2xl bg-[#121318] border border-white/10 p-7 sm:p-10 text-center space-y-6">
+            <div className="space-y-2.5 max-w-2xl mx-auto">
+              <h3 className="text-2xl sm:text-3xl font-black text-white tracking-tight text-balance">
+                {firstName
+                  ? `${firstName}, asegura hoy tu Plan PRO + Hosting por ~$87`
+                  : 'Asegura hoy tu Plan PRO + Hosting por ~$87'}
+              </h3>
+              <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
+                Evita pagar $297 al año: obtén 2 años de hosting y dominio propio en DreamHost + 12
+                meses de acceso al Plan PRO de Aprende.Marketing + tu sesión personalizada 1-a-1.
+              </p>
+            </div>
+
+            <div className="max-w-lg mx-auto">
+              <HostingOfferCountdownBanner />
+            </div>
+
+            <div className="flex flex-col items-center gap-3.5 max-w-md mx-auto pt-1">
               <a
                 href={hostingUrl}
                 target="_blank"
@@ -455,8 +514,8 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                 onClick={() => user?.id && trackPersonalizedSupportAccess('hosting_dreamhost_cta')}
                 className="w-full py-4 sm:py-[1.125rem] px-8 rounded-xl bg-[#FF5A1F] hover:bg-[#FF6D2E] active:scale-[0.99] text-white font-extrabold text-base sm:text-lg tracking-tight shadow-[0_14px_38px_rgba(255,90,31,0.35)] hover:shadow-[0_18px_46px_rgba(255,90,31,0.48)] transition-all duration-200 flex items-center justify-center gap-2.5 group"
               >
-                <span>Quiero el Hosting</span>
-                <ArrowRight className="w-5 h-5 transition-transform duration-200 group-hover:translate-x-1" />
+                <span>Activar Plan PRO + Hosting (~$87)</span>
+                <ArrowRight className="w-5 h-5 transition-transform duration-200 group-hover:translate-x-1 shrink-0" />
               </a>
 
               <div className="flex flex-wrap items-center justify-center gap-2.5 w-full">
@@ -482,13 +541,13 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
               </div>
             </div>
 
-            <div className="mt-6 flex items-center justify-center gap-2 text-xs text-zinc-400">
+            <div className="flex items-center justify-center gap-2 text-xs text-zinc-400">
               <ShieldCheck className="w-4 h-4 text-[#FF5A1F] shrink-0" />
               <span>Enlace oficial de la alianza Aprende.Marketing &amp; DreamHost</span>
             </div>
           </section>
 
-          {/* Section 5: Post-Purchase Activation Block */}
+          {/* Section 6: Post-Purchase Activation Block */}
           <section className="rounded-2xl bg-gradient-to-br from-[#0c1a14] to-[#111417] border border-emerald-500/35 p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
             <div className="space-y-2 max-w-xl">
               <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-[#00DF8F]">
@@ -502,7 +561,8 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                 <strong className="text-white">12 meses de Plan PRO</strong>
                 {accountEmail ? (
                   <>
-                    {' '}en tu cuenta (<span className="text-emerald-300 font-medium">{accountEmail}</span>)
+                    {' '}en tu cuenta (
+                    <span className="text-emerald-300 font-medium">{accountEmail}</span>)
                   </>
                 ) : null}{' '}
                 y agendar nuestra sesión personalizada 1-a-1.
@@ -525,7 +585,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
 
       {/* Quiet Corporate Footer */}
       <footer className="relative z-10 border-t border-white/[0.06] py-8 px-5 sm:px-8 text-xs text-zinc-500">
-        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <div className="w-6 h-5 bg-[#FF5A1F] rounded flex items-center justify-center font-bold text-white text-[10px]">
               AM
@@ -606,15 +666,16 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
 
             <div className="px-5 sm:px-6 py-4 border-t border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-3 bg-[#0E0F13]">
               <p className="text-xs sm:text-sm text-zinc-400 text-center sm:text-left">
-                ¿Listo para activar tu hosting y dominio propio?
+                ¿Listo para activar tu Plan PRO + hosting y dominio propio?
               </p>
               <a
                 href={hostingUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => user?.id && trackPersonalizedSupportAccess('hosting_dreamhost_cta')}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-lg bg-[#FF5A1F] hover:bg-[#FF6D2E] text-white font-bold text-sm transition-colors"
               >
-                <span>Quiero el Hosting</span>
+                <span>Activar Plan PRO + Hosting</span>
                 <ExternalLink className="w-4 h-4" />
               </a>
             </div>
