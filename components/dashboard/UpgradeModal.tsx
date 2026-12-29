@@ -84,6 +84,46 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
     }
   }, [isOpen]);
 
+  const resolveLimit = (val: unknown, fallback: number): number => {
+    const parsed = Number(val);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+  };
+
+  const starterPlan = plans.find((p) =>
+    ['starter', 'free', 'gratuito', 'gratis'].includes(String(p.slug || '').toLowerCase())
+  );
+  const proPlan = plans.find((p) =>
+    ['pro', 'pro_anual', 'pro_ilimitado', 'max'].includes(String(p.slug || '').toLowerCase()) || p.isRecommended
+  );
+
+  const freeLimits = {
+    maxProjects: resolveLimit(starterPlan?.limitsConfig?.maxProjects, 1),
+    maxLandings: resolveLimit(starterPlan?.limitsConfig?.maxLandings, 1),
+    maxDomains: resolveLimit(starterPlan?.limitsConfig?.maxDomains, 0),
+    maxArticles: resolveLimit(starterPlan?.limitsConfig?.maxArticles, 3),
+    maxEmailSequences: resolveLimit(starterPlan?.limitsConfig?.maxEmailSequences, 0),
+    maxEmailSequencesNurturing: resolveLimit(starterPlan?.limitsConfig?.maxEmailSequencesNurturing, 0),
+    maxWhatsAppLaunches: resolveLimit(starterPlan?.limitsConfig?.maxWhatsAppLaunches, 0),
+    maxHooks: resolveLimit(starterPlan?.limitsConfig?.maxHooks, 7),
+    maxCarousels: resolveLimit(starterPlan?.limitsConfig?.maxCarousels, 3),
+  };
+
+  const proLimits = {
+    maxProjects: resolveLimit(proPlan?.limitsConfig?.maxProjects, 3),
+    maxLandings: resolveLimit(proPlan?.limitsConfig?.maxLandings, 3),
+    maxDomains: resolveLimit(proPlan?.limitsConfig?.maxDomains, 3),
+    maxArticles: resolveLimit(proPlan?.limitsConfig?.maxArticles, 12),
+    maxEmailSequences: resolveLimit(proPlan?.limitsConfig?.maxEmailSequences, 3),
+    maxEmailSequencesNurturing: resolveLimit(proPlan?.limitsConfig?.maxEmailSequencesNurturing, 3),
+    maxWhatsAppLaunches: resolveLimit(proPlan?.limitsConfig?.maxWhatsAppLaunches, 3),
+    maxHooks: resolveLimit(proPlan?.limitsConfig?.maxHooks, 31),
+    maxCarousels: resolveLimit(proPlan?.limitsConfig?.maxCarousels, 12),
+  };
+
+  const proAnnualHooks = proLimits.maxHooks * 12;
+  const proAnnualCarousels = proLimits.maxCarousels * 12;
+  const proAnnualArticles = proLimits.maxArticles * 12;
+
   const handleUpgrade = async (planOrSlug: Plan | string) => {
     const slug = typeof planOrSlug === 'string' ? planOrSlug : planOrSlug.slug;
     setProcessing(slug);
@@ -98,12 +138,12 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
         plan = {
           id: slug,
           slug: slug,
-          name: billingPeriod === 'monthly' ? 'Plan Pro Mensual' : 'Plan Pro Anual (3 Proyectos activos)',
+          name: billingPeriod === 'monthly' ? 'Plan Pro Mensual' : `Plan Pro Anual (${proLimits.maxProjects} Proyectos activos)`,
           priceMonthly: billingPeriod === 'monthly' ? 39 : 297,
           currency: 'USD',
           description: billingPeriod === 'monthly' 
-            ? 'Desbloquea hasta 3 negocios digitales listos para usar y gestiona todo su sistema de marketing desde un solo lugar.'
-            : 'Desbloquea y escala hasta 3 proyectos digitales durante todo el año con 360 reels con IA al año y 3 dominios propios.',
+            ? `Desbloquea hasta ${proLimits.maxProjects} negocios digitales listos para usar y gestiona todo su sistema de marketing desde un solo lugar.`
+            : `Desbloquea y escala hasta ${proLimits.maxProjects} proyectos digitales durante todo el año con ${proAnnualHooks} reels y ganchos con IA al año, ${proAnnualCarousels} carruseles magnéticos y ${proLimits.maxDomains} dominios propios.`,
           limitsConfig: {} as any,
           uiFeatures: [],
           isActive: true,
@@ -432,7 +472,9 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                                 <Folder className="w-5 h-5" />
                               </div>
                               <div>
-                                <h5 className="text-base sm:text-lg font-bold text-white leading-snug">1 proyecto activo</h5>
+                                <h5 className="text-base sm:text-lg font-bold text-white leading-snug">
+                                  {freeLimits.maxProjects} {freeLimits.maxProjects === 1 ? 'proyecto activo' : 'proyectos activos'}
+                                </h5>
                                 <p className="text-sm text-gray-400 mt-0.5 leading-relaxed">Elige tu primer producto digital de la biblioteca que nuestros profesionales han seleccionado por ti.</p>
                               </div>
                             </div>
@@ -442,8 +484,10 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                                 <Globe className="w-5 h-5" />
                               </div>
                               <div>
-                                <h5 className="text-base sm:text-lg font-bold text-white leading-snug">1 página de captura profesional publicada</h5>
-                                <p className="text-sm text-gray-400 mt-0.5 leading-relaxed">Nuestro sistema creará por ti una página web de captura con la que podrás atraer nuevos clientes</p>
+                                <h5 className="text-base sm:text-lg font-bold text-white leading-snug">
+                                  {freeLimits.maxLandings} {freeLimits.maxLandings === 1 ? 'landing de captura profesional' : 'landings de captura profesionales'}
+                                </h5>
+                                <p className="text-sm text-gray-400 mt-0.5 leading-relaxed">Publicada en subdominio de Aprende.Marketing para empezar a atraer tus primeros clientes.</p>
                               </div>
                             </div>
 
@@ -452,8 +496,22 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                                 <Video className="w-5 h-5" />
                               </div>
                               <div>
-                                <h5 className="text-base sm:text-lg font-bold text-white leading-snug">3 reels con IA en total</h5>
-                                <p className="text-sm text-gray-400 mt-0.5 leading-relaxed">Hooks y guiones para tus primeras publicaciones.</p>
+                                <h5 className="text-base sm:text-lg font-bold text-white leading-snug">
+                                  {freeLimits.maxHooks} {freeLimits.maxHooks === 1 ? 'reel / gancho con IA' : 'reels y ganchos con IA'} en total
+                                </h5>
+                                <p className="text-sm text-gray-400 mt-0.5 leading-relaxed">Hooks y guiones listos para tus primeras publicaciones en video.</p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-start gap-4">
+                              <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-amber-400 shrink-0 mt-0.5">
+                                <Layers className="w-5 h-5" />
+                              </div>
+                              <div>
+                                <h5 className="text-base sm:text-lg font-bold text-white leading-snug">
+                                  {freeLimits.maxCarousels} {freeLimits.maxCarousels === 1 ? 'carrusel magnético' : 'carruseles magnéticos'}
+                                </h5>
+                                <p className="text-sm text-gray-400 mt-0.5 leading-relaxed">Carruseles visuales estructurados para educar y captar audiencia en redes.</p>
                               </div>
                             </div>
 
@@ -462,8 +520,10 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                                 <FileText className="w-5 h-5" />
                               </div>
                               <div>
-                                <h5 className="text-base sm:text-lg font-bold text-white leading-snug">1 artículo de blog</h5>
-                                <p className="text-sm text-gray-400 mt-0.5 leading-relaxed">Contenido optimizado con IA.</p>
+                                <h5 className="text-base sm:text-lg font-bold text-white leading-snug">
+                                  {freeLimits.maxArticles} {freeLimits.maxArticles === 1 ? 'artículo de blog SEO' : 'artículos de blog SEO'} con IA
+                                </h5>
+                                <p className="text-sm text-gray-400 mt-0.5 leading-relaxed">Contenido optimizado con IA para posicionar tu proyecto.</p>
                               </div>
                             </div>
 
@@ -620,9 +680,11 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                             <div className="w-10 h-10 rounded-xl bg-[#FF5A1F]/10 border border-[#FF5A1F]/20 flex items-center justify-center text-[#FF5A1F] mb-1">
                               <Folder className="w-5 h-5" />
                             </div>
-                            <h4 className="text-base sm:text-lg font-bold text-white">3 proyectos activos al año</h4>
+                            <h4 className="text-base sm:text-lg font-bold text-white">
+                              {proLimits.maxProjects} proyectos activos y {proLimits.maxLandings} landings
+                            </h4>
                             <p className="text-xs sm:text-sm text-gray-300 leading-relaxed font-medium">
-                              Desbloquea y gestiona hasta 3 productos o negocios digitales listos para facturar.
+                              Desbloquea y gestiona hasta {proLimits.maxProjects} negocios digitales con sus propias landings listas para facturar.
                             </p>
                           </div>
 
@@ -631,9 +693,11 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                             <div className="w-10 h-10 rounded-xl bg-[#FF5A1F]/10 border border-[#FF5A1F]/20 flex items-center justify-center text-[#FF5A1F] mb-1">
                               <Video className="w-5 h-5" />
                             </div>
-                            <h4 className="text-base sm:text-lg font-bold text-white">360 reels con IA al año</h4>
+                            <h4 className="text-base sm:text-lg font-bold text-white">
+                              {proAnnualHooks} reels y ganchos con IA al año
+                            </h4>
                             <p className="text-xs sm:text-sm text-gray-300 leading-relaxed font-medium">
-                              360 reels con IA al año con hooks, guiones y llamadas a la acción.
+                              {proLimits.maxHooks} ganchos y reels con IA cada mes ({proAnnualHooks}/año) + {proLimits.maxCarousels} carruseles magnéticos/mes.
                             </p>
                           </div>
 
@@ -642,9 +706,11 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                             <div className="w-10 h-10 rounded-xl bg-[#FF5A1F]/10 border border-[#FF5A1F]/20 flex items-center justify-center text-[#FF5A1F] mb-1">
                               <Globe className="w-5 h-5" />
                             </div>
-                            <h4 className="text-base sm:text-lg font-bold text-white">3 dominios propios con SSL</h4>
+                            <h4 className="text-base sm:text-lg font-bold text-white">
+                              {proLimits.maxDomains} dominios propios con SSL
+                            </h4>
                             <p className="text-xs sm:text-sm text-gray-300 leading-relaxed font-medium">
-                              Publica cada uno de tus 3 proyectos con su propio dominio personalizado y marca profesional.
+                              Publica cada uno de tus {proLimits.maxProjects} proyectos con su propio dominio personalizado y marca profesional.
                             </p>
                           </div>
                         </>
@@ -655,9 +721,9 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                             <div className="w-10 h-10 rounded-xl bg-[#FF5A1F]/10 border border-[#FF5A1F]/20 flex items-center justify-center text-[#FF5A1F] mb-1">
                               <Folder className="w-5 h-5" />
                             </div>
-                            <h4 className="text-base sm:text-lg font-bold text-white">3 proyectos activos</h4>
+                            <h4 className="text-base sm:text-lg font-bold text-white">{proLimits.maxProjects} proyectos activos</h4>
                             <p className="text-xs sm:text-sm text-gray-300 leading-relaxed font-medium">
-                              Desbloquea y gestiona hasta 3 negocios digitales con todo su sistema de marketing en un solo lugar.
+                              Desbloquea y gestiona hasta {proLimits.maxProjects} negocios digitales con todo su sistema de marketing en un solo lugar.
                             </p>
                           </div>
 
@@ -666,9 +732,9 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                             <div className="w-10 h-10 rounded-xl bg-[#FF5A1F]/10 border border-[#FF5A1F]/20 flex items-center justify-center text-[#FF5A1F] mb-1">
                               <Video className="w-5 h-5" />
                             </div>
-                            <h4 className="text-base sm:text-lg font-bold text-white">30 Reels con IA para tus Proyectos cada Mes</h4>
+                            <h4 className="text-base sm:text-lg font-bold text-white">{proLimits.maxHooks} Reels y Ganchos con IA al Mes</h4>
                             <p className="text-xs sm:text-sm text-gray-300 leading-relaxed font-medium">
-                              Desbloquea 30 Reels, Hooks, guiones y llamadas a la acción mensualmente para atraer audiencia a tus proyectos digitales.
+                              Desbloquea {proLimits.maxHooks} ganchos, guiones y {proLimits.maxCarousels} carruseles magnéticos cada mes para atraer audiencia.
                             </p>
                           </div>
 
@@ -679,7 +745,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                             </div>
                             <h4 className="text-base sm:text-lg font-bold text-white">Tu ecosistema completo</h4>
                             <p className="text-xs sm:text-sm text-gray-300 leading-relaxed font-medium">
-                              Páginas, embudos, blog, email marketing y WhatsApp desde un mismo lugar.
+                              {proLimits.maxLandings} landings, {proLimits.maxDomains} dominios, {proLimits.maxArticles} artículos SEO/mes, email marketing y WhatsApp.
                             </p>
                           </div>
                         </>
@@ -694,52 +760,47 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3.5 text-sm sm:text-base text-gray-100">
                         {/* Columna 1 */}
                         <div className="space-y-3.5">
-                          {billingPeriod === 'yearly' ? (
-                            <>
-                              <div className="flex items-center gap-3">
-                                <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                                <span className="font-bold text-white">3 proyectos activos al año</span>
-                              </div>
-                              <div className="flex items-center gap-3">
-                                <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                                <span className="font-bold text-white">3 sitios publicados con dominio propio</span>
-                              </div>
-                              <div className="flex items-center gap-3">
-                                <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                                <span className="font-bold text-white">360 reels con IA al año</span>
-                              </div>
-                              <div className="flex items-center gap-3">
-                                <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                                <span className="font-bold text-white">Hasta 8 Artículos de blog para SEO con IA al mes (96 al año)</span>
-                              </div>
-                            </>
-                          ) : (
-                            <>
-                              <div className="flex items-center gap-3">
-                                <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                                <span className="font-bold text-white">3 proyectos activos desbloqueados</span>
-                              </div>
-                              <div className="flex items-center gap-3">
-                                <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                                <span className="font-bold text-white">3 sitios publicados con dominio propio</span>
-                              </div>
-                              <div className="flex items-center gap-3">
-                                <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                                <span className="font-bold text-white">30 reels con IA cada mes</span>
-                              </div>
-                              <div className="flex items-center gap-3">
-                                <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                                <span className="font-bold text-white">Hasta 8 Artículos de blog para SEO con IA al mes</span>
-                              </div>
-                            </>
-                          )}
                           <div className="flex items-center gap-3">
                             <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                            <span>Dominios personalizados con SSL</span>
+                            <span className="font-bold text-white">
+                              {proLimits.maxProjects} proyectos activos simultáneos
+                            </span>
                           </div>
                           <div className="flex items-center gap-3">
                             <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                            <span>Páginas de captación y embudos completos</span>
+                            <span className="font-bold text-white">
+                              {proLimits.maxLandings} landings de captura y embudos
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
+                            <span className="font-bold text-white">
+                              {proLimits.maxDomains} dominios propios con SSL
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
+                            <span className="font-bold text-white">
+                              {billingPeriod === 'yearly'
+                                ? `${proLimits.maxHooks} reels y ganchos con IA al mes (${proAnnualHooks}/año)`
+                                : `${proLimits.maxHooks} reels y ganchos con IA cada mes`}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
+                            <span className="font-bold text-white">
+                              {billingPeriod === 'yearly'
+                                ? `${proLimits.maxCarousels} carruseles magnéticos al mes (${proAnnualCarousels}/año)`
+                                : `${proLimits.maxCarousels} carruseles magnéticos cada mes`}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
+                            <span className="font-bold text-white">
+                              {billingPeriod === 'yearly'
+                                ? `${proLimits.maxArticles} artículos de blog SEO con IA al mes (${proAnnualArticles}/año)`
+                                : `${proLimits.maxArticles} artículos de blog SEO con IA al mes`}
+                            </span>
                           </div>
                         </div>
 
@@ -747,23 +808,23 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                         <div className="space-y-3.5">
                           <div className="flex items-center gap-3">
                             <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                            <span>Email marketing automatizado</span>
+                            <span>{proLimits.maxEmailSequences} secuencias de email de conversión</span>
                           </div>
                           <div className="flex items-center gap-3">
                             <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                            <span>Secuencias de WhatsApp</span>
+                            <span>{proLimits.maxEmailSequencesNurturing} secuencias de email de nutrición</span>
                           </div>
                           <div className="flex items-center gap-3">
                             <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                            <span>Sin marca Aprende.Marketing</span>
+                            <span>{proLimits.maxWhatsAppLaunches} lanzamientos de WhatsApp con guiones</span>
                           </div>
                           <div className="flex items-center gap-3">
                             <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                            <span>Academia Pro incluida</span>
+                            <span>Sin marca Aprende.Marketing (Marca Blanca)</span>
                           </div>
                           <div className="flex items-center gap-3">
                             <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                            <span>Soporte prioritario 1 a 1 por chat</span>
+                            <span>Academia Pro y soporte prioritario 1 a 1</span>
                           </div>
                           <div className="flex items-center gap-3">
                             <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
@@ -850,7 +911,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                     Plan Gratuito vs. Plan Pro Anual ($297/año)
                   </h3>
                   <p className="text-sm sm:text-base text-zinc-400 font-normal leading-relaxed max-w-3xl">
-                    Aprovecha tus 3 proyectos activos, 360 reels con IA al año y 3 dominios propios con el Plan Pro Anual (o consíguelo gratis por 12 meses con el Convenio DreamHost de ~$87).
+                    Aprovecha tus {proLimits.maxProjects} proyectos activos, {proLimits.maxLandings} landings, {proAnnualHooks} reels y ganchos con IA al año, {proAnnualCarousels} carruseles magnéticos y {proLimits.maxDomains} dominios propios con el Plan Pro Anual (o consíguelo gratis por 12 meses con el Convenio DreamHost de ~$87).
                   </p>
                 </div>
 
@@ -908,56 +969,64 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                       {[
                         { 
                           feature: "Proyectos y negocios activos", 
-                          col2: "1 proyecto de prueba", 
-                          col3: "3 proyectos activos simultáneos",
+                          col2: `${freeLimits.maxProjects} ${freeLimits.maxProjects === 1 ? 'proyecto activo' : 'proyectos activos'}`, 
+                          col3: `${proLimits.maxProjects} proyectos activos simultáneos`,
                           highlightCol3: true
                         },
                         { 
-                          feature: "Reels con IA generados", 
-                          col2: "3 de prueba", 
-                          col3: "360 reels con IA al año (30/mes)",
+                          feature: "Páginas de captura (Landings)", 
+                          col2: `${freeLimits.maxLandings} ${freeLimits.maxLandings === 1 ? 'landing profesional' : 'landings profesionales'}`, 
+                          col3: `${proLimits.maxLandings} landings profesionales y embudos`,
                           highlightCol3: true
                         },
                         { 
                           feature: "Dominios propios personalizados", 
-                          col2: "Subdominio compartido (aprende.marketing)", 
-                          col3: "3 Dominios propios con SSL",
+                          col2: freeLimits.maxDomains > 0
+                            ? `${freeLimits.maxDomains} ${freeLimits.maxDomains === 1 ? 'dominio propio' : 'dominios propios'}`
+                            : "Subdominio compartido (0 dominios propios)", 
+                          col3: `${proLimits.maxDomains} dominios propios con SSL`,
                           highlightCol3: true
                         },
                         { 
-                          feature: "Páginas de captación y embudos", 
-                          col2: "1 página de captura básica", 
-                          col3: "Embudos completos y páginas ilimitadas",
-                          highlightCol3: false
+                          feature: "Reels y ganchos con IA (Ganchos IA)", 
+                          col2: `${freeLimits.maxHooks} en total`, 
+                          col3: `${proLimits.maxHooks} al mes (${proAnnualHooks} al año)`,
+                          highlightCol3: true
+                        },
+                        { 
+                          feature: "Carruseles Magnéticos", 
+                          col2: `${freeLimits.maxCarousels} en total`, 
+                          col3: `${proLimits.maxCarousels} al mes (${proAnnualCarousels} al año)`,
+                          highlightCol3: true
                         },
                         { 
                           feature: "Artículos de blog para SEO con IA", 
-                          col2: "1 artículo", 
-                          col3: "Hasta 8 artículos de blog al mes (96 al año)",
+                          col2: `${freeLimits.maxArticles} ${freeLimits.maxArticles === 1 ? 'artículo' : 'artículos'} en total`, 
+                          col3: `${proLimits.maxArticles} artículos al mes (${proAnnualArticles} al año)`,
                           highlightCol3: true
                         },
                         { 
-                          feature: "Hooks y guiones persuasivos", 
-                          col2: "Básicos de prueba", 
-                          col3: "Hasta 360 hooks y guiones al año",
-                          highlightCol3: true
+                          feature: "Secuencias de email de conversión", 
+                          col2: freeLimits.maxEmailSequences > 0 ? `${freeLimits.maxEmailSequences}` : "—", 
+                          col3: `${proLimits.maxEmailSequences} secuencias de conversión`,
+                          highlightCol3: false
+                        },
+                        { 
+                          feature: "Secuencias de email de nutrición", 
+                          col2: freeLimits.maxEmailSequencesNurturing > 0 ? `${freeLimits.maxEmailSequencesNurturing}` : "—", 
+                          col3: `${proLimits.maxEmailSequencesNurturing} secuencias de nutrición`,
+                          highlightCol3: false
+                        },
+                        { 
+                          feature: "Lanzamientos de WhatsApp", 
+                          col2: freeLimits.maxWhatsAppLaunches > 0 ? `${freeLimits.maxWhatsAppLaunches}` : "—", 
+                          col3: `${proLimits.maxWhatsAppLaunches} lanzamientos de WhatsApp`,
+                          highlightCol3: false
                         },
                         { 
                           feature: "Biblioteca de productos digitales", 
-                          col2: "1 producto de selección inicial", 
+                          col2: `${freeLimits.maxProjects} producto de selección inicial`, 
                           col3: "Acceso completo a todos los nichos y productos",
-                          highlightCol3: false
-                        },
-                        { 
-                          feature: "Email marketing automatizado", 
-                          col2: "—", 
-                          col3: "Secuencias completas de nutrición y venta",
-                          highlightCol3: false
-                        },
-                        { 
-                          feature: "Secuencias y lanzamientos WhatsApp", 
-                          col2: "—", 
-                          col3: "Estrategias y guiones de cierre incluidos",
                           highlightCol3: false
                         },
                         { 
@@ -1058,8 +1127,8 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                     },
                     */
                     {
-                      q: "¿Cuántos proyectos puedo desbloquear en el Plan PRO Anual?",
-                      a: "El Plan PRO Anual ($297/año, o incluido por 12 meses con el Convenio DreamHost de ~$87) te permite gestionar hasta 3 negocios digitales activos simultáneamente con 3 dominios propios con SSL, 360 reels con IA al año y hasta 8 artículos de blog al mes."
+                      q: "¿Cuántos proyectos y recursos puedo desbloquear en el Plan PRO Anual?",
+                      a: `El Plan PRO Anual ($297/año, o incluido por 12 meses con el Convenio DreamHost de ~$87) te permite gestionar hasta ${proLimits.maxProjects} proyectos activos simultáneos con ${proLimits.maxLandings} landings, ${proLimits.maxDomains} dominios propios con SSL, ${proLimits.maxHooks} reels y ganchos con IA al mes (${proAnnualHooks} al año), ${proLimits.maxCarousels} carruseles magnéticos al mes (${proAnnualCarousels} al año), ${proLimits.maxArticles} artículos SEO al mes (${proAnnualArticles} al año), ${proLimits.maxEmailSequences} secuencias de email de conversión, ${proLimits.maxEmailSequencesNurturing} de nutrición y ${proLimits.maxWhatsAppLaunches} lanzamientos de WhatsApp.`
                     },
                     { 
                       q: "¿Puedo cancelar cuando quiera?", 

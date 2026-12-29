@@ -757,12 +757,12 @@ export const Image1Dashboard: React.FC<Image1DashboardProps> = ({
                 {/* Lista de Beneficios del Plan Pro con iconos temáticos específicos */}
                 <ul className="space-y-3.5 pt-2">
                   {[
-                    { label: "Hasta 30 reels al mes", icon: Globe },
-                    { label: "Hasta 15 artículos de blog al mes", icon: FileText },
-                    { label: "Email marketing automatizado", icon: Mail },
-                    { label: "Secuencias de WhatsApp", icon: MessageSquare },
-                    { label: "Hasta 3 proyectos activos", icon: Folder },
-                    { label: "Nuevos hooks, ángulos y formatos", icon: Sparkles },
+                    { label: "Hasta 31 reels y ganchos con IA al mes", icon: Globe },
+                    { label: "Hasta 12 carruseles magnéticos al mes", icon: Sparkles },
+                    { label: "Hasta 12 artículos de blog SEO al mes", icon: FileText },
+                    { label: "3 secuencias de email conversión y 3 de nutrición", icon: Mail },
+                    { label: "3 lanzamientos de WhatsApp", icon: MessageSquare },
+                    { label: "3 proyectos activos, 3 landings y 3 dominios", icon: Folder },
                   ].map((benefit, idx) => (
                     <li key={idx} className="flex items-center gap-3">
                       <div className="text-[#E2B05E] shrink-0">
@@ -841,7 +841,7 @@ export const Image1Dashboard: React.FC<Image1DashboardProps> = ({
                         style={{ fontSize: "1em" }}
                         className="text-white font-light text-lg md:text-xl md:leading-relaxed animate-fade-in-up"
                       >
-                        3/3 reels utilizados
+                        3/7 reels y ganchos utilizados
                       </span>
                     </div>
                   </div>
@@ -854,7 +854,7 @@ export const Image1Dashboard: React.FC<Image1DashboardProps> = ({
                       style={{ fontSize: "1em" }}
                       className="text-white font-light text-lg md:text-xl md:leading-relaxed animate-fade-in-up"
                     >
-                      1 artículo disponible
+                      3 artículos SEO y 3 carruseles disponibles
                     </span>
                   </div>
                 </div>

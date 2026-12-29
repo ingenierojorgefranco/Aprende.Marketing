@@ -159,8 +159,8 @@ export const UnlockProjectModal: React.FC<UnlockProjectModalProps> = ({
                   <Video className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-white font-bold text-sm leading-snug">30 reels con IA cada mes</p>
-                  <p className="text-zinc-400 text-xs mt-1 leading-relaxed">Genera hooks, guiones y llamadas a la acción para atraer clientes.</p>
+                  <p className="text-white font-bold text-sm leading-snug">31 reels y ganchos con IA al mes</p>
+                  <p className="text-zinc-400 text-xs mt-1 leading-relaxed">Genera hooks, guiones, 12 carruseles magnéticos y 12 artículos SEO cada mes.</p>
                 </div>
               </div>
 
