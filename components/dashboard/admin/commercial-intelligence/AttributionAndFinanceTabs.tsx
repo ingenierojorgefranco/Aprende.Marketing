@@ -21,7 +21,8 @@ import {
   formatDateTimeUtc,
   formatInt,
   formatMoney,
-  formatPct
+  formatPct,
+  summarizeConversionTierTotals
 } from '../../../../utils/commercialIntelligenceExport';
 import { InfoCallout, KpiMetricCard, NonCohortNotice, SectionCard } from './CommercialUiPrimitives';
 
@@ -88,6 +89,8 @@ export const AttributionTab: React.FC<{ attribution: HostingAttributionResponse 
   const isVisitCohort = attribution.meta.filtersApplied.dateBasis === 'visit';
   const activeOption = BREAKDOWN_OPTIONS.find((o) => o.key === selectedBreakdown)!;
   const rawRows = attribution.breakdowns[selectedBreakdown] || [];
+  const vpTotals = summarizeConversionTierTotals(attribution.attributionSummary.verifiedPurchases);
+  const paTotals = summarizeConversionTierTotals(attribution.attributionSummary.proActivations);
 
   const filteredAndSorted = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -155,6 +158,33 @@ export const AttributionTab: React.FC<{ attribution: HostingAttributionResponse 
         <span className="font-mono">/oferta</span>. Sin consentimiento de marketing o evidencia atribuible, los segmentos
         aparecen como <span className="font-mono">unknown</span>.
       </InfoCallout>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <KpiMetricCard
+          label="Compras verificadas (total comercial)"
+          value={formatInt(vpTotals?.allTiersTotal)}
+          subtitle={`Directas: ${formatInt(vpTotals?.directTotal)} · Otros niveles: ${formatInt(vpTotals?.nonDirectTotal)}`}
+          accent="emerald"
+        />
+        <KpiMetricCard
+          label="Compras atribuidas directamente"
+          value={formatInt(vpTotals?.directTotal)}
+          subtitle={`${formatInt(vpTotals?.directUniqueUsers)} usuarios únicos · ${formatInt(vpTotals?.directUniqueSessions)} sesiones`}
+          accent="emerald"
+        />
+        <KpiMetricCard
+          label="Activaciones PRO (total comercial)"
+          value={formatInt(paTotals?.allTiersTotal)}
+          subtitle={`Directas: ${formatInt(paTotals?.directTotal)} · Otros niveles: ${formatInt(paTotals?.nonDirectTotal)}`}
+          accent="violet"
+        />
+        <KpiMetricCard
+          label="Activaciones PRO atribuidas"
+          value={formatInt(paTotals?.directTotal)}
+          subtitle={`${formatInt(paTotals?.directUniqueUsers)} usuarios únicos · ${formatInt(paTotals?.directUniqueSessions)} sesiones`}
+          accent="violet"
+        />
+      </div>
 
       {/* Selector de dimensión */}
       <div className="flex flex-wrap gap-2">
@@ -280,14 +310,37 @@ export const AttributionTab: React.FC<{ attribution: HostingAttributionResponse 
                     </td>
                     <td className="py-2.5 px-2 text-right font-semibold text-emerald-400">
                       {formatInt(row.conversions.directAttributed.verifiedPurchases)}
-                      {row.conversions.inferred.verifiedPurchases + row.conversions.ambiguous.verifiedPurchases > 0 && (
+                      {row.conversions.inferred.verifiedPurchases +
+                        row.conversions.ambiguous.verifiedPurchases +
+                        row.conversions.unattributedOrUnknown.verifiedPurchases >
+                        0 && (
                         <span className="block text-[10px] font-normal text-zinc-500">
-                          +{formatInt(row.conversions.inferred.verifiedPurchases + row.conversions.ambiguous.verifiedPurchases)} inf/amb
+                          +
+                          {formatInt(
+                            row.conversions.inferred.verifiedPurchases +
+                              row.conversions.ambiguous.verifiedPurchases +
+                              row.conversions.unattributedOrUnknown.verifiedPurchases
+                          )}{' '}
+                          otros niveles
                         </span>
                       )}
                     </td>
                     <td className="py-2.5 px-2 text-right font-semibold text-violet-300">
                       {formatInt(row.conversions.directAttributed.proActivations)}
+                      {row.conversions.inferred.proActivations +
+                        row.conversions.ambiguous.proActivations +
+                        row.conversions.unattributedOrUnknown.proActivations >
+                        0 && (
+                        <span className="block text-[10px] font-normal text-zinc-500">
+                          +
+                          {formatInt(
+                            row.conversions.inferred.proActivations +
+                              row.conversions.ambiguous.proActivations +
+                              row.conversions.unattributedOrUnknown.proActivations
+                          )}{' '}
+                          otros niveles
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 px-2 text-right">
                       {isVisitCohort
@@ -376,6 +429,8 @@ export const PurchasesAndCommissionsTab: React.FC<{ attribution: HostingAttribut
   const { attributionSummary } = attribution;
   const vp = attributionSummary.verifiedPurchases;
   const pa = attributionSummary.proActivations;
+  const vpTotals = summarizeConversionTierTotals(vp);
+  const paTotals = summarizeConversionTierTotals(pa);
   const rates = attributionSummary.conversionRates;
   const tiers = attributionSummary.commissionsByAttributionTier;
 
@@ -390,55 +445,59 @@ export const PurchasesAndCommissionsTab: React.FC<{ attribution: HostingAttribut
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         <SectionCard
           title="Compras verificadas por nivel de atribución"
-          subtitle={`Total período: ${formatInt(vp.total)} compras (${formatInt(vp.uniqueUsers)} usuarios únicos)`}
+          subtitle={`Total comercial (todos los niveles): ${formatInt(vpTotals?.allTiersTotal)} compras · Directas: ${formatInt(vpTotals?.directTotal)} (${formatInt(vpTotals?.directUniqueUsers)} usuarios únicos en este nivel)`}
         >
           <div className="space-y-3 text-xs tabular-nums">
             <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 p-3.5">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-emerald-300">Atribuidas directamente a /hosting</span>
-                <span className="text-lg font-bold text-white">{formatInt(vp.directAttributed.total)}</span>
+                <span className="text-lg font-bold text-white">{formatInt(vpTotals?.directTotal)}</span>
               </div>
               <div className="grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-emerald-500/20 text-[11px] text-emerald-100/90">
-                <div>Usuarios únicos: <span className="font-semibold">{formatInt(vp.directAttributed.uniqueUsers)}</span></div>
-                <div>Sesiones únicas: <span className="font-semibold">{formatInt(vp.directAttributed.uniqueSessions)}</span></div>
-                <div>Confianza alta (clic DreamHost): <span className="font-semibold">{formatInt(vp.directAttributed.highConfidenceOutboundClick)}</span></div>
-                <div>Confianza media (visita previa): <span className="font-semibold">{formatInt(vp.directAttributed.mediumConfidencePriorVisit)}</span></div>
+                <div>Usuarios únicos: <span className="font-semibold">{formatInt(vpTotals?.directUniqueUsers)}</span></div>
+                <div>Sesiones únicas: <span className="font-semibold">{formatInt(vpTotals?.directUniqueSessions)}</span></div>
+                <div>Confianza alta (clic DreamHost): <span className="font-semibold">{formatInt(vpTotals?.highConfidenceOutboundClick)}</span></div>
+                <div>Confianza media (visita previa): <span className="font-semibold">{formatInt(vpTotals?.mediumConfidencePriorVisit)}</span></div>
               </div>
             </div>
 
             <div className="grid grid-cols-3 gap-2.5">
               <div className="rounded-lg bg-black/30 border border-white/10 p-3">
                 <span className="text-sky-300 font-medium block">Inferidas</span>
-                <span className="text-base font-bold text-white">{formatInt(vp.inferred.total)}</span>
-                <span className="block text-[11px] text-zinc-500">{formatInt(vp.inferred.uniqueUsers)} usuarios</span>
+                <span className="text-base font-bold text-white">{formatInt(vpTotals?.inferredTotal)}</span>
+                <span className="block text-[11px] text-zinc-500">{formatInt(vpTotals?.inferredUniqueUsers)} usuarios</span>
               </div>
               <div className="rounded-lg bg-black/30 border border-white/10 p-3">
                 <span className="text-amber-300 font-medium block">Ambiguas</span>
-                <span className="text-base font-bold text-white">{formatInt(vp.ambiguous.total)}</span>
-                <span className="block text-[11px] text-zinc-500">{formatInt(vp.ambiguous.uniqueUsers)} usuarios</span>
+                <span className="text-base font-bold text-white">{formatInt(vpTotals?.ambiguousTotal)}</span>
+                <span className="block text-[11px] text-zinc-500">{formatInt(vpTotals?.ambiguousUniqueUsers)} usuarios</span>
               </div>
               <div className="rounded-lg bg-black/30 border border-white/10 p-3">
                 <span className="text-zinc-400 font-medium block">No atribuidas</span>
-                <span className="text-base font-bold text-white">{formatInt(vp.unattributedOrUnknown.total)}</span>
-                <span className="block text-[11px] text-zinc-500">{formatInt(vp.unattributedOrUnknown.uniqueUsers)} usuarios</span>
+                <span className="text-base font-bold text-white">{formatInt(vpTotals?.unattributedTotal)}</span>
+                <span className="block text-[11px] text-zinc-500">{formatInt(vpTotals?.unattributedUniqueUsers)} usuarios</span>
               </div>
             </div>
+            <p className="text-[11px] text-zinc-500">
+              Total comercial suma operaciones de los 4 niveles mutuamente excluyentes. Los usuarios únicos se muestran
+              exclusivamente por nivel y no se suman entre niveles.
+            </p>
           </div>
         </SectionCard>
 
         <SectionCard
           title="Activaciones Plan PRO por nivel de atribución"
-          subtitle={`Total período: ${formatInt(pa.total)} activaciones (${formatInt(pa.uniqueUsers)} usuarios únicos)`}
+          subtitle={`Total comercial (todos los niveles): ${formatInt(paTotals?.allTiersTotal)} activaciones · Directas: ${formatInt(paTotals?.directTotal)} (${formatInt(paTotals?.directUniqueUsers)} usuarios únicos en este nivel)`}
         >
           <div className="space-y-3 text-xs tabular-nums">
             <div className="rounded-lg bg-violet-500/10 border border-violet-500/30 p-3.5">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-violet-300">Atribuidas directamente a /hosting</span>
-                <span className="text-lg font-bold text-white">{formatInt(pa.directAttributed.total)}</span>
+                <span className="text-lg font-bold text-white">{formatInt(paTotals?.directTotal)}</span>
               </div>
               <div className="grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-violet-500/20 text-[11px] text-violet-100/90">
-                <div>Usuarios únicos: <span className="font-semibold">{formatInt(pa.directAttributed.uniqueUsers)}</span></div>
-                <div>Sesiones únicas: <span className="font-semibold">{formatInt(pa.directAttributed.uniqueSessions)}</span></div>
+                <div>Usuarios únicos: <span className="font-semibold">{formatInt(paTotals?.directUniqueUsers)}</span></div>
+                <div>Sesiones únicas: <span className="font-semibold">{formatInt(paTotals?.directUniqueSessions)}</span></div>
                 <div>Compra verificada → PRO: <span className="font-semibold">{formatPct(rates.verifiedPurchaseToProActivationPct)}</span></div>
                 <div>Sesión → Activación PRO: <span className="font-semibold">{formatPct(rates.sessionToProActivationPct)}</span></div>
               </div>
@@ -447,20 +506,24 @@ export const PurchasesAndCommissionsTab: React.FC<{ attribution: HostingAttribut
             <div className="grid grid-cols-3 gap-2.5">
               <div className="rounded-lg bg-black/30 border border-white/10 p-3">
                 <span className="text-sky-300 font-medium block">Inferidas</span>
-                <span className="text-base font-bold text-white">{formatInt(pa.inferred.total)}</span>
-                <span className="block text-[11px] text-zinc-500">{formatInt(pa.inferred.uniqueUsers)} usuarios</span>
+                <span className="text-base font-bold text-white">{formatInt(paTotals?.inferredTotal)}</span>
+                <span className="block text-[11px] text-zinc-500">{formatInt(paTotals?.inferredUniqueUsers)} usuarios</span>
               </div>
               <div className="rounded-lg bg-black/30 border border-white/10 p-3">
                 <span className="text-amber-300 font-medium block">Ambiguas</span>
-                <span className="text-base font-bold text-white">{formatInt(pa.ambiguous.total)}</span>
-                <span className="block text-[11px] text-zinc-500">{formatInt(pa.ambiguous.uniqueUsers)} usuarios</span>
+                <span className="text-base font-bold text-white">{formatInt(paTotals?.ambiguousTotal)}</span>
+                <span className="block text-[11px] text-zinc-500">{formatInt(paTotals?.ambiguousUniqueUsers)} usuarios</span>
               </div>
               <div className="rounded-lg bg-black/30 border border-white/10 p-3">
                 <span className="text-zinc-400 font-medium block">No atribuidas</span>
-                <span className="text-base font-bold text-white">{formatInt(pa.unattributedOrUnknown.total)}</span>
-                <span className="block text-[11px] text-zinc-500">{formatInt(pa.unattributedOrUnknown.uniqueUsers)} usuarios</span>
+                <span className="text-base font-bold text-white">{formatInt(paTotals?.unattributedTotal)}</span>
+                <span className="block text-[11px] text-zinc-500">{formatInt(paTotals?.unattributedUniqueUsers)} usuarios</span>
               </div>
             </div>
+            <p className="text-[11px] text-zinc-500">
+              Total comercial suma activaciones de los 4 niveles mutuamente excluyentes. Los usuarios únicos se muestran
+              exclusivamente por nivel y no se suman entre niveles.
+            </p>
           </div>
         </SectionCard>
       </div>
@@ -586,7 +649,7 @@ export const DataQualityTab: React.FC<DataQualityTabProps> = ({
               </div>
               <div>
                 <dt className="text-zinc-500">Zona horaria</dt>
-                <dd className="text-white font-mono mt-0.5">{primaryMeta.filtersApplied.timezone}</dd>
+                <dd className="text-white font-mono mt-0.5">{primaryMeta.filtersApplied.timezone || 'UTC'}</dd>
               </div>
               <div>
                 <dt className="text-zinc-500">Base temporal</dt>

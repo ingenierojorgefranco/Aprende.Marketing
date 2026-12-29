@@ -39,7 +39,7 @@ export interface HostingBiMeta {
     to: string | null;
     dateBasis: HostingDateBasis;
     dateBasisDescription?: string;
-    timezone: string;
+    timezone?: string;
     channel: string | null;
     campaign: string | null;
     device: string | null;
@@ -61,8 +61,6 @@ export interface HostingActionCount {
 }
 
 export interface ConversionTierSummary {
-  total: number;
-  uniqueUsers: number;
   directAttributed: {
     total: number;
     uniqueUsers: number;

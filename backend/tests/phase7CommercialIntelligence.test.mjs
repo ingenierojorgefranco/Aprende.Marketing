@@ -9,8 +9,136 @@ import { JWT_SECRET, JWT_ALGORITHM } from '../jwtConfig.js';
 import { BiValidationError } from '../biReportingService.js';
 
 /**
- * Crea un mock pool parametrizado en memoria para aislar las pruebas unitarias e integración
- * del Centro de Inteligencia Comercial (global e individual).
+ * Columnas reales extraídas de `backend/initDb.js` y `backend/hostingAnalyticsSchema.js`.
+ * Cualquier consulta que referencie una columna inexistente (ej. `user_attribution.utm_source`
+ * o `dreamhost_operations.verified_at`) debe fallar inmediatamente con ER_BAD_FIELD_ERROR,
+ * replicando el comportamiento estricto de MySQL 8.0.46.
+ */
+const REAL_TABLE_COLUMNS = {
+  users: new Set([
+    'id', 'name', 'email', 'password_hash', 'role', 'survey_json', 'is_active',
+    'public_subdomain', 'plan_limits', 'created_at', 'last_login_at',
+    'stripe_customer_id', 'subscription_id', 'subscription_status'
+  ]),
+  user_attribution: new Set([
+    'id', 'user_id', 'acquisition_channel', 'first_touch_channel', 'last_touch_channel',
+    'last_paid_touch_channel', 'consent_status', 'consent_updated_at', 'consent_policy_version',
+    'revoked_at',
+    'first_utm_source', 'first_utm_medium', 'first_utm_campaign', 'first_utm_content',
+    'first_utm_term', 'first_utm_id', 'first_campaign_id', 'first_adgroup_id', 'first_ad_id',
+    'first_gclid', 'first_gbraid', 'first_wbraid', 'first_fbclid', 'first_landing_page',
+    'first_referrer_domain', 'first_visit_at',
+    'last_utm_source', 'last_utm_medium', 'last_utm_campaign', 'last_utm_content',
+    'last_utm_term', 'last_utm_id', 'last_campaign_id', 'last_adgroup_id', 'last_ad_id',
+    'last_gclid', 'last_gbraid', 'last_wbraid', 'last_fbclid', 'last_landing_page',
+    'last_referrer_domain', 'last_visit_at',
+    'last_paid_utm_source', 'last_paid_utm_medium', 'last_paid_utm_campaign', 'last_paid_utm_content',
+    'last_paid_utm_term', 'last_paid_utm_id', 'last_paid_campaign_id', 'last_paid_adgroup_id',
+    'last_paid_ad_id', 'last_paid_gclid', 'last_paid_gbraid', 'last_paid_wbraid',
+    'last_paid_fbclid', 'last_paid_landing_page', 'last_paid_referrer_domain', 'last_paid_visit_at',
+    'created_at', 'updated_at'
+  ]),
+  dreamhost_operations: new Set([
+    'id', 'user_id', 'referral_code', 'reported_purchase_date', 'external_transaction_id',
+    'estimated_commission', 'actual_commission', 'currency', 'purchase_verification_status',
+    'commission_status', 'approved_at', 'paid_at', 'pro_activation_linked',
+    'pro_subscription_id', 'pro_activation_note', 'notes', 'created_by_admin_id',
+    'updated_by_admin_id', 'created_at', 'updated_at'
+  ]),
+  user_subscriptions: new Set([
+    'id', 'user_id', 'plan_slug', 'status', 'hotmart_purchase_id', 'created_at',
+    'subscriber_code', 'offer_code', 'expires_at', 'plan_name', 'periodicity',
+    'price', 'plan_days', 'start_date', 'renewal_date', 'tracking_parameters'
+  ]),
+  plans: new Set([
+    'id', 'name', 'slug', 'description', 'price_monthly', 'price_annual', 'currency',
+    'stripe_price_id', 'hotmart_id', 'hotmart_offer', 'hotmart_checkout_mode',
+    'hotmart_id_annual', 'hotmart_offer_annual', 'hotmart_checkout_mode_annual',
+    'limits_config', 'ui_features', 'is_active', 'is_recommended', 'created_at'
+  ]),
+  hosting_visit_sessions: new Set([
+    'id', 'visit_session_id', 'session_proof_hash', 'visitor_id', 'user_id', 'referral_code',
+    'page_path', 'entry_source', 'landing_version', 'experiment_key', 'variant_key',
+    'channel_code', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
+    'campaign_id', 'adgroup_id', 'ad_id', 'has_ad_click_id', 'referrer_domain',
+    'device_type', 'os_family', 'browser_family', 'viewport_bucket',
+    'consent_analytics', 'consent_marketing', 'consent_policy_version', 'consent_revoked_at',
+    'session_closed_at', 'is_authenticated_entry', 'video_started', 'max_video_progress_pct',
+    'max_video_position_sec', 'effective_video_watch_sec', 'video_completed', 'max_section_depth',
+    'cta_clicks_count', 'whatsapp_clicks_count', 'faq_opens_count', 'outbound_clicks_count',
+    'first_event_at', 'last_event_at', 'first_received_at', 'last_received_at',
+    'stitched_at', 'created_at', 'updated_at'
+  ]),
+  hosting_commercial_events: new Set([
+    'id', 'event_uid', 'event_name', 'event_source', 'event_status', 'status_updated_at',
+    'dedupe_key', 'occurred_at', 'received_at', 'client_occurred_at', 'timestamp_clamped',
+    'reported_purchase_date', 'purchase_verified_at', 'pro_activated_at',
+    'visit_session_id', 'visitor_id', 'user_id', 'referral_code', 'dreamhost_operation_id',
+    'pro_subscription_id', 'page_path', 'landing_version', 'experiment_key', 'variant_key',
+    'element_key', 'numeric_value', 'metadata_json', 'created_at'
+  ])
+};
+
+const assertSqlUsesOnlyRealColumns = (normalizedSql) => {
+  // 1. Extraer mapa de alias -> tabla desde FROM y JOIN
+  const aliasToTable = new Map();
+  const tableRegex = /\b(?:FROM|JOIN)\s+([a-z_][a-z0-9_]*)(?:\s+(?:AS\s+)?([a-z_][a-z0-9_]*))?/gi;
+  const sqlKeywords = new Set(['WHERE', 'ON', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'ORDER', 'GROUP', 'LIMIT', 'AND', 'OR']);
+  let match;
+  let primaryTable = null;
+  while ((match = tableRegex.exec(normalizedSql)) !== null) {
+    const tableName = match[1].toLowerCase();
+    const maybeAlias = match[2] ? match[2].toLowerCase() : null;
+    if (!primaryTable) primaryTable = tableName;
+    if (REAL_TABLE_COLUMNS[tableName]) {
+      aliasToTable.set(tableName, tableName);
+      if (maybeAlias && !sqlKeywords.has(maybeAlias.toUpperCase())) {
+        aliasToTable.set(maybeAlias, tableName);
+      }
+    }
+  }
+
+  // 2. Validar todas las referencias calificadas `alias.columna`
+  const qualifiedRegex = /\b([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)\b/gi;
+  while ((match = qualifiedRegex.exec(normalizedSql)) !== null) {
+    const alias = match[1].toLowerCase();
+    const col = match[2].toLowerCase();
+    const tableName = aliasToTable.get(alias);
+    if (tableName && REAL_TABLE_COLUMNS[tableName] && !REAL_TABLE_COLUMNS[tableName].has(col)) {
+      const err = new Error(`Unknown column '${alias}.${col}' in 'field list' (table ${tableName})`);
+      err.code = 'ER_BAD_FIELD_ERROR';
+      err.errno = 1054;
+      throw err;
+    }
+  }
+
+  // 3. Validar columnas no calificadas en SELECT de una sola tabla
+  if (primaryTable && REAL_TABLE_COLUMNS[primaryTable] && !/\bJOIN\b/i.test(normalizedSql)) {
+    const selectMatch = /^SELECT\s+(.+?)\s+FROM\s+/i.exec(normalizedSql);
+    if (selectMatch) {
+      const selectClause = selectMatch[1];
+      if (!selectClause.includes('*') && !/^COUNT\s*\(/i.test(selectClause.trim())) {
+        const items = selectClause.split(',');
+        for (const rawItem of items) {
+          const item = rawItem.trim().replace(/\s+AS\s+[a-z_][a-z0-9_]*$/i, '').trim();
+          if (/^[a-z_][a-z0-9_]*$/i.test(item)) {
+            const col = item.toLowerCase();
+            if (!REAL_TABLE_COLUMNS[primaryTable].has(col)) {
+              const err = new Error(`Unknown column '${col}' in 'field list' (table ${primaryTable})`);
+              err.code = 'ER_BAD_FIELD_ERROR';
+              err.errno = 1054;
+              throw err;
+            }
+          }
+        }
+      }
+    }
+  }
+};
+
+/**
+ * Crea un mock pool parametrizado en memoria con validación estricta de columnas reales MySQL
+ * para aislar las pruebas unitarias e integración del Centro de Inteligencia Comercial.
  */
 const createMockDbPool = (fixtures) => {
   const queries = [];
@@ -18,6 +146,7 @@ const createMockDbPool = (fixtures) => {
     queries,
     query: async (sql, params = []) => {
       const normalized = String(sql).replace(/\s+/g, ' ').trim();
+      assertSqlUsesOnlyRealColumns(normalized);
       queries.push({ sql: normalized, params });
 
       // 1. Consulta de usuario individual o verificación JWT authMiddleware
@@ -168,12 +297,26 @@ const sampleFixtures = () => ({
     {
       user_id: 101,
       acquisition_channel: 'youtube_organic',
+      first_touch_channel: 'youtube_organic',
+      last_touch_channel: 'youtube_organic',
+      last_paid_touch_channel: null,
       consent_status: 'granted',
-      utm_source: 'youtube',
-      utm_medium: 'organic',
-      utm_campaign: 'video_hosting_abril',
-      referrer_domain: 'youtube.com',
-      landing_page: '/register',
+      revoked_at: null,
+      first_utm_source: 'youtube',
+      first_utm_medium: 'organic',
+      first_utm_campaign: 'video_hosting_abril',
+      first_referrer_domain: 'youtube.com',
+      first_landing_page: '/register',
+      last_utm_source: 'youtube',
+      last_utm_medium: 'organic',
+      last_utm_campaign: 'video_hosting_abril',
+      last_referrer_domain: 'youtube.com',
+      last_landing_page: '/register',
+      last_paid_utm_source: null,
+      last_paid_utm_medium: null,
+      last_paid_utm_campaign: null,
+      last_paid_referrer_domain: null,
+      last_paid_landing_page: null,
       created_at: '2026-04-01T10:00:00.000Z'
     }
   ],
@@ -416,12 +559,12 @@ const sampleFixtures = () => ({
       currency: 'USD',
       purchase_verification_status: 'verified',
       commission_status: 'paid',
-      verified_at: '2026-05-02T10:00:00.000Z',
       approved_at: '2026-05-15T10:00:00.000Z',
       paid_at: '2026-05-20T10:00:00.000Z',
       pro_activation_linked: 1,
       pro_subscription_id: 801,
-      created_at: '2026-05-01T14:00:00.000Z'
+      created_at: '2026-05-01T14:00:00.000Z',
+      updated_at: '2026-05-25T18:00:00.000Z'
     },
     {
       id: 502,
@@ -433,12 +576,12 @@ const sampleFixtures = () => ({
       currency: 'EUR',
       purchase_verification_status: 'verified',
       commission_status: 'pending',
-      verified_at: '2026-05-11T09:00:00.000Z',
       approved_at: null,
       paid_at: null,
       pro_activation_linked: 0,
       pro_subscription_id: null,
-      created_at: '2026-05-10T14:00:00.000Z'
+      created_at: '2026-05-10T14:00:00.000Z',
+      updated_at: '2026-05-18T12:00:00.000Z'
     },
     // Operación del usuario 202 (debe aislarse)
     {
@@ -449,8 +592,8 @@ const sampleFixtures = () => ({
       currency: 'USD',
       purchase_verification_status: 'verified',
       commission_status: 'paid',
-      verified_at: '2026-05-05T10:00:00.000Z',
-      created_at: '2026-05-04T12:00:00.000Z'
+      created_at: '2026-05-04T12:00:00.000Z',
+      updated_at: '2026-05-05T10:00:00.000Z'
     }
   ],
   subscriptions: [
@@ -732,4 +875,84 @@ test('4. Admin HTTP endpoints enforce 401 without JWT, 403 for non-admin, 200 wi
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('5. Regression: individual intelligence strictly matches real MySQL schema, maps user_attribution touches, respects revocation, and never uses updated_at for purchaseVerifiedAt', async () => {
+  const fixtures = sampleFixtures();
+
+  // Caso A: usuario 101 con atribución orgánica (first_utm_*) y dos operaciones DreamHost:
+  // - Op 501 tiene evento acreditado con purchase_verified_at = 2026-05-02T10:00:00.000Z y updated_at posterior (2026-05-25)
+  // - Op 502 NO tiene evento con purchase_verified_at, aunque sí updated_at (2026-05-18) -> debe ser null
+  const poolA = createMockDbPool(fixtures);
+  const reportA = await getAdminUserCommercialIntelligence(101, {}, poolA);
+
+  assert.equal(reportA.acquisition.originalAcquisition.channelCode, 'youtube_organic');
+  assert.equal(reportA.acquisition.originalAcquisition.utmSource, 'youtube');
+  assert.equal(reportA.acquisition.originalAcquisition.utmMedium, 'organic');
+  assert.equal(reportA.acquisition.originalAcquisition.utmCampaign, 'video_hosting_abril');
+  assert.equal(reportA.acquisition.originalAcquisition.referrerDomain, 'youtube.com');
+
+  const op501 = reportA.commerce.operations.find((o) => o.operationId === 501);
+  const op502 = reportA.commerce.operations.find((o) => o.operationId === 502);
+  assert.equal(
+    op501.purchaseVerifiedAt,
+    '2026-05-02T10:00:00.000Z',
+    'Debe conservar purchase_verified_at acreditado del evento, nunca updated_at'
+  );
+  assert.equal(
+    op502.purchaseVerifiedAt,
+    null,
+    'Sin fecha de verificación acreditada debe devolver null y nunca inventar usando updated_at'
+  );
+
+  // Caso B: usuario con atribución de pago (`last_paid_*`) tiene prioridad sobre `first_*`
+  fixtures.userAttribution.push({
+    user_id: 202,
+    acquisition_channel: 'youtube_ads',
+    first_touch_channel: 'direct',
+    last_touch_channel: 'youtube_ads',
+    last_paid_touch_channel: 'youtube_ads',
+    consent_status: 'granted',
+    revoked_at: null,
+    first_utm_source: 'organic_first',
+    last_paid_utm_source: 'google_paid',
+    last_paid_utm_medium: 'cpc',
+    last_paid_utm_campaign: 'yt_pro_q2',
+    last_paid_referrer_domain: 'youtube.com',
+    created_at: '2026-04-05T10:00:00.000Z'
+  });
+  const poolB = createMockDbPool(fixtures);
+  const reportB = await getAdminUserCommercialIntelligence(202, {}, poolB);
+  assert.equal(reportB.acquisition.originalAcquisition.channelCode, 'youtube_ads');
+  assert.equal(reportB.acquisition.originalAcquisition.utmSource, 'google_paid');
+  assert.equal(reportB.acquisition.originalAcquisition.utmMedium, 'cpc');
+  assert.equal(reportB.acquisition.originalAcquisition.utmCampaign, 'yt_pro_q2');
+
+  // Caso C: usuario con consentimiento revocado (`revoked_at` presente) -> oculta canal y UTMs
+  fixtures.userAttribution.push({
+    user_id: 303,
+    acquisition_channel: 'facebook_ads',
+    last_paid_touch_channel: 'facebook_ads',
+    consent_status: 'granted',
+    revoked_at: '2026-04-12T00:00:00.000Z',
+    last_paid_utm_source: 'fb_secret',
+    last_paid_utm_campaign: 'fb_secret_camp',
+    created_at: '2026-04-10T10:00:00.000Z'
+  });
+  const poolC = createMockDbPool(fixtures);
+  const reportC = await getAdminUserCommercialIntelligence(303, {}, poolC);
+  assert.equal(reportC.acquisition.originalAcquisition.channelCode, 'unknown');
+  assert.equal(reportC.acquisition.originalAcquisition.utmSource, null);
+  assert.equal(reportC.acquisition.originalAcquisition.utmCampaign, null);
+  assert.equal(reportC.acquisition.originalAcquisition.referrerDomain, null);
+
+  // Confirmar que nuestro validador estricto realmente rechaza columnas inexistentes del bug original
+  assert.throws(
+    () => assertSqlUsesOnlyRealColumns('SELECT utm_source FROM user_attribution WHERE user_id = ?'),
+    { code: 'ER_BAD_FIELD_ERROR' }
+  );
+  assert.throws(
+    () => assertSqlUsesOnlyRealColumns('SELECT id, verified_at FROM dreamhost_operations WHERE user_id = ?'),
+    { code: 'ER_BAD_FIELD_ERROR' }
+  );
 });

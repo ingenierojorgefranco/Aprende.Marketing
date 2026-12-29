@@ -22,6 +22,9 @@ import {
 import {
   DATE_BASIS_LABELS,
   DATE_PRESET_LABELS,
+  buildAttributionBreakdownCsvTable,
+  buildFunnelSummaryCsvTable,
+  buildPurchasesAndCommissionsCsvTable,
   computePreviousPeriodRange,
   downloadCsvFile,
   formatDateTimeUtc,
@@ -375,30 +378,8 @@ export const AdminCommercialIntelligencePage: React.FC = () => {
         return;
       }
 
-      downloadCsvFile(
-        `inteligencia-comercial-embudo-${stamp}.csv`,
-        ['Métrica', 'Sesiones únicas / Valor', 'Eventos totales / Nota'],
-        [
-          ['Sesiones registradas', f.summary.sessions, `Vistas: ${f.summary.actions.pageViews.totalEvents}`],
-          ['Visitantes únicos identificables', f.summary.uniqueIdentifiableVisitors, `Sin visitorId: ${f.summary.sessionsWithoutVisitorId}`],
-          ['Usuarios autenticados', f.summary.authenticatedUsers, `Sesiones auth: ${f.summary.authenticatedSessions}`],
-          ['Sesiones anónimas', f.summary.anonymousSessions, `Stitched: ${f.summary.stitchedSessions}`],
-          ['Inicio de vídeo', f.summary.actions.videoStarts.uniqueSessions, f.summary.actions.videoStarts.totalEvents],
-          ['Vídeo 25%', f.summary.actions.videoProgress25.uniqueSessions, f.summary.actions.videoProgress25.totalEvents],
-          ['Vídeo 50%', f.summary.actions.videoProgress50.uniqueSessions, f.summary.actions.videoProgress50.totalEvents],
-          ['Vídeo 75%', f.summary.actions.videoProgress75.uniqueSessions, f.summary.actions.videoProgress75.totalEvents],
-          ['Vídeo completado', f.summary.actions.videoCompletes.uniqueSessions, f.summary.actions.videoCompletes.totalEvents],
-          ['Botones comerciales (CTA)', f.summary.actions.ctaClicks.uniqueSessions, f.summary.actions.ctaClicks.totalEvents],
-          ['Clics DreamHost', f.summary.actions.dreamhostOutboundClicks.uniqueSessions, f.summary.actions.dreamhostOutboundClicks.totalEvents],
-          ['Clics WhatsApp', f.summary.actions.whatsappClicks.uniqueSessions, f.summary.actions.whatsappClicks.totalEvents],
-          ['Aperturas FAQ', f.summary.actions.faqOpens.uniqueSessions, f.summary.actions.faqOpens.totalEvents],
-          ['Compras verificadas atribuidas', f.summary.conversions.verifiedPurchases.directAttributed.total, `Total período: ${f.summary.conversions.verifiedPurchases.total}`],
-          ['Activaciones PRO atribuidas', f.summary.conversions.proActivations.directAttributed.total, `Total período: ${f.summary.conversions.proActivations.total}`],
-          ['Tasa Sesión -> Compra (%)', f.conversionRates.sessionToVerifiedPurchasePct ?? 'N/D', f.conversionRates.basis],
-          ['Tasa Clic DreamHost -> Compra (%)', f.conversionRates.dreamhostClickSessionToVerifiedPurchasePct ?? 'N/D', f.conversionRates.basis],
-          ['Tasa Compra -> PRO (%)', f.conversionRates.verifiedPurchaseToProActivationPct ?? 'N/D', f.conversionRates.basis]
-        ]
-      );
+      const table = buildFunnelSummaryCsvTable(f);
+      downloadCsvFile(`inteligencia-comercial-embudo-${stamp}.csv`, table.headers, table.rows);
       return;
     }
 
@@ -510,40 +491,13 @@ export const AdminCommercialIntelligencePage: React.FC = () => {
     if (attributionState.data) {
       const a = attributionState.data;
       if (activeTab === 'purchases_commissions') {
-        downloadCsvFile(
-          `inteligencia-comercial-comisiones-${stamp}.csv`,
-          ['Nivel atribución', 'Moneda', 'Compras verif.', 'Estimadas', 'Pendientes', 'Aprobadas', 'Pagadas', 'Aprobadas+Pagadas', 'Canceladas'],
-          (['directAttributed', 'inferred', 'ambiguous', 'unattributedOrUnknown'] as const).flatMap((tier) =>
-            a.attributionSummary.commissionsByAttributionTier[tier].map((row) => [
-              tier,
-              row.currency,
-              row.verifiedPurchasesCount,
-              row.estimated.amount,
-              row.pending.amount,
-              row.approved.amount,
-              row.paid.amount,
-              row.approvedOrPaidTotalAmount,
-              row.cancelled.count
-            ])
-          )
-        );
+        const table = buildPurchasesAndCommissionsCsvTable(a);
+        downloadCsvFile(`inteligencia-comercial-comisiones-${stamp}.csv`, table.headers, table.rows);
         return;
       }
 
-      downloadCsvFile(
-        `inteligencia-comercial-atribucion-${stamp}.csv`,
-        ['Canal de visita', 'Sesiones', 'Visitantes', 'Inicios vídeo', 'Clics DreamHost', 'Compras atribuidas', 'Activaciones PRO', 'Ses -> Compra (%)'],
-        a.breakdowns.byLandingChannel.map((row) => [
-          row.label,
-          row.sessions,
-          row.uniqueVisitors,
-          row.videoStartSessions,
-          row.dreamhostOutboundClickSessions,
-          row.conversions.directAttributed.verifiedPurchases,
-          row.conversions.directAttributed.proActivations,
-          row.conversionRates.sessionToVerifiedPurchasePct ?? 'N/D'
-        ])
-      );
+      const table = buildAttributionBreakdownCsvTable(a);
+      downloadCsvFile(`inteligencia-comercial-atribucion-${stamp}.csv`, table.headers, table.rows);
     }
   };
 

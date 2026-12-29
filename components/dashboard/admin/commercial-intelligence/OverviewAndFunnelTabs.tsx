@@ -20,7 +20,8 @@ import {
   computeRateDiffPp,
   formatInt,
   formatMoney,
-  formatPct
+  formatPct,
+  summarizeConversionTierTotals
 } from '../../../../utils/commercialIntelligenceExport';
 import {
   DeltaBadge,
@@ -50,6 +51,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const r = funnel.conversionRates;
   const pr = previousFunnel?.conversionRates || null;
   const showComp = Boolean(compareEnabled && previousFunnel);
+  const vpTotals = summarizeConversionTierTotals(s.conversions.verifiedPurchases);
+  const paTotals = summarizeConversionTierTotals(s.conversions.proActivations);
+  const prevVpTotals = p ? summarizeConversionTierTotals(p.conversions.verifiedPurchases) : null;
+  const prevPaTotals = p ? summarizeConversionTierTotals(p.conversions.proActivations) : null;
 
   return (
     <div className="space-y-6">
@@ -191,17 +196,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
           <KpiMetricCard
             label="Compras verificadas atribuidas"
-            value={formatInt(s.conversions.verifiedPurchases.directAttributed.total)}
+            value={formatInt(vpTotals?.directTotal)}
             secondaryValue={formatPct(r.sessionToVerifiedPurchasePct)}
-            subtitle={`Total período (todos los niveles): ${formatInt(s.conversions.verifiedPurchases.total)} · ${formatInt(s.conversions.verifiedPurchases.directAttributed.uniqueUsers)} usuarios`}
+            subtitle={`Total comercial (todos los niveles): ${formatInt(vpTotals?.allTiersTotal)} · Directas: ${formatInt(vpTotals?.directUniqueUsers)} usuarios únicos`}
             accent="emerald"
             showComparison={showComp}
             delta={
-              p
-                ? computeNumericDelta(
-                    s.conversions.verifiedPurchases.directAttributed.total,
-                    p.conversions.verifiedPurchases.directAttributed.total
-                  )
+              prevVpTotals && vpTotals
+                ? computeNumericDelta(vpTotals.directTotal, prevVpTotals.directTotal)
                 : null
             }
           />
@@ -224,17 +226,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           />
           <KpiMetricCard
             label="Activaciones PRO atribuidas"
-            value={formatInt(s.conversions.proActivations.directAttributed.total)}
+            value={formatInt(paTotals?.directTotal)}
             secondaryValue={formatPct(r.sessionToProActivationPct)}
-            subtitle={`Total período (todos los niveles): ${formatInt(s.conversions.proActivations.total)} · ${formatInt(s.conversions.proActivations.directAttributed.uniqueUsers)} usuarios`}
+            subtitle={`Total comercial (todos los niveles): ${formatInt(paTotals?.allTiersTotal)} · Directas: ${formatInt(paTotals?.directUniqueUsers)} usuarios únicos`}
             accent="violet"
             showComparison={showComp}
             delta={
-              p
-                ? computeNumericDelta(
-                    s.conversions.proActivations.directAttributed.total,
-                    p.conversions.proActivations.directAttributed.total
-                  )
+              prevPaTotals && paTotals
+                ? computeNumericDelta(paTotals.directTotal, prevPaTotals.directTotal)
                 : null
             }
           />
@@ -336,13 +335,24 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 <tr>
                   <td className="py-2.5 pr-3 text-zinc-400">No atribuida / desconocida</td>
                   <td className="py-2.5 px-2 text-right">
-                    {formatInt(s.conversions.verifiedPurchases.unattributedOrUnknown.total)}
+                    {formatInt(vpTotals?.unattributedTotal)}
                   </td>
                   <td className="py-2.5 pl-2 text-right">
-                    {formatInt(s.conversions.proActivations.unattributedOrUnknown.total)}
+                    {formatInt(paTotals?.unattributedTotal)}
                   </td>
                 </tr>
               </tbody>
+              <tfoot className="border-t border-white/15 bg-white/[0.03] text-white">
+                <tr>
+                  <td className="py-2.5 pr-3 font-semibold">Total comercial (todos los niveles)</td>
+                  <td className="py-2.5 px-2 text-right font-bold text-emerald-300">
+                    {formatInt(vpTotals?.allTiersTotal)}
+                  </td>
+                  <td className="py-2.5 pl-2 text-right font-bold text-violet-300">
+                    {formatInt(paTotals?.allTiersTotal)}
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         </SectionCard>
@@ -357,6 +367,8 @@ export const FunnelTab: React.FC<{ funnel: HostingFunnelResponse }> = ({ funnel 
   const s = funnel.summary;
   const r = funnel.conversionRates;
   const baseSessions = Math.max(1, s.sessions);
+  const vpTotals = summarizeConversionTierTotals(s.conversions.verifiedPurchases);
+  const paTotals = summarizeConversionTierTotals(s.conversions.proActivations);
 
   const funnelSteps = [
     {
@@ -523,6 +535,27 @@ export const FunnelTab: React.FC<{ funnel: HostingFunnelResponse }> = ({ funnel 
             );
           })}
         </div>
+
+        <div className="mt-4 pt-3.5 border-t border-white/10 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs tabular-nums">
+          <div className="rounded-lg bg-black/30 border border-emerald-500/25 px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div>
+              <span className="font-semibold text-emerald-300 block">Compras verificadas (todos los niveles)</span>
+              <span className="text-[11px] text-zinc-400">
+                Directas: {formatInt(vpTotals?.directTotal)} · Otros niveles: {formatInt(vpTotals?.nonDirectTotal)}
+              </span>
+            </div>
+            <span className="text-base font-bold text-white">{formatInt(vpTotals?.allTiersTotal)}</span>
+          </div>
+          <div className="rounded-lg bg-black/30 border border-violet-500/25 px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div>
+              <span className="font-semibold text-violet-300 block">Activaciones PRO (todos los niveles)</span>
+              <span className="text-[11px] text-zinc-400">
+                Directas: {formatInt(paTotals?.directTotal)} · Otros niveles: {formatInt(paTotals?.nonDirectTotal)}
+              </span>
+            </div>
+            <span className="text-base font-bold text-white">{formatInt(paTotals?.allTiersTotal)}</span>
+          </div>
+        </div>
       </SectionCard>
 
       <SectionCard
@@ -628,7 +661,7 @@ export const EvolutionTab: React.FC<EvolutionTabProps> = ({
         isRate: false
       },
       {
-        label: 'Compras verificadas atribuidas',
+        label: 'Compras verificadas atribuidas directamente',
         current: formatInt(cur.conversions.verifiedPurchases.directAttributed.total),
         previous: formatInt(prev.conversions.verifiedPurchases.directAttributed.total),
         delta: computeNumericDelta(
@@ -638,12 +671,32 @@ export const EvolutionTab: React.FC<EvolutionTabProps> = ({
         isRate: false
       },
       {
-        label: 'Activaciones PRO atribuidas',
+        label: 'Compras verificadas (total comercial todos los niveles)',
+        current: formatInt(summarizeConversionTierTotals(cur.conversions.verifiedPurchases)?.allTiersTotal),
+        previous: formatInt(summarizeConversionTierTotals(prev.conversions.verifiedPurchases)?.allTiersTotal),
+        delta: computeNumericDelta(
+          summarizeConversionTierTotals(cur.conversions.verifiedPurchases)?.allTiersTotal,
+          summarizeConversionTierTotals(prev.conversions.verifiedPurchases)?.allTiersTotal
+        ),
+        isRate: false
+      },
+      {
+        label: 'Activaciones PRO atribuidas directamente',
         current: formatInt(cur.conversions.proActivations.directAttributed.total),
         previous: formatInt(prev.conversions.proActivations.directAttributed.total),
         delta: computeNumericDelta(
           cur.conversions.proActivations.directAttributed.total,
           prev.conversions.proActivations.directAttributed.total
+        ),
+        isRate: false
+      },
+      {
+        label: 'Activaciones PRO (total comercial todos los niveles)',
+        current: formatInt(summarizeConversionTierTotals(cur.conversions.proActivations)?.allTiersTotal),
+        previous: formatInt(summarizeConversionTierTotals(prev.conversions.proActivations)?.allTiersTotal),
+        delta: computeNumericDelta(
+          summarizeConversionTierTotals(cur.conversions.proActivations)?.allTiersTotal,
+          summarizeConversionTierTotals(prev.conversions.proActivations)?.allTiersTotal
         ),
         isRate: false
       },

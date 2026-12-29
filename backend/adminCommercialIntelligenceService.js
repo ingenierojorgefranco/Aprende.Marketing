@@ -132,6 +132,97 @@ const safeChannelCode = (raw) => {
   return VALID_CHANNEL_SET.has(norm) ? norm : CHANNEL_CODES.UNKNOWN;
 };
 
+const pickNonEmptyString = (...values) => {
+  for (const val of values) {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+  }
+  return null;
+};
+
+/**
+ * Resuelve canal y detalles UTM/referrer desde las columnas reales de `user_attribution`
+ * (`first_*`, `last_*`, `last_paid_*`), respetando consentimiento y revocación sin inventar datos.
+ */
+const resolveOriginalAttributionDetails = (attributionRow) => {
+  const consentStatus = String(attributionRow?.consent_status || 'unknown').toLowerCase();
+  const isRevoked = Boolean(attributionRow?.revoked_at) || consentStatus === 'denied' || consentStatus === 'revoked';
+  const allowed = Boolean(attributionRow) && !isRevoked;
+
+  if (!allowed) {
+    return {
+      allowed: false,
+      consentStatus: attributionRow?.consent_status || 'unknown',
+      channelCode: CHANNEL_CODES.UNKNOWN,
+      utmSource: null,
+      utmMedium: null,
+      utmCampaign: null,
+      referrerDomain: null
+    };
+  }
+
+  const channelCode = safeChannelCode(attributionRow.acquisition_channel);
+  const preferLastPaid =
+    Boolean(attributionRow.last_paid_touch_channel) &&
+    (safeChannelCode(attributionRow.last_paid_touch_channel) === channelCode || isPaidChannel(channelCode));
+
+  if (preferLastPaid) {
+    return {
+      allowed: true,
+      consentStatus: attributionRow.consent_status || 'unknown',
+      channelCode,
+      utmSource: pickNonEmptyString(
+        attributionRow.last_paid_utm_source,
+        attributionRow.first_utm_source,
+        attributionRow.last_utm_source
+      ),
+      utmMedium: pickNonEmptyString(
+        attributionRow.last_paid_utm_medium,
+        attributionRow.first_utm_medium,
+        attributionRow.last_utm_medium
+      ),
+      utmCampaign: pickNonEmptyString(
+        attributionRow.last_paid_utm_campaign,
+        attributionRow.first_utm_campaign,
+        attributionRow.last_utm_campaign
+      ),
+      referrerDomain: pickNonEmptyString(
+        attributionRow.last_paid_referrer_domain,
+        attributionRow.first_referrer_domain,
+        attributionRow.last_referrer_domain
+      )
+    };
+  }
+
+  return {
+    allowed: true,
+    consentStatus: attributionRow.consent_status || 'unknown',
+    channelCode,
+    utmSource: pickNonEmptyString(
+      attributionRow.first_utm_source,
+      attributionRow.last_utm_source,
+      attributionRow.last_paid_utm_source
+    ),
+    utmMedium: pickNonEmptyString(
+      attributionRow.first_utm_medium,
+      attributionRow.last_utm_medium,
+      attributionRow.last_paid_utm_medium
+    ),
+    utmCampaign: pickNonEmptyString(
+      attributionRow.first_utm_campaign,
+      attributionRow.last_utm_campaign,
+      attributionRow.last_paid_utm_campaign
+    ),
+    referrerDomain: pickNonEmptyString(
+      attributionRow.first_referrer_domain,
+      attributionRow.last_referrer_domain,
+      attributionRow.last_paid_referrer_domain
+    )
+  };
+};
+
 const resolveProPlanStatus = (userRow, subscriptions = []) => {
   const activeProSub = subscriptions.find(
     (s) => String(s.status || '').toLowerCase() === 'active' && isProPlanSlug(s.plan_slug || s.plan_name)
@@ -356,7 +447,29 @@ export const getAdminUserCommercialIntelligence = async (userId, query = {}, dbP
   let attributionRow = null;
   try {
     const [attrRows] = await dbPool.query(
-      `SELECT acquisition_channel, consent_status, utm_source, utm_medium, utm_campaign, referrer_domain, landing_page, created_at
+      `SELECT
+        acquisition_channel,
+        first_touch_channel,
+        last_touch_channel,
+        last_paid_touch_channel,
+        consent_status,
+        revoked_at,
+        first_utm_source,
+        first_utm_medium,
+        first_utm_campaign,
+        first_referrer_domain,
+        first_landing_page,
+        last_utm_source,
+        last_utm_medium,
+        last_utm_campaign,
+        last_referrer_domain,
+        last_landing_page,
+        last_paid_utm_source,
+        last_paid_utm_medium,
+        last_paid_utm_campaign,
+        last_paid_referrer_domain,
+        last_paid_landing_page,
+        created_at
        FROM user_attribution
        WHERE user_id = ?
        LIMIT 1`,
@@ -381,7 +494,6 @@ export const getAdminUserCommercialIntelligence = async (userId, query = {}, dbP
         currency,
         purchase_verification_status,
         commission_status,
-        verified_at,
         approved_at,
         paid_at,
         pro_activation_linked,
@@ -564,7 +676,6 @@ export const getAdminUserCommercialIntelligence = async (userId, query = {}, dbP
         op.currency AS dh_currency,
         op.commission_status AS dh_commission_status,
         op.purchase_verification_status AS dh_verification_status,
-        op.verified_at AS dh_verified_at,
         op.approved_at AS dh_approved_at,
         op.paid_at AS dh_paid_at
        FROM hosting_commercial_events e
@@ -919,12 +1030,8 @@ export const getAdminUserCommercialIntelligence = async (userId, query = {}, dbP
     landingVersionCount.set(ver, (landingVersionCount.get(ver) || 0) + 1);
   }
 
-  const origConsentStatus = String(attributionRow?.consent_status || '').toLowerCase();
-  const origChannelAllowed =
-    attributionRow && origConsentStatus !== 'denied' && origConsentStatus !== 'revoked';
-  const originalAcquisitionChannel = origChannelAllowed
-    ? safeChannelCode(attributionRow.acquisition_channel)
-    : CHANNEL_CODES.UNKNOWN;
+  const originalAttribution = resolveOriginalAttributionDetails(attributionRow);
+  const originalAcquisitionChannel = originalAttribution.channelCode;
 
   // 7. Compras, activaciones PRO y comisiones (reutilizando operaciones + eventos backend deduplicados)
   const purchaseEventByOpId = new Map();
@@ -970,8 +1077,8 @@ export const getAdminUserCommercialIntelligence = async (userId, query = {}, dbP
         normalizeSqlDateOnly(linkedEvent?.row?.reported_purchase_date) ||
         null,
       purchaseVerifiedAt:
-        toIsoOrNull(op.verified_at) ||
         toIsoOrNull(linkedEvent?.row?.purchase_verified_at) ||
+        toIsoOrNull(linkedEvent?.meta?.purchaseVerifiedAt) ||
         null,
       commissionStatus: commission.commissionStatus,
       currency: commission.currency,
@@ -1165,7 +1272,10 @@ export const getAdminUserCommercialIntelligence = async (userId, query = {}, dbP
       details: {
         dreamhostOperationId: p.row.dreamhost_operation_id ? Number(p.row.dreamhost_operation_id) : null,
         reportedPurchaseDate: normalizeSqlDateOnly(p.row.reported_purchase_date || p.row.dh_reported_purchase_date),
-        purchaseVerifiedAt: toIsoOrNull(p.row.purchase_verified_at || p.row.dh_verified_at),
+        purchaseVerifiedAt:
+          toIsoOrNull(p.row.purchase_verified_at) ||
+          toIsoOrNull(p.meta?.purchaseVerifiedAt) ||
+          null,
         attributionTier: p.classification.tier,
         attributionConfidence: p.classification.confidence,
         observedCommissionStatus: comm.commissionStatus,
@@ -1385,11 +1495,11 @@ export const getAdminUserCommercialIntelligence = async (userId, query = {}, dbP
         channelCode: originalAcquisitionChannel,
         channelLabel: CHANNEL_LABELS[originalAcquisitionChannel] || CHANNEL_LABELS[CHANNEL_CODES.UNKNOWN],
         isPaid: isPaidChannel(originalAcquisitionChannel),
-        consentStatus: attributionRow?.consent_status || 'unknown',
-        utmSource: origChannelAllowed ? attributionRow?.utm_source || null : null,
-        utmMedium: origChannelAllowed ? attributionRow?.utm_medium || null : null,
-        utmCampaign: origChannelAllowed ? attributionRow?.utm_campaign || null : null,
-        referrerDomain: origChannelAllowed ? attributionRow?.referrer_domain || null : null,
+        consentStatus: originalAttribution.consentStatus,
+        utmSource: originalAttribution.utmSource,
+        utmMedium: originalAttribution.utmMedium,
+        utmCampaign: originalAttribution.utmCampaign,
+        referrerDomain: originalAttribution.referrerDomain,
         recordedAt: toIsoOrNull(attributionRow?.created_at)
       },
       sessionOriginBreakdown: {

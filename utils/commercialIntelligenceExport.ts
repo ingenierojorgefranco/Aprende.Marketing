@@ -1,5 +1,11 @@
 import { HOSTING_OFFER_FAQS } from '../config/hostingOfferContent';
-import { HostingDateBasis, HostingDatePreset } from '../types/commercialIntelligence';
+import {
+  ConversionTierSummary,
+  HostingAttributionResponse,
+  HostingDateBasis,
+  HostingDatePreset,
+  HostingFunnelResponse
+} from '../types/commercialIntelligence';
 
 const MS_PER_DAY = 86400000;
 
@@ -113,6 +119,75 @@ export const computeRateDiffPp = (
   const p = Number(previousPct);
   if (!Number.isFinite(c) || !Number.isFinite(p)) return null;
   return Math.round((c - p) * 100) / 100;
+};
+
+export interface ResolvedConversionTierTotals {
+  directTotal: number;
+  inferredTotal: number;
+  ambiguousTotal: number;
+  unattributedTotal: number;
+  nonDirectTotal: number;
+  allTiersTotal: number;
+  directUniqueUsers: number;
+  directUniqueSessions: number;
+  highConfidenceOutboundClick: number;
+  mediumConfidencePriorVisit: number;
+  inferredUniqueUsers: number;
+  ambiguousUniqueUsers: number;
+  unattributedUniqueUsers: number;
+}
+
+const toFiniteCountOrNull = (val: unknown): number | null => {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
+
+/**
+ * Calcula los totales comerciales globales a partir de la estructura real de `summarizeConversionTiers`
+ * (`directAttributed`, `inferred`, `ambiguous`, `unattributedOrUnknown`).
+ *
+ * Reglas:
+ * - Suma únicamente los conteos de operaciones de los 4 niveles mutuamente excluyentes para obtener `allTiersTotal`.
+ * - Nunca suma `uniqueUsers` ni `uniqueSessions` entre niveles distintos (evita doble conteo de usuarios).
+ * - Devuelve `null` únicamente cuando no existe resumen válido (preserva el valor `0` sin convertirlo en "No disponible").
+ */
+export const summarizeConversionTierTotals = (
+  summary: ConversionTierSummary | null | undefined
+): ResolvedConversionTierTotals | null => {
+  if (!summary || typeof summary !== 'object') return null;
+
+  const directTotal = toFiniteCountOrNull(summary.directAttributed?.total);
+  const inferredTotal = toFiniteCountOrNull(summary.inferred?.total);
+  const ambiguousTotal = toFiniteCountOrNull(summary.ambiguous?.total);
+  const unattributedTotal = toFiniteCountOrNull(summary.unattributedOrUnknown?.total);
+
+  if (
+    directTotal === null ||
+    inferredTotal === null ||
+    ambiguousTotal === null ||
+    unattributedTotal === null
+  ) {
+    return null;
+  }
+
+  const nonDirectTotal = inferredTotal + ambiguousTotal + unattributedTotal;
+
+  return {
+    directTotal,
+    inferredTotal,
+    ambiguousTotal,
+    unattributedTotal,
+    nonDirectTotal,
+    allTiersTotal: directTotal + nonDirectTotal,
+    directUniqueUsers: toFiniteCountOrNull(summary.directAttributed?.uniqueUsers) ?? 0,
+    directUniqueSessions: toFiniteCountOrNull(summary.directAttributed?.uniqueSessions) ?? 0,
+    highConfidenceOutboundClick: toFiniteCountOrNull(summary.directAttributed?.highConfidenceOutboundClick) ?? 0,
+    mediumConfidencePriorVisit: toFiniteCountOrNull(summary.directAttributed?.mediumConfidencePriorVisit) ?? 0,
+    inferredUniqueUsers: toFiniteCountOrNull(summary.inferred?.uniqueUsers) ?? 0,
+    ambiguousUniqueUsers: toFiniteCountOrNull(summary.ambiguous?.uniqueUsers) ?? 0,
+    unattributedUniqueUsers: toFiniteCountOrNull(summary.unattributedOrUnknown?.uniqueUsers) ?? 0
+  };
 };
 
 // --- FORMATTERS ---
@@ -241,6 +316,7 @@ const FORMULA_TRIGGER_REGEX = /^[\t\r]*[=+\-@]/;
 
 export const sanitizeCsvCell = (value: unknown): string => {
   if (value === null || value === undefined) return '';
+  if (typeof value === 'number' && !Number.isFinite(value)) return 'N/D';
   let str = String(value);
   if (FORMULA_TRIGGER_REGEX.test(str)) {
     str = `'${str}`;
@@ -255,6 +331,271 @@ export const buildCsvString = (headers: string[], rows: Array<Array<unknown>>): 
   const headerLine = headers.map(sanitizeCsvCell).join(',');
   const dataLines = rows.map((row) => row.map(sanitizeCsvCell).join(','));
   return '\uFEFF' + [headerLine, ...dataLines].join('\r\n');
+};
+
+export interface CsvTablePayload {
+  headers: string[];
+  rows: Array<Array<unknown>>;
+}
+
+const formatCsvCount = (val: number | null | undefined): number | string =>
+  val === null || val === undefined || !Number.isFinite(Number(val)) ? 'N/D' : Number(val);
+
+export const buildFunnelSummaryCsvTable = (funnel: HostingFunnelResponse): CsvTablePayload => {
+  const vp = summarizeConversionTierTotals(funnel.summary.conversions.verifiedPurchases);
+  const pa = summarizeConversionTierTotals(funnel.summary.conversions.proActivations);
+
+  return {
+    headers: ['Métrica', 'Sesiones únicas / Valor', 'Eventos totales / Nota'],
+    rows: [
+      ['Sesiones registradas', funnel.summary.sessions, `Vistas: ${funnel.summary.actions.pageViews.totalEvents}`],
+      [
+        'Visitantes únicos identificables',
+        funnel.summary.uniqueIdentifiableVisitors,
+        `Sin visitorId: ${funnel.summary.sessionsWithoutVisitorId}`
+      ],
+      [
+        'Usuarios autenticados',
+        funnel.summary.authenticatedUsers,
+        `Sesiones auth: ${funnel.summary.authenticatedSessions}`
+      ],
+      ['Sesiones anónimas', funnel.summary.anonymousSessions, `Stitched: ${funnel.summary.stitchedSessions}`],
+      [
+        'Inicio de vídeo',
+        funnel.summary.actions.videoStarts.uniqueSessions,
+        funnel.summary.actions.videoStarts.totalEvents
+      ],
+      [
+        'Vídeo 25%',
+        funnel.summary.actions.videoProgress25.uniqueSessions,
+        funnel.summary.actions.videoProgress25.totalEvents
+      ],
+      [
+        'Vídeo 50%',
+        funnel.summary.actions.videoProgress50.uniqueSessions,
+        funnel.summary.actions.videoProgress50.totalEvents
+      ],
+      [
+        'Vídeo 75%',
+        funnel.summary.actions.videoProgress75.uniqueSessions,
+        funnel.summary.actions.videoProgress75.totalEvents
+      ],
+      [
+        'Vídeo completado',
+        funnel.summary.actions.videoCompletes.uniqueSessions,
+        funnel.summary.actions.videoCompletes.totalEvents
+      ],
+      [
+        'Botones comerciales (CTA)',
+        funnel.summary.actions.ctaClicks.uniqueSessions,
+        funnel.summary.actions.ctaClicks.totalEvents
+      ],
+      [
+        'Clics DreamHost',
+        funnel.summary.actions.dreamhostOutboundClicks.uniqueSessions,
+        funnel.summary.actions.dreamhostOutboundClicks.totalEvents
+      ],
+      [
+        'Clics WhatsApp',
+        funnel.summary.actions.whatsappClicks.uniqueSessions,
+        funnel.summary.actions.whatsappClicks.totalEvents
+      ],
+      [
+        'Aperturas FAQ',
+        funnel.summary.actions.faqOpens.uniqueSessions,
+        funnel.summary.actions.faqOpens.totalEvents
+      ],
+      [
+        'Compras verificadas atribuidas directamente',
+        formatCsvCount(vp?.directTotal),
+        `Total comercial (todos los niveles): ${formatCsvCount(vp?.allTiersTotal)} | Usuarios únicos directos: ${formatCsvCount(vp?.directUniqueUsers)}`
+      ],
+      [
+        'Compras verificadas (total comercial todos los niveles)',
+        formatCsvCount(vp?.allTiersTotal),
+        `Directas: ${formatCsvCount(vp?.directTotal)} | Inferidas: ${formatCsvCount(vp?.inferredTotal)} | Ambiguas: ${formatCsvCount(vp?.ambiguousTotal)} | No atribuidas: ${formatCsvCount(vp?.unattributedTotal)}`
+      ],
+      [
+        'Activaciones PRO atribuidas directamente',
+        formatCsvCount(pa?.directTotal),
+        `Total comercial (todos los niveles): ${formatCsvCount(pa?.allTiersTotal)} | Usuarios únicos directos: ${formatCsvCount(pa?.directUniqueUsers)}`
+      ],
+      [
+        'Activaciones PRO (total comercial todos los niveles)',
+        formatCsvCount(pa?.allTiersTotal),
+        `Directas: ${formatCsvCount(pa?.directTotal)} | Inferidas: ${formatCsvCount(pa?.inferredTotal)} | Ambiguas: ${formatCsvCount(pa?.ambiguousTotal)} | No atribuidas: ${formatCsvCount(pa?.unattributedTotal)}`
+      ],
+      [
+        'Tasa Sesión -> Compra (%)',
+        funnel.conversionRates.sessionToVerifiedPurchasePct ?? 'N/D',
+        funnel.conversionRates.basis
+      ],
+      [
+        'Tasa Clic DreamHost -> Compra (%)',
+        funnel.conversionRates.dreamhostClickSessionToVerifiedPurchasePct ?? 'N/D',
+        funnel.conversionRates.basis
+      ],
+      [
+        'Tasa Sesión -> Activación PRO (%)',
+        funnel.conversionRates.sessionToProActivationPct ?? 'N/D',
+        funnel.conversionRates.basis
+      ],
+      [
+        'Tasa Compra -> PRO (%)',
+        funnel.conversionRates.verifiedPurchaseToProActivationPct ?? 'N/D',
+        funnel.conversionRates.basis
+      ]
+    ]
+  };
+};
+
+export const buildAttributionBreakdownCsvTable = (attribution: HostingAttributionResponse): CsvTablePayload => ({
+  headers: [
+    'Canal de visita',
+    'Sesiones',
+    'Visitantes',
+    'Inicios vídeo',
+    'Clics DreamHost',
+    'Compras atribuidas directamente',
+    'Compras total comercial (todos los niveles)',
+    'Activaciones PRO atribuidas directamente',
+    'Activaciones PRO total comercial (todos los niveles)',
+    'Ses -> Compra (%)'
+  ],
+  rows: attribution.breakdowns.byLandingChannel.map((row) => {
+    const purchasesAllTiers =
+      row.conversions.directAttributed.verifiedPurchases +
+      row.conversions.inferred.verifiedPurchases +
+      row.conversions.ambiguous.verifiedPurchases +
+      row.conversions.unattributedOrUnknown.verifiedPurchases;
+    const proAllTiers =
+      row.conversions.directAttributed.proActivations +
+      row.conversions.inferred.proActivations +
+      row.conversions.ambiguous.proActivations +
+      row.conversions.unattributedOrUnknown.proActivations;
+
+    return [
+      row.label,
+      row.sessions,
+      row.uniqueVisitors,
+      row.videoStartSessions,
+      row.dreamhostOutboundClickSessions,
+      row.conversions.directAttributed.verifiedPurchases,
+      purchasesAllTiers,
+      row.conversions.directAttributed.proActivations,
+      proAllTiers,
+      row.conversionRates.sessionToVerifiedPurchasePct ?? 'N/D'
+    ];
+  })
+});
+
+export const buildPurchasesAndCommissionsCsvTable = (attribution: HostingAttributionResponse): CsvTablePayload => {
+  const vp = summarizeConversionTierTotals(attribution.attributionSummary.verifiedPurchases);
+  const pa = summarizeConversionTierTotals(attribution.attributionSummary.proActivations);
+  const tiers = attribution.attributionSummary.commissionsByAttributionTier;
+
+  const summaryRows: Array<Array<unknown>> = [
+    [
+      'RESUMEN_CONVERSIONES',
+      'Atribuida directamente',
+      'ALL',
+      formatCsvCount(vp?.directTotal),
+      formatCsvCount(pa?.directTotal),
+      '',
+      '',
+      '',
+      '',
+      '',
+      `Usuarios únicos (solo este nivel) — Compras: ${formatCsvCount(vp?.directUniqueUsers)} | PRO: ${formatCsvCount(pa?.directUniqueUsers)}`
+    ],
+    [
+      'RESUMEN_CONVERSIONES',
+      'Inferida',
+      'ALL',
+      formatCsvCount(vp?.inferredTotal),
+      formatCsvCount(pa?.inferredTotal),
+      '',
+      '',
+      '',
+      '',
+      '',
+      `Usuarios únicos (solo este nivel) — Compras: ${formatCsvCount(vp?.inferredUniqueUsers)} | PRO: ${formatCsvCount(pa?.inferredUniqueUsers)}`
+    ],
+    [
+      'RESUMEN_CONVERSIONES',
+      'Ambigua',
+      'ALL',
+      formatCsvCount(vp?.ambiguousTotal),
+      formatCsvCount(pa?.ambiguousTotal),
+      '',
+      '',
+      '',
+      '',
+      '',
+      `Usuarios únicos (solo este nivel) — Compras: ${formatCsvCount(vp?.ambiguousUniqueUsers)} | PRO: ${formatCsvCount(pa?.ambiguousUniqueUsers)}`
+    ],
+    [
+      'RESUMEN_CONVERSIONES',
+      'No atribuida / desconocida',
+      'ALL',
+      formatCsvCount(vp?.unattributedTotal),
+      formatCsvCount(pa?.unattributedTotal),
+      '',
+      '',
+      '',
+      '',
+      '',
+      `Usuarios únicos (solo este nivel) — Compras: ${formatCsvCount(vp?.unattributedUniqueUsers)} | PRO: ${formatCsvCount(pa?.unattributedUniqueUsers)}`
+    ],
+    [
+      'RESUMEN_CONVERSIONES',
+      'Total comercial (todos los niveles)',
+      'ALL',
+      formatCsvCount(vp?.allTiersTotal),
+      formatCsvCount(pa?.allTiersTotal),
+      '',
+      '',
+      '',
+      '',
+      '',
+      'Suma exclusiva de operaciones de los 4 niveles mutuamente excluyentes (sin sumar usuarios únicos entre niveles)'
+    ]
+  ];
+
+  const commissionRows: Array<Array<unknown>> = (
+    ['directAttributed', 'inferred', 'ambiguous', 'unattributedOrUnknown'] as const
+  ).flatMap((tier) =>
+    (tiers[tier] || []).map((row) => [
+      'COMISIONES',
+      tier,
+      row.currency,
+      row.verifiedPurchasesCount,
+      '',
+      row.estimated.amount,
+      row.pending.amount,
+      row.approved.amount,
+      row.paid.amount,
+      row.approvedOrPaidTotalAmount,
+      `Canceladas: ${row.cancelled.count} (${row.cancelled.estimatedAmountLost} ${row.currency})`
+    ])
+  );
+
+  return {
+    headers: [
+      'Bloque',
+      'Nivel atribución',
+      'Moneda',
+      'Compras verificadas',
+      'Activaciones PRO',
+      'Comisión estimada',
+      'Comisión pendiente',
+      'Comisión aprobada',
+      'Comisión pagada',
+      'Aprobadas+Pagadas',
+      'Detalle / Canceladas'
+    ],
+    rows: [...summaryRows, ...commissionRows]
+  };
 };
 
 export const downloadCsvFile = (filename: string, headers: string[], rows: Array<Array<unknown>>): void => {
