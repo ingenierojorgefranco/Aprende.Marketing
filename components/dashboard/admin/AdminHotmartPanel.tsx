@@ -38,9 +38,74 @@ import {
   Legend 
 } from 'recharts';
 import { User } from '../../../types';
-import { MOCK_HOTMART_HISTORY, BASE_TOTAL_INCOME, BASE_AVAILABLE, BASE_PENDING } from '../../../services/hotmartMockData';
+import {
+  MOCK_HOTMART_HISTORY,
+  HOTMART_PRODUCTS,
+  HotmartProductId,
+  BASE_TOTAL_INCOME,
+  BASE_AVAILABLE,
+  BASE_PENDING,
+  computeDayMetricsForProduct
+} from '../../../services/hotmartMockData';
 
-const PRODUCT_PRICE = 47;
+type PeriodFilter = '7d' | '14d' | '30d' | '90d' | 'this_month' | 'last_month' | '6m' | 'all';
+
+const PERIOD_OPTIONS: Array<{ value: PeriodFilter; label: string }> = [
+  { value: '7d', label: 'Últimos 7 días' },
+  { value: '14d', label: 'Últimos 14 días' },
+  { value: '30d', label: 'Últimos 30 días' },
+  { value: 'this_month', label: 'Este mes' },
+  { value: 'last_month', label: 'Mes anterior' },
+  { value: '90d', label: 'Últimos 90 días' },
+  { value: '6m', label: 'Últimos 6 meses' },
+  { value: 'all', label: 'Todo el período' }
+];
+
+const resolvePeriodBounds = (period: PeriodFilter, now: Date): { start: Date; end: Date } => {
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+
+  switch (period) {
+    case '7d': {
+      const start = new Date(startOfToday);
+      start.setDate(start.getDate() - 6);
+      return { start, end };
+    }
+    case '14d': {
+      const start = new Date(startOfToday);
+      start.setDate(start.getDate() - 13);
+      return { start, end };
+    }
+    case '30d': {
+      const start = new Date(startOfToday);
+      start.setDate(start.getDate() - 29);
+      return { start, end };
+    }
+    case '90d': {
+      const start = new Date(startOfToday);
+      start.setDate(start.getDate() - 89);
+      return { start, end };
+    }
+    case 'this_month': {
+      const start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+      return { start, end };
+    }
+    case 'last_month': {
+      const start = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
+      const lastDayPrevMonth = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
+      return { start, end: lastDayPrevMonth };
+    }
+    case '6m': {
+      const start = new Date(now.getFullYear(), now.getMonth() - 5, 1, 0, 0, 0, 0);
+      return { start, end };
+    }
+    case 'all':
+    default: {
+      const start = new Date(2025, 11, 1, 0, 0, 0, 0);
+      return { start, end };
+    }
+  }
+};
 
 const CustomTooltip = ({ active, payload }: any) => {
   if (active && payload && payload.length) {
@@ -49,6 +114,7 @@ const CustomTooltip = ({ active, payload }: any) => {
     const netIncome = data.ventas;
     const cancellations = data.cancelaciones;
     const transactions = data.transacciones;
+    const cancellationsCount = data.cancelacionesCount;
 
     return (
       <div className="bg-white rounded-xl shadow-[0_10px_25px_-5px_rgba(0,0,0,0.08),0_8px_10px_-6px_rgba(0,0,0,0.08)] border border-gray-100 overflow-hidden w-64 text-left">
@@ -63,7 +129,7 @@ const CustomTooltip = ({ active, payload }: any) => {
           <div className="px-4 py-2.5">
             <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider mb-0.5">Facturación neta</p>
             <p className="text-sm font-black text-[#10B981]">
-              {netIncome.toLocaleString('es-ES', { minimumFractionDigits: 2 })} US$
+              {netIncome.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} US$
             </p>
           </div>
           
@@ -71,7 +137,12 @@ const CustomTooltip = ({ active, payload }: any) => {
           <div className="px-4 py-2.5">
             <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider mb-0.5">Cancelaciones</p>
             <p className="text-sm font-black text-[#EF4444]">
-              {cancellations.toLocaleString('es-ES', { minimumFractionDigits: 2 })} US$
+              {cancellations.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} US$
+              {cancellationsCount > 0 && (
+                <span className="text-[11px] font-semibold text-gray-400 ml-1.5">
+                  ({cancellationsCount})
+                </span>
+              )}
             </p>
           </div>
           
@@ -93,74 +164,96 @@ export const AdminHotmartPanel: React.FC = () => {
   const { user } = useOutletContext() as { user: User };
   const [showChart, setShowChart] = useState(true);
   const [isFullScreen, setIsFullScreen] = useState(false);
+  const [hideValues, setHideValues] = useState(false);
+  const [selectedProduct, setSelectedProduct] = useState<'all' | HotmartProductId>('all');
+  const [selectedPeriod, setSelectedPeriod] = useState<PeriodFilter>('30d');
   const [activeStepTab, setActiveStepTab] = useState<'editar' | 'crear' | 'miembros'>('editar');
 
-  // Procesamiento de datos centralizado
+  // Procesamiento diario según el producto seleccionado
   const processedData = useMemo(() => {
-    return MOCK_HOTMART_HISTORY.map(record => {
-      const grossIncome = record.transactions * PRODUCT_PRICE;
-      const cancelAmount = record.cancellations * PRODUCT_PRICE;
-      const netIncome = grossIncome - cancelAmount;
-
+    return MOCK_HOTMART_HISTORY.map((record) => {
+      const metrics = computeDayMetricsForProduct(record, selectedProduct);
       return {
         date: record.date,
+        dateKey: record.dateKey,
         dateStr: record.date.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' }),
         fullDateStr: record.date.toLocaleDateString('es-ES', { day: '2-digit', month: 'long', year: 'numeric' }),
-        ventas: netIncome,
-        transacciones: record.transactions,
-        cancelaciones: cancelAmount
+        ventas: metrics.netIncome,
+        transacciones: metrics.transactions,
+        cancelaciones: metrics.cancellationAmount,
+        cancelacionesCount: metrics.cancellationsCount
       };
-    }).sort((a, b) => a.date.getTime() - b.date.getTime());
+    });
+  }, [selectedProduct]);
+
+  // Acumulado histórico total de todos los meses (desde Diciembre 2025 hasta hoy, todos los productos)
+  const accumulatedStats = useMemo(() => {
+    const now = new Date();
+    const startDate = new Date(2025, 11, 1, 0, 0, 0, 0);
+    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+
+    return MOCK_HOTMART_HISTORY.filter((d) => d.date >= startDate && d.date <= endOfToday).reduce(
+      (acc, curr) => ({
+        income: acc.income + curr.netIncome,
+        transactions: acc.transactions + curr.transactions,
+        cancellations: acc.cancellations + curr.cancellationAmount
+      }),
+      { income: 0, transactions: 0, cancellations: 0 }
+    );
   }, []);
 
-  // Cálculo de acumulados históricos (Desde Diciembre 2025 -> Hoy)
-  const accumulatedStats = useMemo(() => {
-    const today = new Date();
-    const startDate = new Date(2025, 11, 1); // 1 de Diciembre de 2025
-    today.setHours(23, 59, 59, 999);
-    
-    return processedData
-        .filter(d => d.date >= startDate && d.date <= today)
-        .reduce((acc, curr) => ({
-            income: acc.income + curr.ventas,
-            transactions: acc.transactions + curr.transacciones,
-            cancellations: acc.cancellations + curr.cancelaciones
-        }), { income: 0, transactions: 0, cancellations: 0 });
-  }, [processedData]);
-
-  // Cálculo de métricas de los ÚLTIMOS 30 DÍAS
-  const last30DaysStats = useMemo(() => {
-    const today = new Date();
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(today.getDate() - 30);
-    today.setHours(23, 59, 59, 999);
-    
-    return processedData
-        .filter(d => d.date >= thirtyDaysAgo && d.date <= today)
-        .reduce((acc, curr) => ({
-            income: acc.income + curr.ventas,
-            transactions: acc.transactions + curr.transacciones,
-            cancellations: acc.cancellations + curr.cancelaciones
-        }), { income: 0, transactions: 0, cancellations: 0 });
-  }, [processedData]);
-
-  // Filtrado dinámico para la gráfica (Hoy - 30 días)
+  // Serie filtrada para la gráfica según el rango y producto seleccionados
   const chartDisplayData = useMemo(() => {
-    const today = new Date();
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(today.getDate() - 30);
-    today.setHours(23, 59, 59, 999);
-    return processedData.filter(d => d.date >= thirtyDaysAgo && d.date <= today);
-  }, [processedData]);
+    const { start, end } = resolvePeriodBounds(selectedPeriod, new Date());
+    return processedData.filter((d) => d.date >= start && d.date <= end);
+  }, [processedData, selectedPeriod]);
 
-  // Métricas de Cartera dinámicas basadas en acumulados desde Diciembre 2025
+  // Sumatoria exacta de las métricas mostradas en la gráfica para el período seleccionado
+  const periodStats = useMemo(() => {
+    return chartDisplayData.reduce(
+      (acc, curr) => ({
+        income: acc.income + curr.ventas,
+        transactions: acc.transactions + curr.transacciones,
+        cancellations: acc.cancellations + curr.cancelaciones
+      }),
+      { income: 0, transactions: 0, cancellations: 0 }
+    );
+  }, [chartDisplayData]);
+
+  // Saldo reciente de los últimos 15 días para calcular "por cobrar" de forma coherente con Hotmart
+  const recent15DaysNet = useMemo(() => {
+    const now = new Date();
+    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const start15 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 14, 0, 0, 0, 0);
+    return MOCK_HOTMART_HISTORY.filter((d) => d.date >= start15 && d.date <= endOfToday).reduce(
+      (acc, curr) => acc + curr.netIncome,
+      0
+    );
+  }, []);
+
+  // Métricas de Cartera y Evolución dinámicas basadas en la sumatoria acumulada de todos los meses
   const wallet = useMemo(() => {
+    const lifetimeRevenue = BASE_TOTAL_INCOME + accumulatedStats.income;
+    const pending = BASE_PENDING + Math.round(recent15DaysNet * 0.45 * 100) / 100;
+    const available = BASE_AVAILABLE + Math.max(0, Math.round((accumulatedStats.income * 0.12 - pending * 0.15) * 100) / 100);
+    const walletTotal = Math.round((available + pending) * 100) / 100;
     return {
-        available: BASE_AVAILABLE + (accumulatedStats.income * 0.9),
-        pending: BASE_PENDING + (accumulatedStats.income * 0.1),
-        total: BASE_TOTAL_INCOME + accumulatedStats.income
+      available,
+      pending,
+      walletTotal,
+      lifetimeRevenue
     };
-  }, [accumulatedStats]);
+  }, [accumulatedStats, recent15DaysNet]);
+
+  const evolutionMilestone = wallet.lifetimeRevenue >= 50000
+    ? { target: 100000, label: 'Factura US$ 100 mil y desbloquea Hotmart Black' }
+    : { target: 50000, label: 'Factura US$ 50 mil y desbloquea Spaceship' };
+
+  const formatMoney = (val: number) =>
+    hideValues ? '••••••' : `${val.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} US$`;
+
+  const formatEvolutionMoney = (val: number) =>
+    hideValues ? '••••••' : `${Math.round(val).toLocaleString('es-ES')} US$`;
 
   return (
     <div className={`text-[#333] transition-all duration-300 ${isFullScreen ? 'fixed inset-0 z-[9999] overflow-auto bg-[#F8F9FA]' : 'min-h-screen bg-[#F8F9FA]'} p-4 md:p-8 animate-in fade-in duration-500 font-sans`}>
@@ -178,7 +271,11 @@ export const AdminHotmartPanel: React.FC = () => {
           >
             {isFullScreen ? <Minimize className="w-6 h-6" /> : <Maximize className="w-6 h-6" />}
           </button>
-          <button className="p-2 hover:bg-gray-200 rounded-full transition-colors text-gray-500">
+          <button
+            onClick={() => setHideValues(!hideValues)}
+            className="p-2 hover:bg-gray-200 rounded-full transition-colors text-gray-500"
+            title={hideValues ? 'Mostrar valores' : 'Ocultar valores'}
+          >
             <Eye className="w-6 h-6" />
           </button>
         </div>
@@ -199,8 +296,17 @@ export const AdminHotmartPanel: React.FC = () => {
           {/* Filtros de Selección de Productos, Monedas y Tiempos */}
           <div className="flex flex-wrap gap-4 mt-6">
             <div className="relative">
-              <select className="bg-white border border-gray-300 rounded-lg pl-4 pr-10 py-2.5 text-sm appearance-none shadow-sm outline-none focus:ring-2 focus:ring-orange-500/20 cursor-pointer text-gray-700 font-medium">
-                <option>Todos los productos</option>
+              <select
+                value={selectedProduct}
+                onChange={(e) => setSelectedProduct(e.target.value as 'all' | HotmartProductId)}
+                className="bg-white border border-gray-300 rounded-lg pl-4 pr-10 py-2.5 text-sm appearance-none shadow-sm outline-none focus:ring-2 focus:ring-orange-500/20 cursor-pointer text-gray-700 font-medium"
+              >
+                <option value="all">Todos los productos</option>
+                {HOTMART_PRODUCTS.map((product) => (
+                  <option key={product.id} value={product.id}>
+                    {product.name}
+                  </option>
+                ))}
               </select>
               <ChevronDown className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
             </div>
@@ -214,8 +320,16 @@ export const AdminHotmartPanel: React.FC = () => {
               <span className="absolute left-3 text-gray-400">
                 <Calendar className="w-4 h-4" />
               </span>
-              <select className="bg-white border border-gray-300 rounded-lg pl-9 pr-10 py-2.5 text-sm appearance-none shadow-sm outline-none focus:ring-2 focus:ring-orange-500/20 cursor-pointer text-gray-700 font-medium">
-                <option>Últimos 30 días</option>
+              <select
+                value={selectedPeriod}
+                onChange={(e) => setSelectedPeriod(e.target.value as PeriodFilter)}
+                className="bg-white border border-gray-300 rounded-lg pl-9 pr-10 py-2.5 text-sm appearance-none shadow-sm outline-none focus:ring-2 focus:ring-orange-500/20 cursor-pointer text-gray-700 font-medium"
+              >
+                {PERIOD_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
               <ChevronDown className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
             </div>
@@ -228,21 +342,23 @@ export const AdminHotmartPanel: React.FC = () => {
                 <span>Facturación neta</span>
                 <Info className="w-3.5 h-3.5 text-gray-400 cursor-pointer" />
               </div>
-              <p className="text-3xl font-extrabold text-[#212529] tracking-tight">{(last30DaysStats.income).toLocaleString('es-ES', { minimumFractionDigits: 2 })} US$</p>
+              <p className="text-3xl font-extrabold text-[#212529] tracking-tight">{formatMoney(periodStats.income)}</p>
             </div>
             <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200/60 flex flex-col justify-between h-32 hover:shadow-md transition-shadow">
               <div className="flex items-center gap-1.5 text-gray-500 text-xs font-bold uppercase tracking-wider">
                 <span>Transacciones</span>
                 <Info className="w-3.5 h-3.5 text-gray-400 cursor-pointer" />
               </div>
-              <p className="text-3xl font-extrabold text-[#212529] tracking-tight">{last30DaysStats.transactions}</p>
+              <p className="text-3xl font-extrabold text-[#212529] tracking-tight">
+                {hideValues ? '••••' : periodStats.transactions.toLocaleString('es-ES')}
+              </p>
             </div>
             <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200/60 flex flex-col justify-between h-32 hover:shadow-md transition-shadow">
               <div className="flex items-center gap-1.5 text-gray-500 text-xs font-bold uppercase tracking-wider">
                 <span>Cancelaciones</span>
                 <Info className="w-3.5 h-3.5 text-gray-400 cursor-pointer" />
               </div>
-              <p className="text-3xl font-extrabold text-[#212529] tracking-tight">{last30DaysStats.cancellations.toLocaleString('es-ES', { minimumFractionDigits: 2 })} US$</p>
+              <p className="text-3xl font-extrabold text-[#212529] tracking-tight">{formatMoney(periodStats.cancellations)}</p>
             </div>
           </div>
 
@@ -295,7 +411,7 @@ export const AdminHotmartPanel: React.FC = () => {
                         dataKey="ventas" 
                         stroke="#10B981" 
                         strokeWidth={2.5} 
-                        dot={{ r: 4, fill: '#10B981', strokeWidth: 0 }} 
+                        dot={chartDisplayData.length <= 45 ? { r: 4, fill: '#10B981', strokeWidth: 0 } : false} 
                         activeDot={{ r: 6 }} 
                       />
                       <Line 
@@ -304,7 +420,8 @@ export const AdminHotmartPanel: React.FC = () => {
                         dataKey="cancelaciones" 
                         stroke="#EF4444" 
                         strokeWidth={2.5} 
-                        dot={{ r: 4, fill: '#EF4444', strokeWidth: 0 }} 
+                        dot={chartDisplayData.length <= 45 ? { r: 4, fill: '#EF4444', strokeWidth: 0 } : false} 
+                        activeDot={{ r: 6 }}
                       />
                       <Line 
                         name="Transacciones"
@@ -312,7 +429,8 @@ export const AdminHotmartPanel: React.FC = () => {
                         dataKey="transacciones" 
                         stroke="#3B82F6" 
                         strokeWidth={2.5} 
-                        dot={{ r: 4, fill: '#3B82F6', strokeWidth: 0 }} 
+                        dot={chartDisplayData.length <= 45 ? { r: 4, fill: '#3B82F6', strokeWidth: 0 } : false} 
+                        activeDot={{ r: 6 }}
                       />
                     </LineChart>
                   </ResponsiveContainer>
@@ -341,16 +459,16 @@ export const AdminHotmartPanel: React.FC = () => {
               <div className="flex-1 w-full md:w-auto">
                 <div className="flex justify-between items-center mb-4">
                   <span className="text-gray-500 font-bold text-sm">Disponible</span>
-                  <span className="text-2xl font-black text-[#212529]">{wallet.available.toLocaleString('es-ES', { minimumFractionDigits: 2 })} US$</span>
+                  <span className="text-2xl font-black text-[#212529]">{formatMoney(wallet.available)}</span>
                 </div>
                 <div className="space-y-1.5 pt-3 border-t border-gray-100">
                   <div className="flex justify-between items-center text-xs text-green-600 font-extrabold">
                     <span>por cobrar</span>
-                    <span>{wallet.pending.toLocaleString('es-ES', { minimumFractionDigits: 2 })} US$</span>
+                    <span>{formatMoney(wallet.pending)}</span>
                   </div>
                   <div className="flex justify-between items-center text-xs text-gray-400 font-bold">
                     <span>total</span>
-                    <span>{wallet.total.toLocaleString('es-ES', { minimumFractionDigits: 2 })} US$</span>
+                    <span>{formatMoney(wallet.walletTotal)}</span>
                   </div>
                 </div>
               </div>
@@ -612,7 +730,7 @@ export const AdminHotmartPanel: React.FC = () => {
                 <div className="absolute -inset-2 bg-blue-400/10 blur-xl rounded-full -z-10"></div>
               </div>
 
-              <p className="text-2xl font-black text-orange-500 mb-1">{wallet.total.toLocaleString('es-ES')} US$</p>
+              <p className="text-2xl font-black text-orange-500 mb-1">{formatEvolutionMoney(wallet.lifetimeRevenue)}</p>
               <p className="text-[10px] text-gray-400 font-bold mb-8 uppercase tracking-widest">Facturación Actual</p>
 
               <div className="w-full space-y-3 mb-8">
@@ -620,10 +738,10 @@ export const AdminHotmartPanel: React.FC = () => {
                   <CheckCircle className="w-3.5 h-3.5 stroke-[2.5]" /> Lo estás logrando!
                 </div>
                 <div className="w-full bg-gray-100 h-1.5 rounded-full overflow-hidden shadow-inner border border-gray-200/40">
-                  <div className="bg-orange-500 h-full transition-all duration-1000" style={{ width: `${Math.min(100, (wallet.total / 50000) * 100)}%` }} />
+                  <div className="bg-orange-500 h-full transition-all duration-1000" style={{ width: `${Math.min(100, (wallet.lifetimeRevenue / evolutionMilestone.target) * 100)}%` }} />
                 </div>
                 <p className="text-[9px] text-gray-400 font-black uppercase text-center leading-relaxed tracking-wider">
-                  Factura US$ 50 mil y desbloquea Spaceship
+                  {evolutionMilestone.label}
                 </p>
               </div>
 

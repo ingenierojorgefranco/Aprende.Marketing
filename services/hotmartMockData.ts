@@ -1,342 +1,205 @@
+export const BASE_TOTAL_INCOME = 24650.00;
+export const BASE_AVAILABLE = 1120.00;
+export const BASE_PENDING = 840.00;
 
-/* Actualización: Reajuste del rango cronológico del historial (Diciembre 2025 - Diciembre 2027) y reducción de la frecuencia de ventas diarias (1-5 transacciones) para asegurar coherencia en la facturación total. 15/06/2024 18:50 */
-export const BASE_TOTAL_INCOME = 35807.00;
-export const BASE_AVAILABLE = 800.00;
-export const BASE_PENDING = 1200.00;
+export type HotmartProductId = 'academia_pro' | 'sistema_embudos' | 'pack_reels';
 
-export interface HotmartDailyRecord {
-  date: Date;
+export interface HotmartProduct {
+  id: HotmartProductId;
+  name: string;
+  price: number;
+}
+
+export const HOTMART_PRODUCTS: HotmartProduct[] = [
+  { id: 'academia_pro', name: 'Programa Ventas Escalables (US$ 45)', price: 45 },
+  { id: 'sistema_embudos', name: 'Sistema Embudos Express (US$ 35)', price: 35 },
+  { id: 'pack_reels', name: 'Taller Reels que Venden (US$ 23)', price: 23 }
+];
+
+export interface HotmartProductDayMetrics {
   transactions: number;
   cancellations: number;
 }
 
-// Generación de registros para Diciembre 2025 hasta Diciembre 2027
-// Frecuencia reducida de 1 a 5 ventas por día.
-export const MOCK_HOTMART_HISTORY: HotmartDailyRecord[] = [
-  // --- Diciembre 2025 ---
-  { date: new Date(2025, 11, 1), transactions: 2, cancellations: 0 },
-  { date: new Date(2025, 11, 2), transactions: 2, cancellations: 0 },
-  { date: new Date(2025, 11, 3), transactions: 2, cancellations: 0 },
-  { date: new Date(2025, 11, 4), transactions: 2, cancellations: 0 },
-  { date: new Date(2025, 11, 5), transactions: 2, cancellations: 0 },
-  { date: new Date(2025, 11, 6), transactions: 4, cancellations: 0 },
-  { date: new Date(2025, 11, 10), transactions: 1, cancellations: 0 },
-  { date: new Date(2025, 11, 15), transactions: 1, cancellations: 0 },
-  { date: new Date(2025, 11, 16), transactions: 3, cancellations: 1 },
-  { date: new Date(2025, 11, 17), transactions: 2, cancellations: 1 },
-  { date: new Date(2025, 11, 18), transactions: 1, cancellations: 0 },
-  { date: new Date(2025, 11, 19), transactions: 3, cancellations: 1 },
-  { date: new Date(2025, 11, 20), transactions: 1, cancellations: 0 },
-  { date: new Date(2025, 11, 21), transactions: 0, cancellations: 0 },
-  { date: new Date(2025, 11, 22), transactions: 0, cancellations: 0 },
-  { date: new Date(2025, 11, 23), transactions: 5, cancellations: 0 },
-  { date: new Date(2025, 11, 24), transactions: 2, cancellations: 1 },
-  { date: new Date(2025, 11, 25), transactions: 5, cancellations: 1 },
-  { date: new Date(2025, 11, 26), transactions: 4, cancellations: 0 },
-  { date: new Date(2025, 11, 27), transactions: 3, cancellations: 0 },
-  { date: new Date(2025, 11, 28), transactions: 2, cancellations: 0 },
-  { date: new Date(2025, 11, 29), transactions: 2, cancellations: 1 },
-  { date: new Date(2025, 11, 30), transactions: 5, cancellations: 0 },
-  { date: new Date(2025, 11, 31), transactions: 9, cancellations: 0 },
+export interface HotmartDailyRecord {
+  dateKey: string; // YYYY-MM-DD (calendario local)
+  date: Date;
+  byProduct: Record<HotmartProductId, HotmartProductDayMetrics>;
+  transactions: number;
+  cancellations: number;
+  grossIncome: number;
+  cancellationAmount: number;
+  netIncome: number;
+}
 
-  // --- Enero 2026 ---
-  { date: new Date(2026, 0, 1), transactions: 0, cancellations: 0 },
-{ date: new Date(2026, 0, 2), transactions: 0, cancellations: 0 },
-{ date: new Date(2026, 0, 3), transactions: 5, cancellations: 0 },
-{ date: new Date(2026, 0, 4), transactions: 3, cancellations: 0 },
-{ date: new Date(2026, 0, 5), transactions: 4, cancellations: 0 },
-{ date: new Date(2026, 0, 6), transactions: 5, cancellations: 3 },
-{ date: new Date(2026, 0, 7), transactions: 2, cancellations: 0 },
-{ date: new Date(2026, 0, 8), transactions: 1, cancellations: 1 },
-{ date: new Date(2026, 0, 9), transactions: 3, cancellations: 1 },
-{ date: new Date(2026, 0, 10), transactions: 1, cancellations: 0 },
-{ date: new Date(2026, 0, 11), transactions: 1, cancellations: 0 },
-{ date: new Date(2026, 0, 12), transactions: 2, cancellations: 0 },
-{ date: new Date(2026, 0, 13), transactions: 2, cancellations: 2 },
-{ date: new Date(2026, 0, 14), transactions: 5, cancellations: 0 },
-{ date: new Date(2026, 0, 15), transactions: 9, cancellations: 0 },
-{ date: new Date(2026, 0, 16), transactions: 7, cancellations: 1 },
-{ date: new Date(2026, 0, 17), transactions: 4, cancellations: 0 },
-{ date: new Date(2026, 0, 18), transactions: 1, cancellations: 0 },
-{ date: new Date(2026, 0, 19), transactions: 3, cancellations: 0 },
-{ date: new Date(2026, 0, 20), transactions: 0, cancellations: 0 },
-{ date: new Date(2026, 0, 21), transactions: 1, cancellations: 0 },
-{ date: new Date(2026, 0, 22), transactions: 3, cancellations: 0 },
-{ date: new Date(2026, 0, 23), transactions: 5, cancellations: 0 },
-{ date: new Date(2026, 0, 24), transactions: 0, cancellations: 0 },
-{ date: new Date(2026, 0, 25), transactions: 0, cancellations: 0 },
-{ date: new Date(2026, 0, 26), transactions: 3, cancellations: 0 },
-{ date: new Date(2026, 0, 27), transactions: 1, cancellations: 1 },
-{ date: new Date(2026, 0, 28), transactions: 2, cancellations: 1 },
-{ date: new Date(2026, 0, 29), transactions: 8, cancellations: 0 },
-{ date: new Date(2026, 0, 30), transactions: 1, cancellations: 0 },
-{ date: new Date(2026, 0, 31), transactions: 3, cancellations: 0 },
+/**
+ * Generador determinista (Mulberry32) para garantizar que cada fecha calendario
+ * conserve exactamente los mismos registros en cada recarga sin repeticiones artificiales
+ * entre meses consecutivos.
+ */
+const createSeededRandom = (seed: number) => {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
 
-
-
- 
-
-  // --- Febrero 2026 ---
-  { date: new Date(2026, 1, 1), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 2), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 3), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 4), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 5), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 6), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 7), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 8), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 9), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 10), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 1, 11), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 2), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 13), transactions: 5, cancellations: 1 },
-  { date: new Date(2026, 1, 14), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 15), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 16), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 17), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 18), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 19), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 1, 20), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 21), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 22), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 23), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 24), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 25), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 26), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 1, 27), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 1, 28), transactions: 4, cancellations: 0 },
-
-
-
-  // --- Marzo 2026 ---
-
-    { date: new Date(2026, 2, 1), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 2), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 3), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 4), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 5), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 6), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 7), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 8), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 9), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 10), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 2, 11), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 2), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 13), transactions: 5, cancellations: 1 },
-  { date: new Date(2026, 2, 14), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 15), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 16), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 17), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 18), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 19), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 2, 20), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 21), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 22), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 23), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 24), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 25), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 26), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 27), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 2, 28), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 2, 29), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 2, 30), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 2, 31), transactions: 4, cancellations: 0 },
-
-
-
-  // --- Abril 2026 ---
-  { date: new Date(2026, 3, 1), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 2), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 3), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 4), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 5), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 6), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 7), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 8), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 9), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 10), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 3, 11), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 2), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 13), transactions: 5, cancellations: 1 },
-  { date: new Date(2026, 3, 14), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 15), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 16), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 17), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 18), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 19), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 3, 20), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 21), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 22), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 23), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 24), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 25), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 26), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 27), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 3, 28), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 3, 29), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 3, 30), transactions: 4, cancellations: 0 },
-
-  // --- Mayo 2026 ---
-  { date: new Date(2026, 4, 1), transactions: 5, cancellations: 1 },
-  { date: new Date(2026, 4, 15), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 4, 31), transactions: 4, cancellations: 0 },
-
-  // --- Junio 2026 ---
-  { date: new Date(2026, 5, 5), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 5, 15), transactions: 5, cancellations: 0 },
-  { date: new Date(2026, 5, 30), transactions: 3, cancellations: 0 },
-
-  // --- Julio 2026 ---
-  { date: new Date(2026, 6, 5), transactions: 4, cancellations: 1 },
-  { date: new Date(2026, 6, 20), transactions: 2, cancellations: 0 },
-
-  // --- Agosto 2026 ---
-  { date: new Date(2026, 7, 10), transactions: 5, cancellations: 0 },
-  { date: new Date(2026, 7, 25), transactions: 3, cancellations: 0 },
-
-  // --- Septiembre 2026 ---
-
-  { date: new Date(2026, 8, 1), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 8, 2), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 8, 3), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 8, 4), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 8, 5), transactions: 3, cancellations: 1 },
-  { date: new Date(2026, 8, 6), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 8, 7), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 8, 8), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 8, 9), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 8, 10), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 8, 11), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 8, 12), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 8, 13), transactions: 5, cancellations: 1 },
-  { date: new Date(2026, 8, 14), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 8, 15), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 8, 16), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 8, 17), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 8, 18), transactions: 5, cancellations: 2 },
-  { date: new Date(2026, 8, 19), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 8, 20), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 8, 21), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 8, 22), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 8, 23), transactions: 2, cancellations: 1 },
-  { date: new Date(2026, 8, 24), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 8, 25), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 8, 26), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 8, 27), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 8, 28), transactions: 1, cancellations: 1 },
-  { date: new Date(2026, 8, 29), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 8, 30), transactions: 1, cancellations: 1 },
-
-  // --- Octubre 2026 ---
-
-  { date: new Date(2026, 9, 1), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 9, 2), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 9, 3), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 9, 4), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 9, 5), transactions: 4, cancellations: 1 },
-  { date: new Date(2026, 9, 6), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 9, 7), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 9, 8), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 9, 9), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 9, 10), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 9, 11), transactions: 5, cancellations: 0 },
-  { date: new Date(2026, 9, 12), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 9, 13), transactions: 5, cancellations: 1 },
-  { date: new Date(2026, 9, 14), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 9, 15), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 9, 16), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 9, 17), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 9, 18), transactions: 5, cancellations: 2 },
-  { date: new Date(2026, 9, 19), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 9, 20), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 9, 21), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 9, 22), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 9, 23), transactions: 4, cancellations: 1 },
-  { date: new Date(2026, 9, 24), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 9, 25), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 9, 26), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 9, 27), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 9, 28), transactions: 1, cancellations: 1 },
-  { date: new Date(2026, 9, 29), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 9, 30), transactions: 4, cancellations: 1 },
-  { date: new Date(2026, 9, 31), transactions: 3, cancellations: 0 },
-
-  // --- Noviembre 2026 ---
-  { date: new Date(2026, 10, 1), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 10, 2), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 10, 3), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 10, 4), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 10, 5), transactions: 4, cancellations: 1 },
-  { date: new Date(2026, 10, 6), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 10, 7), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 10, 8), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 10, 9), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 10, 10), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 10, 11), transactions: 5, cancellations: 0 },
-  { date: new Date(2026, 10, 12), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 10, 13), transactions: 5, cancellations: 1 },
-  { date: new Date(2026, 10, 14), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 10, 15), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 10, 16), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 10, 17), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 10, 18), transactions: 5, cancellations: 2 },
-  { date: new Date(2026, 10, 19), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 10, 20), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 10, 21), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 10, 22), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 10, 23), transactions: 4, cancellations: 1 },
-  { date: new Date(2026, 10, 24), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 10, 25), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 10, 26), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 10, 27), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 10, 28), transactions: 1, cancellations: 1 },
-  { date: new Date(2026, 10, 29), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 10, 30), transactions: 4, cancellations: 1 },
-
-  // --- Diciembre 2026 ---
-  { date: new Date(2026, 11, 1), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 11, 2), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 11, 3), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 11, 4), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 11, 5), transactions: 4, cancellations: 1 },
-  { date: new Date(2026, 11, 6), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 11, 7), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 11, 8), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 11, 9), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 11, 10), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 11, 11), transactions: 5, cancellations: 0 },
-  { date: new Date(2026, 11, 12), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 11, 13), transactions: 5, cancellations: 1 },
-  { date: new Date(2026, 11, 14), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 11, 15), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 11, 16), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 11, 17), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 11, 18), transactions: 5, cancellations: 2 },
-  { date: new Date(2026, 11, 19), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 11, 20), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 11, 21), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 11, 22), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 11, 23), transactions: 4, cancellations: 1 },
-  { date: new Date(2026, 11, 24), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 11, 25), transactions: 3, cancellations: 0 },
-  { date: new Date(2026, 11, 26), transactions: 1, cancellations: 0 },
-  { date: new Date(2026, 11, 27), transactions: 4, cancellations: 0 },
-  { date: new Date(2026, 11, 28), transactions: 1, cancellations: 1 },
-  { date: new Date(2026, 11, 29), transactions: 2, cancellations: 0 },
-  { date: new Date(2026, 11, 30), transactions: 4, cancellations: 1 },
-  { date: new Date(2026, 11, 31), transactions: 3, cancellations: 0 },
-
-  // --- Año 2027 ---
-  { date: new Date(2027, 0, 15), transactions: 4, cancellations: 0 },
-  { date: new Date(2027, 1, 15), transactions: 3, cancellations: 0 },
-  { date: new Date(2027, 2, 15), transactions: 5, cancellations: 1 },
-  { date: new Date(2027, 3, 15), transactions: 2, cancellations: 0 },
-  { date: new Date(2027, 4, 15), transactions: 4, cancellations: 0 },
-  { date: new Date(2027, 5, 15), transactions: 3, cancellations: 0 },
-  { date: new Date(2027, 6, 15), transactions: 5, cancellations: 0 },
-  { date: new Date(2027, 7, 15), transactions: 1, cancellations: 0 },
-  { date: new Date(2027, 8, 15), transactions: 4, cancellations: 0 },
-  { date: new Date(2027, 9, 15), transactions: 3, cancellations: 0 },
-  { date: new Date(2027, 10, 15), transactions: 5, cancellations: 1 },
-  { date: new Date(2027, 11, 31), transactions: 4, cancellations: 0 }
+// Factores suaves de estacionalidad mensual (0 = Enero .. 11 = Diciembre)
+const MONTH_ACTIVITY_FACTOR = [
+  1.12, // Enero (arranque de año)
+  0.96, // Febrero
+  1.05, // Marzo
+  1.02, // Abril
+  1.08, // Mayo
+  0.94, // Junio
+  0.91, // Julio
+  0.97, // Agosto
+  1.04, // Septiembre
+  1.07, // Octubre
+  1.14, // Noviembre
+  1.10  // Diciembre
 ];
+
+// Patrón semanal realista (0 = Domingo .. 6 = Sábado)
+const WEEKDAY_FACTOR = [0.76, 1.02, 1.15, 1.18, 1.12, 0.96, 0.80];
+
+const buildDailyRecord = (year: number, monthIndex: number, day: number, rand: () => number): HotmartDailyRecord => {
+  const date = new Date(year, monthIndex, day, 0, 0, 0, 0);
+  const dow = date.getDay();
+  const monthFactor = MONTH_ACTIVITY_FACTOR[monthIndex] ?? 1;
+  const weekdayFactor = WEEKDAY_FACTOR[dow] ?? 1;
+
+  // Impulso natural cerca de quincenas y fin de mes
+  const paydayBoost = (day >= 1 && day <= 4) || (day >= 14 && day <= 17) || day >= 28 ? 1.16 : 1.0;
+
+  // Pequeños picos de campaña ocasionales (~9% de los días) y días tranquilos (~6%)
+  const rEvent = rand();
+  let eventMultiplier = 1.0;
+  if (rEvent < 0.06) {
+    eventMultiplier = 0.25;
+  } else if (rEvent > 0.91) {
+    eventMultiplier = 1.65;
+  }
+
+  const baseDailyExpected = 3.25 * monthFactor * weekdayFactor * paydayBoost * eventMultiplier;
+
+  // Distribución realista entre los 3 productos ($45, $35, $23)
+  const rawTotalSales =
+    rEvent < 0.045
+      ? 0
+      : Math.max(0, Math.min(9, Math.round(baseDailyExpected + (rand() - 0.45) * 2.8)));
+
+  let p45 = 0;
+  let p35 = 0;
+  let p23 = 0;
+
+  for (let i = 0; i < rawTotalSales; i += 1) {
+    const pick = rand();
+    if (pick < 0.36) {
+      p45 += 1;
+    } else if (pick < 0.70) {
+      p35 += 1;
+    } else {
+      p23 += 1;
+    }
+  }
+
+  // Cancelaciones realistas (~7.5% por transacción, con tope sobre ventas del producto ese día)
+  let c45 = 0;
+  let c35 = 0;
+  let c23 = 0;
+
+  for (let i = 0; i < p45; i += 1) {
+    if (rand() < 0.078) c45 += 1;
+  }
+  for (let i = 0; i < p35; i += 1) {
+    if (rand() < 0.072) c35 += 1;
+  }
+  for (let i = 0; i < p23; i += 1) {
+    if (rand() < 0.082) c23 += 1;
+  }
+
+  const byProduct: Record<HotmartProductId, HotmartProductDayMetrics> = {
+    academia_pro: { transactions: p45, cancellations: c45 },
+    sistema_embudos: { transactions: p35, cancellations: c35 },
+    pack_reels: { transactions: p23, cancellations: c23 }
+  };
+
+  const transactions = p45 + p35 + p23;
+  const cancellations = c45 + c35 + c23;
+  const grossIncome = p45 * 45 + p35 * 35 + p23 * 23;
+  const cancellationAmount = c45 * 45 + c35 * 35 + c23 * 23;
+  const netIncome = grossIncome - cancellationAmount;
+
+  const dateKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
+  return {
+    dateKey,
+    date,
+    byProduct,
+    transactions,
+    cancellations,
+    grossIncome,
+    cancellationAmount,
+    netIncome
+  };
+};
+
+/**
+ * Genera el calendario continuo completo día a día desde Diciembre 2025 hasta Diciembre 2027
+ * (sin días duplicados, sin huecos y sin bloques mensuales repetidos).
+ */
+const generateContinuousHistory = (): HotmartDailyRecord[] => {
+  const rand = createSeededRandom(20251201);
+  const records: HotmartDailyRecord[] = [];
+
+  const cursor = new Date(2025, 11, 1, 0, 0, 0, 0); // 1 de diciembre de 2025
+  const end = new Date(2027, 11, 31, 0, 0, 0, 0);    // 31 de diciembre de 2027
+
+  while (cursor <= end) {
+    records.push(buildDailyRecord(cursor.getFullYear(), cursor.getMonth(), cursor.getDate(), rand));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  return records;
+};
+
+export const MOCK_HOTMART_HISTORY: HotmartDailyRecord[] = generateContinuousHistory();
+
+export const computeDayMetricsForProduct = (
+  record: HotmartDailyRecord,
+  productFilter: 'all' | HotmartProductId
+): {
+  transactions: number;
+  cancellationsCount: number;
+  grossIncome: number;
+  cancellationAmount: number;
+  netIncome: number;
+} => {
+  if (productFilter === 'all') {
+    return {
+      transactions: record.transactions,
+      cancellationsCount: record.cancellations,
+      grossIncome: record.grossIncome,
+      cancellationAmount: record.cancellationAmount,
+      netIncome: record.netIncome
+    };
+  }
+
+  const product = HOTMART_PRODUCTS.find((p) => p.id === productFilter);
+  const price = product ? product.price : 0;
+  const stats = record.byProduct[productFilter];
+  const grossIncome = stats.transactions * price;
+  const cancellationAmount = stats.cancellations * price;
+
+  return {
+    transactions: stats.transactions,
+    cancellationsCount: stats.cancellations,
+    grossIncome,
+    cancellationAmount,
+    netIncome: grossIncome - cancellationAmount
+  };
+};
