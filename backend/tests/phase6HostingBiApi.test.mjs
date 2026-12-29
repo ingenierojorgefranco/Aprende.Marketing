@@ -146,6 +146,7 @@ const createHostingBiMockPool = ({
               session_device_type: s?.device_type ?? null,
               session_is_authenticated_entry: s?.is_authenticated_entry ?? null,
               session_consent_analytics: s?.consent_analytics ?? null,
+              session_consent_marketing: s?.consent_marketing ?? null,
               session_consent_revoked_at: s?.consent_revoked_at ?? null,
               dh_reported_purchase_date: dh?.reported_purchase_date ?? null,
               dh_verification_status: dh?.purchase_verification_status ?? null,
@@ -936,9 +937,15 @@ test('2. /hosting/funnel: diferencia eventos totales vs sesiones únicas, separa
   assert.equal(funnel.summary.conversions.proActivations.directAttributed.total, 1);
   assert.equal(funnel.summary.conversions.proActivations.inferred.total, 1);
 
-  // Tasas calculadas SOLO sobre directAttributed (2/3 = 66.67%, 1/3 = 33.33%, 2/2 = 100%, 1/2 = 50%)
+  // Tasas calculadas SOLO sobre sesiones/operaciones directAttributed consistentes:
+  // - sessionToVerifiedPurchasePct: 2 sesiones únicas (S1, S2) / 3 sesiones = 66.67%
+  // - dreamhostClickSessionToVerifiedPurchasePct: 1 sesión con clic + compra vinculada a clic (S1; Op 502 en S2 es prior_hosting_visit_only) / 2 sesiones con clic = 50%
+  // - sessionToProActivationPct: 1 sesión única (S1) / 3 sesiones = 33.33%
+  // - verifiedPurchaseToProActivationPct: 1 operación con PRO vinculado (Op 501) / 2 operaciones verificadas (Op 501, Op 502) = 50%
+  assert.equal(funnel.conversionRates.comparableVisitCohort, true);
+  assert.equal(funnel.periodVolumeRatios, null);
   assert.equal(funnel.conversionRates.sessionToVerifiedPurchasePct, 66.67);
-  assert.equal(funnel.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, 100);
+  assert.equal(funnel.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, 50);
   assert.equal(funnel.conversionRates.sessionToProActivationPct, 33.33);
   assert.equal(funnel.conversionRates.verifiedPurchaseToProActivationPct, 50);
 
@@ -1040,18 +1047,26 @@ test('4. /hosting/attribution: desglosa por adquisición, llegada, campaña, dis
   assert.equal(ytAcq.sessions, 1);
   assert.equal(ytAcq.conversions.directAttributed.verifiedPurchases, 1);
   assert.equal(ytAcq.conversions.directAttributed.proActivations, 1);
+  assert.equal(ytAcq.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, 100);
+  assert.equal(ytAcq.conversionRates.verifiedPurchaseToProActivationPct, 100);
   // Usuario 104 con consentimiento revocado nunca aparece bajo instagram_ads
   assert.equal(attr.breakdowns.byAcquisitionChannel.some((b) => b.key === 'instagram_ads'), false);
 
-  // Canal de llegada a /hosting
+  // Canal de llegada a /hosting (Op 502 es prior_hosting_visit_only -> 100% sessionToVerifiedPurchasePct, 0% click-linked)
   const fbLanding = attr.breakdowns.byLandingChannel.find((b) => b.key === 'facebook_ads');
   assert.equal(fbLanding.sessions, 1);
   assert.equal(fbLanding.conversions.directAttributed.verifiedPurchases, 1);
+  assert.equal(fbLanding.conversionRates.sessionToVerifiedPurchasePct, 100);
+  assert.equal(fbLanding.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, 0);
+  assert.equal(fbLanding.conversionRates.dreamhostClickToVerifiedPurchasePct, 0);
+  assert.equal(fbLanding.conversionRates.verifiedPurchaseToProActivationPct, 0);
 
   // Campaña (solo con consentimiento de marketing)
   const mayCamp = attr.breakdowns.byCampaign.find((b) => b.campaign === 'pro_may_2026');
   assert.equal(mayCamp.sessions, 1);
   assert.equal(mayCamp.conversions.directAttributed.verifiedPurchases, 1);
+  assert.equal(mayCamp.conversionRates.sessionToVerifiedPurchasePct, 100);
+  assert.equal(mayCamp.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, 0);
 
   // Dispositivo
   const mobile = attr.breakdowns.byDevice.find((b) => b.key === 'mobile');
@@ -1091,9 +1106,15 @@ test('5. Filtros y dateBasis: separa fecha de visita, fecha original de compra (
     pool
   );
   assert.equal(byPurchase.meta.conversionRateBasis, 'period_ratio_non_cohort');
+  assert.equal(byPurchase.conversionRates.comparableVisitCohort, false);
   assert.equal(byPurchase.summary.sessions, 0);
-  // Con 0 sesiones en la ventana, la tasa debe ser null (jamás 0 ni Infinity ni precisión falsa)
+  // Sin cohorte comparable ni sesiones en la ventana, las tasas de sesión son null y periodVolumeRatios va separado
   assert.equal(byPurchase.conversionRates.sessionToVerifiedPurchasePct, null);
+  assert.equal(byPurchase.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, null);
+  assert.equal(byPurchase.conversionRates.sessionToProActivationPct, null);
+  assert.equal(byPurchase.conversionRates.verifiedPurchaseToProActivationPct, 0);
+  assert.equal(byPurchase.periodVolumeRatios.isTrueConversionRate, false);
+  assert.equal(byPurchase.periodVolumeRatios.verifiedPurchasesToPeriodSessionsPct, null);
   assert.equal(byPurchase.summary.conversions.verifiedPurchases.directAttributed.total, 1);
   assert.equal(byPurchase.summary.conversions.verifiedPurchases.unattributedOrUnknown.total, 1);
 
@@ -1104,6 +1125,9 @@ test('5. Filtros y dateBasis: separa fecha de visita, fecha original de compra (
   );
   assert.equal(byVerification.summary.conversions.verifiedPurchases.directAttributed.total, 1); // Solo Op 501 (2026-05-03)
   assert.equal(byVerification.dataQuality.missingVerificationTimestampCount, 1); // Op 502 sin timestamp de verificación
+  assert.equal(byVerification.conversionRates.sessionToVerifiedPurchasePct, null);
+  assert.equal(byVerification.conversionRates.verifiedPurchaseToProActivationPct, 100); // Op 501 tiene PRO vinculado
+  assert.equal(byVerification.periodVolumeRatios.isTrueConversionRate, false);
 
   // 5c. dateBasis=activation en 2026-05-04 -> solo la activación inferida sub 905 (2026-05-04), NO la del 2026-05-03
   const byActivation = await getBiHostingFunnel(
@@ -1112,6 +1136,8 @@ test('5. Filtros y dateBasis: separa fecha de visita, fecha original de compra (
   );
   assert.equal(byActivation.summary.conversions.proActivations.directAttributed.total, 0);
   assert.equal(byActivation.summary.conversions.proActivations.inferred.total, 1);
+  assert.equal(byActivation.conversionRates.verifiedPurchaseToProActivationPct, null);
+  assert.equal(byActivation.periodVolumeRatios.isTrueConversionRate, false);
 
   // 5d. Filtro de ruta /oferta y dispositivo mobile
   const onlyOferta = await getBiHostingFunnel({ pagePath: '/oferta', device: 'mobile' }, pool);
@@ -1164,4 +1190,633 @@ test('6. Validación estricta de parámetros, tasas null con denominador 0 y deg
   } finally {
     await srv.close();
   }
+});
+
+// ============================================================================
+// Helpers para pruebas de fórmulas de conversión exactas
+// ============================================================================
+const makeSession = (overrides = {}) => ({
+  visit_session_id: 'aaaa0000-0000-4000-8000-000000000001',
+  visitor_id: 'vvvv0000-0000-4000-8000-000000000001',
+  user_id: 201,
+  page_path: '/hosting',
+  entry_source: 'external',
+  landing_version: 'v2_pro_offer',
+  channel_code: 'facebook_ads',
+  utm_campaign: 'camp_default',
+  campaign_id: null,
+  device_type: 'desktop',
+  viewport_bucket: 'xl',
+  consent_analytics: 1,
+  consent_marketing: 1,
+  consent_revoked_at: null,
+  is_authenticated_entry: 1,
+  video_started: 0,
+  max_video_progress_pct: 0,
+  effective_video_watch_sec: 0,
+  video_completed: 0,
+  max_section_depth: 5,
+  cta_clicks_count: 0,
+  whatsapp_clicks_count: 0,
+  faq_opens_count: 0,
+  outbound_clicks_count: 0,
+  first_event_at: '2026-05-10 10:00:00',
+  stitched_at: null,
+  ...overrides
+});
+
+const makeDirectPurchaseEvent = ({
+  opId,
+  sessionId,
+  userId = 201,
+  proSubId = null,
+  purchaseDate = '2026-05-11',
+  verifiedAt = '2026-05-12 10:00:00',
+  matchMethod = 'direct_outbound_click_referral_code',
+  confidence = 'high',
+  outboundClickEventUid = null,
+  currency = 'USD',
+  commissionStatus = 'paid',
+  estimatedCommission = 95,
+  actualCommission = 90
+}) => ({
+  event_uid: `be:dreamhost_purchase_confirmed:op:${opId}`,
+  event_name: 'dreamhost_purchase_confirmed',
+  event_source: 'backend',
+  event_status: 'active',
+  occurred_at: `${purchaseDate} 00:00:00`,
+  reported_purchase_date: purchaseDate,
+  purchase_verified_at: verifiedAt,
+  pro_activated_at: null,
+  visit_session_id: sessionId,
+  user_id: userId,
+  dreamhost_operation_id: opId,
+  pro_subscription_id: proSubId,
+  page_path: '/hosting',
+  landing_version: 'v2_pro_offer',
+  metadata_json: JSON.stringify({
+    isPurchaseVerified: true,
+    isAttributedToHostingLanding: true,
+    isVerifiedLandingConversion: true,
+    attributionMatchMethod: matchMethod,
+    attributionConfidence: confidence,
+    outboundClickEventUid,
+    temporalOrderStatus: 'confirmed_before_purchase',
+    currency,
+    commissionStatus,
+    estimatedCommission,
+    actualCommission
+  })
+});
+
+const makeDirectProEvent = ({
+  opId,
+  subId,
+  sessionId,
+  userId = 201,
+  purchaseDate = '2026-05-11',
+  activatedAt = '2026-05-12 11:00:00',
+  matchMethod = 'direct_outbound_click_referral_code',
+  confidence = 'high'
+}) => ({
+  event_uid: `be:hosting_pro_activated:op:${opId}`,
+  event_name: 'hosting_pro_activated',
+  event_source: 'backend',
+  event_status: 'active',
+  occurred_at: activatedAt,
+  reported_purchase_date: purchaseDate,
+  purchase_verified_at: null,
+  pro_activated_at: activatedAt,
+  visit_session_id: sessionId,
+  user_id: userId,
+  dreamhost_operation_id: opId,
+  pro_subscription_id: subId,
+  page_path: '/hosting',
+  landing_version: 'v2_pro_offer',
+  metadata_json: JSON.stringify({
+    isProActivation: true,
+    isCountableActivation: true,
+    isPurchaseVerified: true,
+    isAttributedToHostingLanding: true,
+    isVerifiedLandingConversion: true,
+    linkageType: 'explicit_operation_link',
+    attributionMatchMethod: matchMethod,
+    attributionConfidence: confidence,
+    temporalOrderStatus: 'confirmed_before_purchase'
+  })
+});
+
+// ============================================================================
+// 7. Regresión del error reproducido: 1 sesión con clic DreamHost + 1 compra vinculada al clic + 1 compra solo por visita anterior => 100% (NO 200%)
+// ============================================================================
+test('7. Error reproducido: 1 sesión con clic + 1 compra vinculada a clic + 1 compra solo por visita anterior devuelve 100% (no 200%) en /funnel y /attribution', async () => {
+  const sClick = '77770000-0000-4000-8000-000000000001';
+  const sPriorOnly = '77770000-0000-4000-8000-000000000002';
+
+  const pool = createHostingBiMockPool({
+    sessions: [
+      makeSession({
+        visit_session_id: sClick,
+        visitor_id: 'v-701',
+        user_id: 701,
+        channel_code: 'facebook_ads',
+        utm_campaign: 'pro_repro',
+        outbound_clicks_count: 1
+      }),
+      makeSession({
+        visit_session_id: sPriorOnly,
+        visitor_id: 'v-702',
+        user_id: 702,
+        channel_code: 'facebook_ads',
+        utm_campaign: 'pro_repro',
+        outbound_clicks_count: 0
+      })
+    ],
+    frontendEvents: [
+      {
+        event_uid: 'fe-701-click',
+        event_name: 'hosting_outbound_click',
+        event_source: 'frontend',
+        event_status: 'active',
+        occurred_at: '2026-05-10 10:02:00',
+        visit_session_id: sClick,
+        element_key: 'outbound_hero',
+        numeric_value: 120,
+        metadata_json: JSON.stringify({ placement: 'hero', linkMode: 'personalized' })
+      }
+    ],
+    backendEvents: [
+      makeDirectPurchaseEvent({
+        opId: 7001,
+        sessionId: sClick,
+        userId: 701,
+        proSubId: 9701,
+        matchMethod: 'direct_outbound_click_referral_code',
+        confidence: 'high',
+        outboundClickEventUid: 'fe-701-click'
+      }),
+      makeDirectPurchaseEvent({
+        opId: 7002,
+        sessionId: sPriorOnly,
+        userId: 702,
+        proSubId: null,
+        matchMethod: 'prior_hosting_visit_only',
+        confidence: 'medium'
+      }),
+      makeDirectProEvent({
+        opId: 7001,
+        subId: 9701,
+        sessionId: sClick,
+        userId: 701
+      })
+    ],
+    dreamhostOperations: [
+      { id: 7001, purchase_verification_status: 'verified', commission_status: 'paid', estimated_commission: 95, actual_commission: 90, currency: 'USD' },
+      { id: 7002, purchase_verification_status: 'verified', commission_status: 'approved', estimated_commission: 95, actual_commission: 90, currency: 'USD' }
+    ]
+  });
+
+  const funnel = await getBiHostingFunnel({ from: '2026-05-10', to: '2026-05-15', dateBasis: 'visit' }, pool);
+  assert.equal(funnel.summary.sessions, 2);
+  assert.equal(funnel.summary.actions.dreamhostOutboundClicks.uniqueSessions, 1);
+  // Conserva los totales absolutos de compras (2) y activaciones (1)
+  assert.equal(funnel.summary.conversions.verifiedPurchases.directAttributed.total, 2);
+  assert.equal(funnel.summary.conversions.proActivations.directAttributed.total, 1);
+  // Fórmulas exactas:
+  // - dreamhostClickSessionToVerifiedPurchasePct: 1 sesión con clic y compra vinculada / 1 sesión con clic = 100% (JAMÁS 200%)
+  assert.equal(funnel.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, 100);
+  // - sessionToVerifiedPurchasePct: 2 sesiones únicas con compra verificada / 2 sesiones = 100%
+  assert.equal(funnel.conversionRates.sessionToVerifiedPurchasePct, 100);
+  // - sessionToProActivationPct: 1 sesión única con PRO / 2 sesiones = 50%
+  assert.equal(funnel.conversionRates.sessionToProActivationPct, 50);
+  // - verifiedPurchaseToProActivationPct: 1 operación con PRO / 2 operaciones verificadas = 50%
+  assert.equal(funnel.conversionRates.verifiedPurchaseToProActivationPct, 50);
+
+  const attr = await getBiHostingAttribution({ from: '2026-05-10', to: '2026-05-15', dateBasis: 'visit' }, pool);
+  assert.equal(attr.attributionSummary.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, 100);
+  assert.equal(attr.attributionSummary.conversionRates.dreamhostClickToVerifiedPurchasePct, 100);
+  assert.equal(attr.attributionSummary.conversionRates.sessionToVerifiedPurchasePct, 100);
+  assert.equal(attr.attributionSummary.conversionRates.verifiedPurchaseToProActivationPct, 50);
+
+  const fbSeg = attr.breakdowns.byLandingChannel.find((b) => b.key === 'facebook_ads');
+  assert.equal(fbSeg.conversions.directAttributed.verifiedPurchases, 2);
+  assert.equal(fbSeg.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, 100);
+  assert.equal(fbSeg.conversionRates.dreamhostClickToVerifiedPurchasePct, 100);
+  assert.equal(fbSeg.conversionRates.sessionToVerifiedPurchasePct, 100);
+  assert.equal(fbSeg.conversionRates.sessionToProActivationPct, 50);
+  assert.equal(fbSeg.conversionRates.verifiedPurchaseToProActivationPct, 50);
+});
+
+// ============================================================================
+// 8. Múltiples compras verificadas en una misma sesión => cuenta 1 sesión única y preserva totales absolutos
+// ============================================================================
+test('8. 1 sesión con múltiples compras verificadas cuenta como 1 sesión convertida única y conserva el total absoluto de compras y comisiones', async () => {
+  const s1 = '88880000-0000-4000-8000-000000000001';
+  const s2 = '88880000-0000-4000-8000-000000000002';
+
+  const pool = createHostingBiMockPool({
+    sessions: [
+      makeSession({
+        visit_session_id: s1,
+        visitor_id: 'v-801',
+        user_id: 801,
+        channel_code: 'youtube_ads',
+        utm_campaign: 'camp_multi',
+        outbound_clicks_count: 2
+      }),
+      makeSession({
+        visit_session_id: s2,
+        visitor_id: 'v-802',
+        user_id: 802,
+        channel_code: 'youtube_ads',
+        utm_campaign: 'camp_multi',
+        outbound_clicks_count: 1
+      })
+    ],
+    frontendEvents: [
+      {
+        event_uid: 'fe-801-c1',
+        event_name: 'hosting_outbound_click',
+        event_source: 'frontend',
+        event_status: 'active',
+        occurred_at: '2026-05-10 10:01:00',
+        visit_session_id: s1,
+        element_key: 'outbound_hero',
+        numeric_value: 60,
+        metadata_json: JSON.stringify({ placement: 'hero' })
+      },
+      {
+        event_uid: 'fe-801-c2',
+        event_name: 'hosting_outbound_click',
+        event_source: 'frontend',
+        event_status: 'active',
+        occurred_at: '2026-05-10 10:05:00',
+        visit_session_id: s1,
+        element_key: 'outbound_final_cta',
+        numeric_value: 300,
+        metadata_json: JSON.stringify({ placement: 'final_cta' })
+      },
+      {
+        event_uid: 'fe-802-c1',
+        event_name: 'hosting_outbound_click',
+        event_source: 'frontend',
+        event_status: 'active',
+        occurred_at: '2026-05-10 11:00:00',
+        visit_session_id: s2,
+        element_key: 'outbound_hero',
+        numeric_value: 60,
+        metadata_json: JSON.stringify({ placement: 'hero' })
+      }
+    ],
+    backendEvents: [
+      // S1 genera DOS compras verificadas y DOS activaciones PRO vinculadas
+      makeDirectPurchaseEvent({
+        opId: 8001,
+        sessionId: s1,
+        userId: 801,
+        proSubId: 9801,
+        matchMethod: 'direct_outbound_click_referral_code',
+        actualCommission: 90
+      }),
+      makeDirectPurchaseEvent({
+        opId: 8002,
+        sessionId: s1,
+        userId: 801,
+        proSubId: 9802,
+        matchMethod: 'direct_outbound_click_user',
+        actualCommission: 85
+      }),
+      makeDirectProEvent({ opId: 8001, subId: 9801, sessionId: s1, userId: 801 }),
+      makeDirectProEvent({ opId: 8002, subId: 9802, sessionId: s1, userId: 801 })
+    ],
+    dreamhostOperations: [
+      { id: 8001, purchase_verification_status: 'verified', commission_status: 'paid', estimated_commission: 95, actual_commission: 90, currency: 'USD' },
+      { id: 8002, purchase_verification_status: 'verified', commission_status: 'paid', estimated_commission: 95, actual_commission: 85, currency: 'USD' }
+    ]
+  });
+
+  const funnel = await getBiHostingFunnel({ from: '2026-05-10', to: '2026-05-15', dateBasis: 'visit' }, pool);
+  // Totales absolutos intactos: 2 compras, 2 activaciones PRO, 3 eventos de clic, $175 USD pagados
+  assert.equal(funnel.summary.conversions.verifiedPurchases.directAttributed.total, 2);
+  assert.equal(funnel.summary.conversions.verifiedPurchases.directAttributed.uniqueSessions, 1);
+  assert.equal(funnel.summary.conversions.proActivations.directAttributed.total, 2);
+  assert.equal(funnel.summary.actions.dreamhostOutboundClicks.totalEvents, 3);
+  assert.equal(funnel.commissionsByCurrency[0].paid.amount, 175);
+
+  // Tasas por sesión: 1 sesión convertida (S1) de 2 sesiones totales => 50% (NO 100%!)
+  assert.equal(funnel.conversionRates.sessionToVerifiedPurchasePct, 50);
+  // 1 sesión con clic + compra vinculada (S1) de 2 sesiones con clic (S1, S2) => 50% (NO 100%!)
+  assert.equal(funnel.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, 50);
+  // 1 sesión con PRO (S1) de 2 sesiones => 50% (NO 100%!)
+  assert.equal(funnel.conversionRates.sessionToProActivationPct, 50);
+  // 2 operaciones con PRO / 2 operaciones verificadas => 100%
+  assert.equal(funnel.conversionRates.verifiedPurchaseToProActivationPct, 100);
+
+  // Mismas tasas exactas en /attribution por canal y campaña
+  const attr = await getBiHostingAttribution({ from: '2026-05-10', to: '2026-05-15', dateBasis: 'visit' }, pool);
+  const gAds = attr.breakdowns.byLandingChannel.find((b) => b.key === 'youtube_ads');
+  assert.equal(gAds.conversions.directAttributed.verifiedPurchases, 2);
+  assert.equal(gAds.conversions.directAttributed.proActivations, 2);
+  assert.equal(gAds.conversionRates.sessionToVerifiedPurchasePct, 50);
+  assert.equal(gAds.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, 50);
+  assert.equal(gAds.conversionRates.sessionToProActivationPct, 50);
+  assert.equal(gAds.conversionRates.verifiedPurchaseToProActivationPct, 100);
+});
+
+// ============================================================================
+// 9. 0 sesiones con clic hacia DreamHost => tasa clic->compra es null
+// ============================================================================
+test('9. Con 0 sesiones con clic hacia DreamHost, la tasa de clic a compra devuelve null en /funnel y /attribution', async () => {
+  const s1 = '99990000-0000-4000-8000-000000000001';
+
+  const pool = createHostingBiMockPool({
+    sessions: [
+      makeSession({
+        visit_session_id: s1,
+        visitor_id: 'v-901',
+        user_id: 901,
+        channel_code: 'direct',
+        utm_campaign: null,
+        outbound_clicks_count: 0
+      })
+    ],
+    frontendEvents: [],
+    backendEvents: [
+      makeDirectPurchaseEvent({
+        opId: 9001,
+        sessionId: s1,
+        userId: 901,
+        matchMethod: 'prior_hosting_visit_only',
+        confidence: 'medium'
+      })
+    ]
+  });
+
+  const funnel = await getBiHostingFunnel({ from: '2026-05-10', to: '2026-05-15', dateBasis: 'visit' }, pool);
+  assert.equal(funnel.summary.actions.dreamhostOutboundClicks.uniqueSessions, 0);
+  assert.equal(funnel.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, null);
+  assert.equal(funnel.conversionRates.sessionToVerifiedPurchasePct, 100);
+  assert.equal(funnel.conversionRates.sessionToProActivationPct, 0);
+  assert.equal(funnel.conversionRates.verifiedPurchaseToProActivationPct, 0);
+
+  const attr = await getBiHostingAttribution({ from: '2026-05-10', to: '2026-05-15', dateBasis: 'visit' }, pool);
+  assert.equal(attr.attributionSummary.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, null);
+  const directSeg = attr.breakdowns.byLandingChannel.find((b) => b.key === 'direct');
+  assert.equal(directSeg.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, null);
+  assert.equal(directSeg.conversionRates.dreamhostClickToVerifiedPurchasePct, null);
+  assert.equal(directSeg.conversionRates.sessionToVerifiedPurchasePct, 100);
+});
+
+// ============================================================================
+// 10. Conversión segmentada por canal y campaña en /hosting/attribution
+// ============================================================================
+test('10. /hosting/attribution: calcula con exactitud las 4 tasas segmentadas por canal y por campaña', async () => {
+  const sFbA1 = 'aaaa1000-0000-4000-8000-000000000001'; // FB camp_a: clic + 2 compras click-linked (1 con PRO)
+  const sFbA2 = 'aaaa1000-0000-4000-8000-000000000002'; // FB camp_a: sin clic + 1 compra prior_visit (sin PRO)
+  const sFbB1 = 'aaaa1000-0000-4000-8000-000000000003'; // FB camp_b: clic + sin compra
+  const sYt1 = 'aaaa1000-0000-4000-8000-000000000004';  // YT camp_yt: sin clic + sin compra
+
+  const pool = createHostingBiMockPool({
+    sessions: [
+      makeSession({
+        visit_session_id: sFbA1,
+        visitor_id: 'v-1001',
+        user_id: 1001,
+        channel_code: 'facebook_ads',
+        utm_campaign: 'camp_a',
+        outbound_clicks_count: 2
+      }),
+      makeSession({
+        visit_session_id: sFbA2,
+        visitor_id: 'v-1002',
+        user_id: 1002,
+        channel_code: 'facebook_ads',
+        utm_campaign: 'camp_a',
+        outbound_clicks_count: 0
+      }),
+      makeSession({
+        visit_session_id: sFbB1,
+        visitor_id: 'v-1003',
+        user_id: 1003,
+        channel_code: 'facebook_ads',
+        utm_campaign: 'camp_b',
+        outbound_clicks_count: 1
+      }),
+      makeSession({
+        visit_session_id: sYt1,
+        visitor_id: 'v-1004',
+        user_id: 1004,
+        channel_code: 'youtube_ads',
+        utm_campaign: 'camp_yt',
+        outbound_clicks_count: 0
+      })
+    ],
+    backendEvents: [
+      makeDirectPurchaseEvent({
+        opId: 10001,
+        sessionId: sFbA1,
+        userId: 1001,
+        proSubId: 91001,
+        matchMethod: 'direct_outbound_click_referral_code',
+        confidence: 'high'
+      }),
+      makeDirectPurchaseEvent({
+        opId: 10002,
+        sessionId: sFbA1,
+        userId: 1001,
+        proSubId: null,
+        matchMethod: 'direct_outbound_click_user',
+        confidence: 'high'
+      }),
+      makeDirectPurchaseEvent({
+        opId: 10003,
+        sessionId: sFbA2,
+        userId: 1002,
+        proSubId: null,
+        matchMethod: 'prior_hosting_visit_only',
+        confidence: 'medium'
+      }),
+      makeDirectProEvent({
+        opId: 10001,
+        subId: 91001,
+        sessionId: sFbA1,
+        userId: 1001
+      })
+    ]
+  });
+
+  const attr = await getBiHostingAttribution({ from: '2026-05-10', to: '2026-05-15', dateBasis: 'visit' }, pool);
+
+  // Canal facebook_ads: 3 sesiones, 2 con clic (sFbA1, sFbB1), 2 sesiones convertidas (sFbA1, sFbA2),
+  // 1 sesión con clic + compra vinculada (sFbA1), 3 compras totales, 1 PRO (en sFbA1 / op 10001)
+  const fb = attr.breakdowns.byLandingChannel.find((b) => b.key === 'facebook_ads');
+  assert.equal(fb.sessions, 3);
+  assert.equal(fb.dreamhostOutboundClickSessions, 2);
+  assert.equal(fb.conversions.directAttributed.verifiedPurchases, 3);
+  assert.equal(fb.conversions.directAttributed.proActivations, 1);
+  assert.equal(fb.conversionRates.sessionToVerifiedPurchasePct, 66.67); // 2 / 3
+  assert.equal(fb.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, 50); // 1 / 2
+  assert.equal(fb.conversionRates.sessionToProActivationPct, 33.33); // 1 / 3
+  assert.equal(fb.conversionRates.verifiedPurchaseToProActivationPct, 33.33); // 1 / 3
+
+  // Canal youtube_ads: 1 sesión, 0 clics, 0 compras
+  const yt = attr.breakdowns.byLandingChannel.find((b) => b.key === 'youtube_ads');
+  assert.equal(yt.conversionRates.sessionToVerifiedPurchasePct, 0);
+  assert.equal(yt.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, null);
+  assert.equal(yt.conversionRates.verifiedPurchaseToProActivationPct, null);
+
+  // Campaña camp_a: 2 sesiones, 1 con clic (sFbA1), 2 sesiones con compra (sFbA1, sFbA2), 3 compras totales
+  const campA = attr.breakdowns.byCampaign.find((b) => b.campaign === 'camp_a');
+  assert.equal(campA.conversions.directAttributed.verifiedPurchases, 3);
+  assert.equal(campA.conversionRates.sessionToVerifiedPurchasePct, 100); // 2 / 2
+  assert.equal(campA.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, 100); // 1 / 1 (NO 300%!)
+  assert.equal(campA.conversionRates.sessionToProActivationPct, 50); // 1 / 2
+  assert.equal(campA.conversionRates.verifiedPurchaseToProActivationPct, 33.33); // 1 / 3
+
+  // Campaña camp_b: 1 sesión con clic, 0 compras
+  const campB = attr.breakdowns.byCampaign.find((b) => b.campaign === 'camp_b');
+  assert.equal(campB.conversionRates.sessionToVerifiedPurchasePct, 0);
+  assert.equal(campB.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, 0);
+  assert.equal(campB.conversionRates.verifiedPurchaseToProActivationPct, null);
+});
+
+// ============================================================================
+// 11. Compras y activaciones pertenecientes a períodos diferentes (dateBasis !== 'visit')
+// ============================================================================
+test('11. Compras y activaciones de períodos distintos: diferencia periodVolumeRatios de conversionRates y exige misma población en verifiedPurchaseToProActivationPct', async () => {
+  const sApril = 'bbbb1000-0000-4000-8000-000000000001'; // Visita 2026-04-20 -> Op 11001 comprada 2026-04-21, activada PRO 2026-05-03
+  const sApril2 = 'bbbb1000-0000-4000-8000-000000000002'; // Visita 2026-04-28 -> Op 11002 comprada 2026-05-02, verificada 2026-05-03, SIN activación PRO
+  const sMayVisit = 'bbbb1000-0000-4000-8000-000000000003'; // Visita 2026-05-02 con clic DreamHost, SIN compra
+
+  const pool = createHostingBiMockPool({
+    sessions: [
+      makeSession({
+        visit_session_id: sApril,
+        visitor_id: 'v-1101',
+        user_id: 1101,
+        channel_code: 'facebook_ads',
+        utm_campaign: 'camp_cross',
+        outbound_clicks_count: 1,
+        first_event_at: '2026-04-20 10:00:00'
+      }),
+      makeSession({
+        visit_session_id: sApril2,
+        visitor_id: 'v-1102',
+        user_id: 1102,
+        channel_code: 'facebook_ads',
+        utm_campaign: 'camp_cross',
+        outbound_clicks_count: 1,
+        first_event_at: '2026-04-28 10:00:00'
+      }),
+      makeSession({
+        visit_session_id: sMayVisit,
+        visitor_id: 'v-1103',
+        user_id: 1103,
+        channel_code: 'facebook_ads',
+        utm_campaign: 'camp_cross',
+        outbound_clicks_count: 1,
+        first_event_at: '2026-05-02 10:00:00'
+      })
+    ],
+    frontendEvents: [
+      {
+        event_uid: 'fe-1103-click',
+        event_name: 'hosting_outbound_click',
+        event_source: 'frontend',
+        event_status: 'active',
+        occurred_at: '2026-05-02 10:02:00',
+        visit_session_id: sMayVisit,
+        element_key: 'outbound_hero',
+        numeric_value: 120,
+        metadata_json: JSON.stringify({ placement: 'hero' })
+      }
+    ],
+    backendEvents: [
+      // Op 11001: comprada en abril, verificada en abril, PRO activado en MAYO (período distinto!)
+      makeDirectPurchaseEvent({
+        opId: 11001,
+        sessionId: sApril,
+        userId: 1101,
+        proSubId: 91101,
+        purchaseDate: '2026-04-21',
+        verifiedAt: '2026-04-22 10:00:00'
+      }),
+      makeDirectProEvent({
+        opId: 11001,
+        subId: 91101,
+        sessionId: sApril,
+        userId: 1101,
+        purchaseDate: '2026-04-21',
+        activatedAt: '2026-05-03 12:00:00'
+      }),
+      // Op 11002: visita en abril, comprada en MAYO, verificada en MAYO, SIN PRO vinculado
+      makeDirectPurchaseEvent({
+        opId: 11002,
+        sessionId: sApril2,
+        userId: 1102,
+        proSubId: null,
+        purchaseDate: '2026-05-02',
+        verifiedAt: '2026-05-03 09:00:00'
+      })
+    ]
+  });
+
+  // 11a. dateBasis=purchase en 2026-05-01..2026-05-05:
+  // - 1 sesión de visita en mayo (sMayVisit)
+  // - 1 compra verificada en mayo (Op 11002, de visita de abril, SIN PRO)
+  // - 0 activaciones PRO con fecha de compra en mayo
+  const byPurchase = await getBiHostingFunnel(
+    { from: '2026-05-01', to: '2026-05-05', dateBasis: 'purchase' },
+    pool
+  );
+  assert.equal(byPurchase.summary.sessions, 1);
+  assert.equal(byPurchase.summary.conversions.verifiedPurchases.directAttributed.total, 1);
+  assert.equal(byPurchase.conversionRates.comparableVisitCohort, false);
+  // Jamás presentar sesiones de mayo + compra de visita de abril como tasa de conversión
+  assert.equal(byPurchase.conversionRates.sessionToVerifiedPurchasePct, null);
+  assert.equal(byPurchase.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, null);
+  assert.equal(byPurchase.conversionRates.sessionToProActivationPct, null);
+  // Misma población de compras verificadas (Op 11002): 0 de 1 tiene PRO vinculado => 0%
+  assert.equal(byPurchase.conversionRates.verifiedPurchaseToProActivationPct, 0);
+  // Ratios de volumen del período explícitamente separados
+  assert.equal(byPurchase.periodVolumeRatios.isTrueConversionRate, false);
+  assert.equal(byPurchase.periodVolumeRatios.verifiedPurchasesToPeriodSessionsPct, 100);
+  assert.equal(byPurchase.periodVolumeRatios.verifiedPurchasesToPeriodDreamhostClickSessionsPct, 100);
+  assert.equal(byPurchase.periodVolumeRatios.proActivationsToPeriodVerifiedPurchasesPct, 0);
+
+  // 11b. dateBasis=activation en 2026-05-01..2026-05-05:
+  // - 1 sesión en mayo (sMayVisit), 0 compras en el corte, 1 activación PRO en mayo (de Op 11001 de abril!)
+  const byActivation = await getBiHostingFunnel(
+    { from: '2026-05-01', to: '2026-05-05', dateBasis: 'activation' },
+    pool
+  );
+  assert.equal(byActivation.summary.sessions, 1);
+  assert.equal(byActivation.summary.conversions.verifiedPurchases.directAttributed.total, 0);
+  assert.equal(byActivation.summary.conversions.proActivations.directAttributed.total, 1);
+  assert.equal(byActivation.conversionRates.sessionToVerifiedPurchasePct, null);
+  assert.equal(byActivation.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, null);
+  assert.equal(byActivation.conversionRates.sessionToProActivationPct, null);
+  assert.equal(byActivation.conversionRates.verifiedPurchaseToProActivationPct, null);
+  assert.equal(byActivation.periodVolumeRatios.isTrueConversionRate, false);
+  assert.equal(byActivation.periodVolumeRatios.proActivationsToPeriodSessionsPct, 100);
+  assert.equal(byActivation.periodVolumeRatios.proActivationsToPeriodVerifiedPurchasesPct, null);
+
+  // 11c. Verificar la misma diferenciación en /hosting/attribution (resumen y segmentos)
+  const attrByPurchase = await getBiHostingAttribution(
+    { from: '2026-05-01', to: '2026-05-05', dateBasis: 'purchase' },
+    pool
+  );
+  assert.equal(attrByPurchase.attributionSummary.conversionRates.comparableVisitCohort, false);
+  assert.equal(attrByPurchase.attributionSummary.conversionRates.sessionToVerifiedPurchasePct, null);
+  assert.equal(attrByPurchase.attributionSummary.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, null);
+  assert.equal(attrByPurchase.attributionSummary.conversionRates.verifiedPurchaseToProActivationPct, 0);
+  assert.equal(attrByPurchase.attributionSummary.periodVolumeRatios.isTrueConversionRate, false);
+  assert.equal(attrByPurchase.attributionSummary.periodVolumeRatios.verifiedPurchasesToPeriodSessionsPct, 100);
+
+  const fbSeg = attrByPurchase.breakdowns.byLandingChannel.find((b) => b.key === 'facebook_ads');
+  assert.equal(fbSeg.conversionRates.sessionToVerifiedPurchasePct, null);
+  assert.equal(fbSeg.conversionRates.dreamhostClickSessionToVerifiedPurchasePct, null);
+  assert.equal(fbSeg.conversionRates.verifiedPurchaseToProActivationPct, 0);
+  assert.equal(fbSeg.periodVolumeRatios.isTrueConversionRate, false);
+  assert.equal(fbSeg.periodVolumeRatios.verifiedPurchasesToPeriodSessionsPct, 100);
 });

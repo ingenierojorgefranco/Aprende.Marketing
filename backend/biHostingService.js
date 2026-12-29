@@ -693,6 +693,72 @@ const deduplicateBackendCommercialEvents = (rawEvents) => {
   };
 };
 
+const getPurchaseOperationKey = (entry) => {
+  if (!entry || !entry.row) return null;
+  if (entry.row.dreamhost_operation_id !== null && entry.row.dreamhost_operation_id !== undefined) {
+    return `op:${entry.row.dreamhost_operation_id}`;
+  }
+  return entry.row.event_uid ? `uid:${entry.row.event_uid}` : null;
+};
+
+const isClickLinkedDirectPurchase = (entry) => {
+  if (!entry || entry.classification?.tier !== 'direct_attributed') return false;
+  const meta = entry.meta || {};
+  const matchMethod = String(meta.attributionMatchMethod || '').toLowerCase();
+  if (
+    matchMethod === ATTRIBUTION_MATCH_METHODS.DIRECT_OUTBOUND_CLICK_REFERRAL_CODE ||
+    matchMethod === ATTRIBUTION_MATCH_METHODS.DIRECT_OUTBOUND_CLICK_USER
+  ) {
+    return true;
+  }
+  if (meta.outboundClickEventUid) {
+    return true;
+  }
+  if (matchMethod === ATTRIBUTION_MATCH_METHODS.PRIOR_HOSTING_VISIT_ONLY) {
+    return false;
+  }
+  return entry.classification.subType === 'high_confidence_outbound_click';
+};
+
+const buildActiveProActivationLookup = (proActivationEntries = []) => {
+  const byOperationId = new Set();
+  const bySubscriptionId = new Set();
+
+  for (const entry of proActivationEntries) {
+    if (!entry || !entry.row) continue;
+    const isLinkedDirect =
+      entry.classification?.tier === 'direct_attributed' ||
+      entry.meta?.linkageType === PRO_LINKAGE_TYPES.EXPLICIT_OPERATION_LINK;
+    if (!isLinkedDirect) continue;
+
+    if (entry.row.dreamhost_operation_id !== null && entry.row.dreamhost_operation_id !== undefined) {
+      byOperationId.add(String(entry.row.dreamhost_operation_id));
+    }
+    if (
+      entry.row.pro_subscription_id !== null &&
+      entry.row.pro_subscription_id !== undefined &&
+      (entry.row.dreamhost_operation_id === null || entry.row.dreamhost_operation_id === undefined)
+    ) {
+      bySubscriptionId.add(String(entry.row.pro_subscription_id));
+    }
+  }
+
+  return { byOperationId, bySubscriptionId };
+};
+
+const hasLinkedProActivationForPurchase = (purchaseEntry, activeProLookup) => {
+  if (!purchaseEntry || !purchaseEntry.row || !activeProLookup) return false;
+  const opId = purchaseEntry.row.dreamhost_operation_id;
+  if (opId !== null && opId !== undefined && activeProLookup.byOperationId.has(String(opId))) {
+    return true;
+  }
+  const subId = purchaseEntry.row.pro_subscription_id;
+  if (subId !== null && subId !== undefined && activeProLookup.bySubscriptionId.has(String(subId))) {
+    return true;
+  }
+  return false;
+};
+
 /**
  * Carga de datos compartida (solo lectura, parametrizada, cero PII).
  */
@@ -774,6 +840,7 @@ const loadHostingBiDataset = async (filters, dbPool = pool, { includeFrontendEve
         frontendEvents: [],
         backendPurchases: [],
         backendProActivations: [],
+        allActiveProActivations: [],
         excludedRevokedSessionsCount: 0,
         missingVerificationTimestampCount: 0,
         truncated: false
@@ -816,6 +883,7 @@ const loadHostingBiDataset = async (filters, dbPool = pool, { includeFrontendEve
 
   let backendPurchases = [];
   let backendProActivations = [];
+  let allActiveProActivations = [];
   let backendTruncated = false;
   let missingVerificationTimestampCount = 0;
 
@@ -847,6 +915,7 @@ const loadHostingBiDataset = async (filters, dbPool = pool, { includeFrontendEve
         s.device_type AS session_device_type,
         s.is_authenticated_entry AS session_is_authenticated_entry,
         s.consent_analytics AS session_consent_analytics,
+        s.consent_marketing AS session_consent_marketing,
         s.consent_revoked_at AS session_consent_revoked_at,
         dh.reported_purchase_date AS dh_reported_purchase_date,
         dh.purchase_verification_status AS dh_verification_status,
@@ -942,6 +1011,7 @@ const loadHostingBiDataset = async (filters, dbPool = pool, { includeFrontendEve
       return isDateInRange(commDate, filters.from, filters.to);
     };
 
+    allActiveProActivations = deduped.proActivations;
     backendPurchases = deduped.purchases.filter(filterCommercialEntry);
     backendProActivations = deduped.proActivations.filter(filterCommercialEntry);
   }
@@ -952,6 +1022,7 @@ const loadHostingBiDataset = async (filters, dbPool = pool, { includeFrontendEve
     frontendEvents,
     backendPurchases,
     backendProActivations,
+    allActiveProActivations,
     excludedRevokedSessionsCount,
     missingVerificationTimestampCount,
     truncated: sessionsTruncated || frontendTruncated || backendTruncated
@@ -1211,6 +1282,10 @@ export const getBiHostingFunnel = async (query = {}, dbPool = pool) => {
       actionSets.videoCompletes.add(sid);
       if (day) day.videoCompleteSessionSet.add(sid);
     }
+    if (Number(s.outbound_clicks_count || 0) > 0 && !actionSets.dreamhostOutboundClicks.has(sid)) {
+      actionSets.dreamhostOutboundClicks.add(sid);
+      if (day) day.dreamhostClickSessionSet.add(sid);
+    }
   }
 
   const verifiedPurchasesSummary = summarizeConversionTiers(data.backendPurchases);
@@ -1222,6 +1297,9 @@ export const getBiHostingFunnel = async (query = {}, dbPool = pool) => {
   const nonDirectPurchases = data.backendPurchases.filter(
     (p) => p.classification.tier !== 'direct_attributed'
   );
+  const directProActivations = data.backendProActivations.filter(
+    (a) => a.classification.tier === 'direct_attributed'
+  );
 
   for (const p of directPurchases) {
     const dKey = extractConversionCommercialDate(p.row, p.meta, filters.dateBasis);
@@ -1229,18 +1307,55 @@ export const getBiHostingFunnel = async (query = {}, dbPool = pool) => {
     if (day) day.verifiedPurchasesAttributed += 1;
   }
 
-  for (const a of data.backendProActivations) {
-    if (a.classification.tier !== 'direct_attributed') continue;
+  for (const a of directProActivations) {
     const dKey = extractConversionCommercialDate(a.row, a.meta, filters.dateBasis);
     const day = ensureDaily(dKey);
     if (day) day.proActivationsAttributed += 1;
   }
 
-  const conversionRateBasis = filters.dateBasis === 'visit' ? 'visit_cohort' : 'period_ratio_non_cohort';
+  const isVisitCohort = filters.dateBasis === 'visit';
+  const hasVerifiedPurchaseCohort =
+    filters.dateBasis === 'visit' ||
+    filters.dateBasis === 'purchase' ||
+    filters.dateBasis === 'verification';
+  const conversionRateBasis = isVisitCohort ? 'visit_cohort' : 'period_ratio_non_cohort';
   const videoStartSessions = actionSets.videoStarts.size;
   const outboundClickSessions = actionSets.dreamhostOutboundClicks.size;
   const directPurchaseTotal = verifiedPurchasesSummary.directAttributed.total;
   const directProTotal = proActivationsSummary.directAttributed.total;
+
+  // Conjuntos exactos de sesiones y operaciones para tasas de conversión consistentes (sin clamping artificial)
+  const cohortSessionIdSet = new Set(data.sessions.map((s) => s.visit_session_id));
+  const directPurchaseSessionIdSet = new Set();
+  const clickLinkedPurchaseSessionIdSet = new Set();
+  const directProSessionIdSet = new Set();
+  const directPurchaseOpKeys = new Set();
+  const directPurchaseWithProOpKeys = new Set();
+  const activeProLookup = buildActiveProActivationLookup(data.allActiveProActivations);
+
+  for (const p of directPurchases) {
+    const sid = p.row.visit_session_id;
+    if (sid && cohortSessionIdSet.has(sid)) {
+      directPurchaseSessionIdSet.add(sid);
+      if (isClickLinkedDirectPurchase(p) && actionSets.dreamhostOutboundClicks.has(sid)) {
+        clickLinkedPurchaseSessionIdSet.add(sid);
+      }
+    }
+    const opKey = getPurchaseOperationKey(p);
+    if (opKey) {
+      directPurchaseOpKeys.add(opKey);
+      if (hasLinkedProActivationForPurchase(p, activeProLookup)) {
+        directPurchaseWithProOpKeys.add(opKey);
+      }
+    }
+  }
+
+  for (const a of directProActivations) {
+    const sid = a.row.visit_session_id;
+    if (sid && cohortSessionIdSet.has(sid)) {
+      directProSessionIdSet.add(sid);
+    }
+  }
 
   const dailySeries = Array.from(dailyMap.values())
     .sort((a, b) => a.date.localeCompare(b.date))
@@ -1300,7 +1415,8 @@ export const getBiHostingFunnel = async (query = {}, dbPool = pool) => {
       }
     },
     conversionRates: {
-      basis: conversionRateBasis,
+      basis: isVisitCohort ? 'visit_cohort' : 'non_cohort_partial',
+      comparableVisitCohort: isVisitCohort,
       sessionToVideoStartPct: safeRatePct(videoStartSessions, totalSessions),
       videoStartTo25Pct: safeRatePct(actionSets.videoProgress25.size, videoStartSessions),
       videoStartTo50Pct: safeRatePct(actionSets.videoProgress50.size, videoStartSessions),
@@ -1308,11 +1424,34 @@ export const getBiHostingFunnel = async (query = {}, dbPool = pool) => {
       videoStartToCompletePct: safeRatePct(actionSets.videoCompletes.size, videoStartSessions),
       sessionToDreamhostClickPct: safeRatePct(outboundClickSessions, totalSessions),
       sessionToWhatsappClickPct: safeRatePct(actionSets.whatsappClicks.size, totalSessions),
-      sessionToVerifiedPurchasePct: safeRatePct(directPurchaseTotal, totalSessions),
-      dreamhostClickSessionToVerifiedPurchasePct: safeRatePct(directPurchaseTotal, outboundClickSessions),
-      sessionToProActivationPct: safeRatePct(directProTotal, totalSessions),
-      verifiedPurchaseToProActivationPct: safeRatePct(directProTotal, directPurchaseTotal)
+      sessionToVerifiedPurchasePct: isVisitCohort
+        ? safeRatePct(directPurchaseSessionIdSet.size, totalSessions)
+        : null,
+      dreamhostClickSessionToVerifiedPurchasePct: isVisitCohort
+        ? safeRatePct(clickLinkedPurchaseSessionIdSet.size, outboundClickSessions)
+        : null,
+      sessionToProActivationPct: isVisitCohort
+        ? safeRatePct(directProSessionIdSet.size, totalSessions)
+        : null,
+      verifiedPurchaseToProActivationPct: hasVerifiedPurchaseCohort
+        ? safeRatePct(directPurchaseWithProOpKeys.size, directPurchaseOpKeys.size)
+        : null
     },
+    periodVolumeRatios: isVisitCohort
+      ? null
+      : {
+          basis: 'period_volume_ratio_non_cohort',
+          isTrueConversionRate: false,
+          note:
+            'Con dateBasis distinto de visit, las sesiones y conversiones del período provienen de poblaciones distintas. Estas métricas son ratios de volumen del período y no tasas de conversión de cohorte.',
+          verifiedPurchasesToPeriodSessionsPct: safeRatePct(directPurchaseTotal, totalSessions),
+          verifiedPurchasesToPeriodDreamhostClickSessionsPct: safeRatePct(
+            directPurchaseTotal,
+            outboundClickSessions
+          ),
+          proActivationsToPeriodSessionsPct: safeRatePct(directProTotal, totalSessions),
+          proActivationsToPeriodVerifiedPurchasesPct: safeRatePct(directProTotal, directPurchaseTotal)
+        },
     commissionsByCurrency: aggregateCommissionsByCurrency(directPurchases),
     nonDirectAttributedCommissionsByCurrency: aggregateCommissionsByCurrency(nonDirectPurchases),
     dailySeries,
@@ -1805,12 +1944,19 @@ const createSegmentAccumulator = (key, label, extra = {}) => ({
   label,
   extra,
   sessions: 0,
+  sessionIdSet: new Set(),
   visitorSet: new Set(),
   videoStartSessions: 0,
   videoCompleteSessions: 0,
   whatsappClickSessions: 0,
   dreamhostOutboundClickSessions: 0,
+  outboundClickSessionIdSet: new Set(),
   dreamhostOutboundClickEvents: 0,
+  directPurchaseSessionIdSet: new Set(),
+  clickLinkedPurchaseSessionIdSet: new Set(),
+  directProSessionIdSet: new Set(),
+  directPurchaseOpKeySet: new Set(),
+  directPurchaseWithProOpKeySet: new Set(),
   conversions: {
     directAttributed: { verifiedPurchases: 0, proActivations: 0 },
     inferred: { verifiedPurchases: 0, proActivations: 0 },
@@ -1825,21 +1971,24 @@ const addSessionToSegment = (map, key, label, session, extra = {}) => {
   }
   const seg = map.get(key);
   seg.sessions += 1;
+  if (session.visit_session_id) seg.sessionIdSet.add(session.visit_session_id);
   if (session.visitor_id) seg.visitorSet.add(session.visitor_id);
   if (Number(session.video_started) === 1) seg.videoStartSessions += 1;
   if (Number(session.video_completed) === 1) seg.videoCompleteSessions += 1;
   if (Number(session.whatsapp_clicks_count || 0) > 0) seg.whatsappClickSessions += 1;
   if (Number(session.outbound_clicks_count || 0) > 0) {
     seg.dreamhostOutboundClickSessions += 1;
+    if (session.visit_session_id) seg.outboundClickSessionIdSet.add(session.visit_session_id);
     seg.dreamhostOutboundClickEvents += Number(session.outbound_clicks_count || 0);
   }
 };
 
-const addConversionToSegment = (map, key, label, tier, kind, extra = {}) => {
+const addConversionToSegment = (map, key, label, entry, kind, activeProLookup, extra = {}) => {
   if (!map.has(key)) {
     map.set(key, createSegmentAccumulator(key, label, extra));
   }
   const seg = map.get(key);
+  const tier = entry.classification.tier;
   const bucketKey =
     tier === 'direct_attributed'
       ? 'directAttributed'
@@ -1851,16 +2000,43 @@ const addConversionToSegment = (map, key, label, tier, kind, extra = {}) => {
 
   if (kind === 'purchase') {
     seg.conversions[bucketKey].verifiedPurchases += 1;
+    if (tier === 'direct_attributed') {
+      const sid = entry.row.visit_session_id;
+      if (sid && seg.sessionIdSet.has(sid)) {
+        seg.directPurchaseSessionIdSet.add(sid);
+        if (isClickLinkedDirectPurchase(entry) && seg.outboundClickSessionIdSet.has(sid)) {
+          seg.clickLinkedPurchaseSessionIdSet.add(sid);
+        }
+      }
+      const opKey = getPurchaseOperationKey(entry);
+      if (opKey) {
+        seg.directPurchaseOpKeySet.add(opKey);
+        if (hasLinkedProActivationForPurchase(entry, activeProLookup)) {
+          seg.directPurchaseWithProOpKeySet.add(opKey);
+        }
+      }
+    }
   } else {
     seg.conversions[bucketKey].proActivations += 1;
+    if (tier === 'direct_attributed') {
+      const sid = entry.row.visit_session_id;
+      if (sid && seg.sessionIdSet.has(sid)) {
+        seg.directProSessionIdSet.add(sid);
+      }
+    }
   }
 };
 
-const finalizeSegmentList = (map) =>
+const finalizeSegmentList = (map, { isVisitCohort, hasVerifiedPurchaseCohort }) =>
   Array.from(map.values())
     .map((seg) => {
       const directPurchases = seg.conversions.directAttributed.verifiedPurchases;
       const directPro = seg.conversions.directAttributed.proActivations;
+      const clickSessions = seg.dreamhostOutboundClickSessions;
+      const clickToPurchasePct = isVisitCohort
+        ? safeRatePct(seg.clickLinkedPurchaseSessionIdSet.size, clickSessions)
+        : null;
+
       return {
         key: seg.key,
         label: seg.label,
@@ -1870,19 +2046,39 @@ const finalizeSegmentList = (map) =>
         videoStartSessions: seg.videoStartSessions,
         videoCompleteSessions: seg.videoCompleteSessions,
         whatsappClickSessions: seg.whatsappClickSessions,
-        dreamhostOutboundClickSessions: seg.dreamhostOutboundClickSessions,
+        dreamhostOutboundClickSessions: clickSessions,
         dreamhostOutboundClickEvents: seg.dreamhostOutboundClickEvents,
         conversions: seg.conversions,
         conversionRates: {
+          basis: isVisitCohort ? 'visit_cohort' : 'non_cohort_partial',
+          comparableVisitCohort: isVisitCohort,
           sessionToVideoStartPct: safeRatePct(seg.videoStartSessions, seg.sessions),
-          sessionToDreamhostClickPct: safeRatePct(seg.dreamhostOutboundClickSessions, seg.sessions),
-          sessionToVerifiedPurchasePct: safeRatePct(directPurchases, seg.sessions),
-          dreamhostClickToVerifiedPurchasePct: safeRatePct(
-            directPurchases,
-            seg.dreamhostOutboundClickSessions
-          ),
-          sessionToProActivationPct: safeRatePct(directPro, seg.sessions)
-        }
+          sessionToDreamhostClickPct: safeRatePct(clickSessions, seg.sessions),
+          sessionToVerifiedPurchasePct: isVisitCohort
+            ? safeRatePct(seg.directPurchaseSessionIdSet.size, seg.sessions)
+            : null,
+          dreamhostClickSessionToVerifiedPurchasePct: clickToPurchasePct,
+          dreamhostClickToVerifiedPurchasePct: clickToPurchasePct,
+          sessionToProActivationPct: isVisitCohort
+            ? safeRatePct(seg.directProSessionIdSet.size, seg.sessions)
+            : null,
+          verifiedPurchaseToProActivationPct: hasVerifiedPurchaseCohort
+            ? safeRatePct(seg.directPurchaseWithProOpKeySet.size, seg.directPurchaseOpKeySet.size)
+            : null
+        },
+        periodVolumeRatios: isVisitCohort
+          ? null
+          : {
+              basis: 'period_volume_ratio_non_cohort',
+              isTrueConversionRate: false,
+              verifiedPurchasesToPeriodSessionsPct: safeRatePct(directPurchases, seg.sessions),
+              verifiedPurchasesToPeriodDreamhostClickSessionsPct: safeRatePct(
+                directPurchases,
+                clickSessions
+              ),
+              proActivationsToPeriodSessionsPct: safeRatePct(directPro, seg.sessions),
+              proActivationsToPeriodVerifiedPurchasesPct: safeRatePct(directPro, directPurchases)
+            }
       };
     })
     .sort(
@@ -1919,7 +2115,7 @@ const resolveSafeCampaignKey = (row, meta = {}) => {
   if (meta.consentMarketingRevoked || meta.consentAnalyticsRevoked) {
     return { key: 'unattributed_or_no_campaign', label: 'Sin campaña / sin consentimiento marketing', campaign: null, campaignId: null };
   }
-  if (row.consent_marketing === 0) {
+  if (row.consent_marketing === 0 || row.session_consent_marketing === 0) {
     return { key: 'unattributed_or_no_campaign', label: 'Sin campaña / sin consentimiento marketing', campaign: null, campaignId: null };
   }
   const campaign = row.utm_campaign || row.session_utm_campaign || meta.hostingUtmCampaign || null;
@@ -2015,18 +2211,20 @@ export const getBiHostingAttribution = async (query = {}, dbPool = pool) => {
     addSessionToSegment(byLandingVersion, version, version, s);
   }
 
+  const activeProLookup = buildActiveProActivationLookup(data.allActiveProActivations);
+
   const recordConversionAcrossDimensions = (entry, kind) => {
     const row = entry.row;
     const meta = entry.meta;
-    const tier = entry.classification.tier;
 
     const acqChannel = resolveSafeAcquisitionChannel(row, meta);
     addConversionToSegment(
       byAcquisitionChannel,
       acqChannel,
       CHANNEL_LABELS[acqChannel] || CHANNEL_LABELS[CHANNEL_CODES.UNKNOWN],
-      tier,
+      entry,
       kind,
+      activeProLookup,
       { isPaid: isPaidChannel(acqChannel) }
     );
 
@@ -2035,8 +2233,9 @@ export const getBiHostingAttribution = async (query = {}, dbPool = pool) => {
       byLandingChannel,
       landingChannel,
       CHANNEL_LABELS[landingChannel] || CHANNEL_LABELS[CHANNEL_CODES.UNKNOWN],
-      tier,
+      entry,
       kind,
+      activeProLookup,
       { isPaid: isPaidChannel(landingChannel) }
     );
 
@@ -2045,8 +2244,9 @@ export const getBiHostingAttribution = async (query = {}, dbPool = pool) => {
       byCampaign,
       `${landingChannel}|${camp.key}`,
       camp.label,
-      tier,
+      entry,
       kind,
+      activeProLookup,
       {
         landingChannel,
         campaign: camp.campaign,
@@ -2057,7 +2257,7 @@ export const getBiHostingAttribution = async (query = {}, dbPool = pool) => {
     const device = ALLOWED_DEVICE_SET.has(String(row.session_device_type || ''))
       ? String(row.session_device_type)
       : 'unknown';
-    addConversionToSegment(byDevice, device, DEVICE_LABELS[device] || device, tier, kind);
+    addConversionToSegment(byDevice, device, DEVICE_LABELS[device] || device, entry, kind, activeProLookup);
 
     const entrySource = ALLOWED_ENTRY_SOURCES.has(
       String(row.session_entry_source || meta.hostingEntrySource || '')
@@ -2065,13 +2265,14 @@ export const getBiHostingAttribution = async (query = {}, dbPool = pool) => {
       ? String(row.session_entry_source || meta.hostingEntrySource)
       : 'unknown';
     const originType = resolveOriginType(entrySource);
-    addConversionToSegment(byOriginType, originType, ORIGIN_TYPE_LABELS[originType] || originType, tier, kind);
+    addConversionToSegment(byOriginType, originType, ORIGIN_TYPE_LABELS[originType] || originType, entry, kind, activeProLookup);
     addConversionToSegment(
       byEntrySource,
       entrySource,
       ENTRY_SOURCE_LABELS[entrySource] || entrySource,
-      tier,
+      entry,
       kind,
+      activeProLookup,
       { originType }
     );
 
@@ -2081,21 +2282,22 @@ export const getBiHostingAttribution = async (query = {}, dbPool = pool) => {
       : Number(row.session_is_authenticated_entry) === 1
         ? 'authenticated_entry'
         : 'anonymous_stitched';
-    addConversionToSegment(byAuthState, authState, AUTH_STATE_LABELS[authState] || authState, tier, kind);
+    addConversionToSegment(byAuthState, authState, AUTH_STATE_LABELS[authState] || authState, entry, kind, activeProLookup);
 
     const authGroup = authState === 'anonymous_visitor' ? 'anonymous' : 'authenticated';
     addConversionToSegment(
       byAuthGroup,
       authGroup,
       authGroup === 'authenticated' ? 'Usuario autenticado (entrada o stitched)' : 'Visitante anónimo',
-      tier,
-      kind
+      entry,
+      kind,
+      activeProLookup
     );
 
     const version = String(
       (meta.consentAnalyticsRevoked ? null : row.session_landing_version || row.landing_version) || 'unknown'
     );
-    addConversionToSegment(byLandingVersion, version, version, tier, kind);
+    addConversionToSegment(byLandingVersion, version, version, entry, kind, activeProLookup);
   };
 
   for (const p of data.backendPurchases) {
@@ -2111,8 +2313,58 @@ export const getBiHostingAttribution = async (query = {}, dbPool = pool) => {
   const unattributedPurchases = data.backendPurchases.filter(
     (p) => p.classification.tier === 'unattributed_or_unknown'
   );
+  const directProActivations = data.backendProActivations.filter(
+    (a) => a.classification.tier === 'direct_attributed'
+  );
 
-  const conversionRateBasis = filters.dateBasis === 'visit' ? 'visit_cohort' : 'period_ratio_non_cohort';
+  const isVisitCohort = filters.dateBasis === 'visit';
+  const hasVerifiedPurchaseCohort =
+    filters.dateBasis === 'visit' ||
+    filters.dateBasis === 'purchase' ||
+    filters.dateBasis === 'verification';
+  const conversionRateBasis = isVisitCohort ? 'visit_cohort' : 'period_ratio_non_cohort';
+  const finalizeOpts = { isVisitCohort, hasVerifiedPurchaseCohort };
+
+  // Tasas globales del resumen de atribución (misma definición matemática que /funnel)
+  const cohortSessionIdSet = new Set(data.sessions.map((s) => s.visit_session_id));
+  const outboundClickSessionIdSet = new Set(
+    data.sessions.filter((s) => Number(s.outbound_clicks_count || 0) > 0).map((s) => s.visit_session_id)
+  );
+  const directPurchaseSessionIdSet = new Set();
+  const clickLinkedPurchaseSessionIdSet = new Set();
+  const directProSessionIdSet = new Set();
+  const directPurchaseOpKeys = new Set();
+  const directPurchaseWithProOpKeys = new Set();
+
+  for (const p of directPurchases) {
+    const sid = p.row.visit_session_id;
+    if (sid && cohortSessionIdSet.has(sid)) {
+      directPurchaseSessionIdSet.add(sid);
+      if (isClickLinkedDirectPurchase(p) && outboundClickSessionIdSet.has(sid)) {
+        clickLinkedPurchaseSessionIdSet.add(sid);
+      }
+    }
+    const opKey = getPurchaseOperationKey(p);
+    if (opKey) {
+      directPurchaseOpKeys.add(opKey);
+      if (hasLinkedProActivationForPurchase(p, activeProLookup)) {
+        directPurchaseWithProOpKeys.add(opKey);
+      }
+    }
+  }
+
+  for (const a of directProActivations) {
+    const sid = a.row.visit_session_id;
+    if (sid && cohortSessionIdSet.has(sid)) {
+      directProSessionIdSet.add(sid);
+    }
+  }
+
+  const totalSessions = data.sessions.length;
+  const totalOutboundClickSessions = outboundClickSessionIdSet.size;
+  const globalClickToPurchasePct = isVisitCohort
+    ? safeRatePct(clickLinkedPurchaseSessionIdSet.size, totalOutboundClickSessions)
+    : null;
 
   return {
     meta: {
@@ -2127,9 +2379,43 @@ export const getBiHostingAttribution = async (query = {}, dbPool = pool) => {
       filtersApplied: buildFiltersAppliedMeta(filters)
     },
     attributionSummary: {
-      sessions: data.sessions.length,
+      sessions: totalSessions,
+      dreamhostOutboundClickSessions: totalOutboundClickSessions,
       verifiedPurchases: summarizeConversionTiers(data.backendPurchases),
       proActivations: summarizeConversionTiers(data.backendProActivations),
+      conversionRates: {
+        basis: isVisitCohort ? 'visit_cohort' : 'non_cohort_partial',
+        comparableVisitCohort: isVisitCohort,
+        sessionToVerifiedPurchasePct: isVisitCohort
+          ? safeRatePct(directPurchaseSessionIdSet.size, totalSessions)
+          : null,
+        dreamhostClickSessionToVerifiedPurchasePct: globalClickToPurchasePct,
+        dreamhostClickToVerifiedPurchasePct: globalClickToPurchasePct,
+        sessionToProActivationPct: isVisitCohort
+          ? safeRatePct(directProSessionIdSet.size, totalSessions)
+          : null,
+        verifiedPurchaseToProActivationPct: hasVerifiedPurchaseCohort
+          ? safeRatePct(directPurchaseWithProOpKeys.size, directPurchaseOpKeys.size)
+          : null
+      },
+      periodVolumeRatios: isVisitCohort
+        ? null
+        : {
+            basis: 'period_volume_ratio_non_cohort',
+            isTrueConversionRate: false,
+            note:
+              'Con dateBasis distinto de visit, las sesiones y conversiones del período provienen de poblaciones distintas. Estas métricas son ratios de volumen del período y no tasas de conversión de cohorte.',
+            verifiedPurchasesToPeriodSessionsPct: safeRatePct(directPurchases.length, totalSessions),
+            verifiedPurchasesToPeriodDreamhostClickSessionsPct: safeRatePct(
+              directPurchases.length,
+              totalOutboundClickSessions
+            ),
+            proActivationsToPeriodSessionsPct: safeRatePct(directProActivations.length, totalSessions),
+            proActivationsToPeriodVerifiedPurchasesPct: safeRatePct(
+              directProActivations.length,
+              directPurchases.length
+            )
+          },
       commissionsByAttributionTier: {
         directAttributed: aggregateCommissionsByCurrency(directPurchases),
         inferred: aggregateCommissionsByCurrency(inferredPurchases),
@@ -2138,15 +2424,15 @@ export const getBiHostingAttribution = async (query = {}, dbPool = pool) => {
       }
     },
     breakdowns: {
-      byAcquisitionChannel: finalizeSegmentList(byAcquisitionChannel),
-      byLandingChannel: finalizeSegmentList(byLandingChannel),
-      byCampaign: finalizeSegmentList(byCampaign),
-      byDevice: finalizeSegmentList(byDevice),
-      byOriginType: finalizeSegmentList(byOriginType),
-      byEntrySource: finalizeSegmentList(byEntrySource),
-      byAuthGroup: finalizeSegmentList(byAuthGroup),
-      byAuthState: finalizeSegmentList(byAuthState),
-      byLandingVersion: finalizeSegmentList(byLandingVersion)
+      byAcquisitionChannel: finalizeSegmentList(byAcquisitionChannel, finalizeOpts),
+      byLandingChannel: finalizeSegmentList(byLandingChannel, finalizeOpts),
+      byCampaign: finalizeSegmentList(byCampaign, finalizeOpts),
+      byDevice: finalizeSegmentList(byDevice, finalizeOpts),
+      byOriginType: finalizeSegmentList(byOriginType, finalizeOpts),
+      byEntrySource: finalizeSegmentList(byEntrySource, finalizeOpts),
+      byAuthGroup: finalizeSegmentList(byAuthGroup, finalizeOpts),
+      byAuthState: finalizeSegmentList(byAuthState, finalizeOpts),
+      byLandingVersion: finalizeSegmentList(byLandingVersion, finalizeOpts)
     },
     dataQuality: {
       excludedRevokedSessionsCount: data.excludedRevokedSessionsCount,
