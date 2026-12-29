@@ -2563,7 +2563,7 @@ export const api = {
                     maxCarousels: 3,
                     features: { whatsappBot: false, blogGenerator: false, emailMarketing: false, removeBranding: false, emailStrategy: false, evergreenStrategy: false } 
                   }, 
-                  uiFeatures: ['1 Proyecto Activo', '1 Landing de Captura', '7 Reels y Ganchos IA', '3 Carruseles Magnéticos', '3 Artículos SEO'], 
+                  uiFeatures: ['1 Proyecto Activo', '1 Landing de Captura', '7 Reels y Ganchos IA', '3 Carruseles Magnéticos', '3 Artículos SEO', '1 Video Largo de YouTube'], 
                   isActive: true, 
                   isRecommended: false 
                 },
@@ -2571,7 +2571,7 @@ export const api = {
                   id: 'pro',
                   name: 'Pro_Ilimitado',
                   slug: 'pro',
-                  description: 'Desbloquea 3 proyectos activos, 3 landings, 3 dominios propios, 31 ganchos IA/mes, 12 carruseles/mes y 12 artículos SEO/mes.',
+                  description: 'Desbloquea 3 proyectos activos, 3 landings, 1 dominio propio, 31 ganchos IA/mes, 12 carruseles/mes, 12 artículos SEO/mes y 12 videos largos de YouTube/mes.',
                   priceMonthly: 79,
                   currency: 'USD',
                   stripePriceId: 'price_1SdGwIRJVKdziYWKRDtjacOl',
@@ -2580,7 +2580,7 @@ export const api = {
                     maxProjects: 3,
                     maxLandings: 3,
                     maxArticles: 12,
-                    maxDomains: 3,
+                    maxDomains: 1,
                     maxEmailSequences: 3,
                     maxEmailSequencesNurturing: 3,
                     maxWhatsAppLaunches: 3,
@@ -2590,10 +2590,11 @@ export const api = {
                   },
                   uiFeatures: [
                     '3 Proyectos Activos',
-                    '3 Landings y 3 Dominios Propios',
+                    '3 Landings y 1 Dominio Propio',
                     '31 Reels y Ganchos IA al mes',
                     '12 Carruseles Magnéticos al mes',
                     '12 Artículos SEO al mes',
+                    '12 Videos Largos de YouTube al mes',
                     '3 Secuencias Email Conversión y 3 Nutrición',
                     '3 Lanzamientos WhatsApp',
                     'Soporte Prioritario VIP 1 a 1'

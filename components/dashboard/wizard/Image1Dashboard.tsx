@@ -759,10 +759,10 @@ export const Image1Dashboard: React.FC<Image1DashboardProps> = ({
                   {[
                     { label: "Hasta 31 reels y ganchos con IA al mes", icon: Globe },
                     { label: "Hasta 12 carruseles magnéticos al mes", icon: Sparkles },
-                    { label: "Hasta 12 artículos de blog SEO al mes", icon: FileText },
+                    { label: "12 artículos SEO y 12 videos largos de YouTube al mes", icon: FileText },
                     { label: "3 secuencias de email conversión y 3 de nutrición", icon: Mail },
                     { label: "3 lanzamientos de WhatsApp", icon: MessageSquare },
-                    { label: "3 proyectos activos, 3 landings y 3 dominios", icon: Folder },
+                    { label: "3 proyectos activos, 3 landings y 1 dominio propio", icon: Folder },
                   ].map((benefit, idx) => (
                     <li key={idx} className="flex items-center gap-3">
                       <div className="text-[#E2B05E] shrink-0">

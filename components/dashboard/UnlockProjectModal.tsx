@@ -160,7 +160,7 @@ export const UnlockProjectModal: React.FC<UnlockProjectModalProps> = ({
                 </div>
                 <div className="min-w-0">
                   <p className="text-white font-bold text-sm leading-snug">31 reels y ganchos con IA al mes</p>
-                  <p className="text-zinc-400 text-xs mt-1 leading-relaxed">Genera hooks, guiones, 12 carruseles magnéticos y 12 artículos SEO cada mes.</p>
+                  <p className="text-zinc-400 text-xs mt-1 leading-relaxed">Además de 12 carruseles magnéticos, 12 artículos SEO y 12 videos largos de YouTube al mes.</p>
                 </div>
               </div>
 

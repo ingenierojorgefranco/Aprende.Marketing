@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   X, Check, Crown, ShieldCheck, Loader2, Star, Sparkles, Zap, Rocket, Shield, ArrowRight,
   ArrowLeft, ChevronDown, Lock, Mail, Video, Layers, HelpCircle, ChevronUp, BookOpen, CreditCard,
-  Box, FileText, GraduationCap, RotateCcw, Headphones, Globe, Folder, Gift, CalendarCheck
+  Box, FileText, GraduationCap, RotateCcw, Headphones, Globe, Folder, Gift, CalendarCheck, Youtube
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { Plan, User } from '../../types';
@@ -111,7 +111,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   const proLimits = {
     maxProjects: resolveLimit(proPlan?.limitsConfig?.maxProjects, 3),
     maxLandings: resolveLimit(proPlan?.limitsConfig?.maxLandings, 3),
-    maxDomains: resolveLimit(proPlan?.limitsConfig?.maxDomains, 3),
+    maxDomains: 1,
     maxArticles: resolveLimit(proPlan?.limitsConfig?.maxArticles, 12),
     maxEmailSequences: resolveLimit(proPlan?.limitsConfig?.maxEmailSequences, 3),
     maxEmailSequencesNurturing: resolveLimit(proPlan?.limitsConfig?.maxEmailSequencesNurturing, 3),
@@ -123,6 +123,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   const proAnnualHooks = proLimits.maxHooks * 12;
   const proAnnualCarousels = proLimits.maxCarousels * 12;
   const proAnnualArticles = proLimits.maxArticles * 12;
+  const proAnnualYoutubeVideos = proLimits.maxArticles * 12;
 
   const handleUpgrade = async (planOrSlug: Plan | string) => {
     const slug = typeof planOrSlug === 'string' ? planOrSlug : planOrSlug.slug;
@@ -143,7 +144,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
           currency: 'USD',
           description: billingPeriod === 'monthly' 
             ? `Desbloquea hasta ${proLimits.maxProjects} negocios digitales listos para usar y gestiona todo su sistema de marketing desde un solo lugar.`
-            : `Desbloquea y escala hasta ${proLimits.maxProjects} proyectos digitales durante todo el año con ${proAnnualHooks} reels y ganchos con IA al año, ${proAnnualCarousels} carruseles magnéticos y ${proLimits.maxDomains} dominios propios.`,
+            : `Desbloquea y escala hasta ${proLimits.maxProjects} proyectos digitales durante todo el año con ${proAnnualHooks} reels y ganchos con IA al año, ${proAnnualCarousels} carruseles magnéticos, ${proAnnualYoutubeVideos} videos largos de YouTube y 1 dominio propio.`,
           limitsConfig: {} as any,
           uiFeatures: [],
           isActive: true,
@@ -529,6 +530,18 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 
                             <div className="flex items-start gap-4">
                               <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-amber-400 shrink-0 mt-0.5">
+                                <Youtube className="w-5 h-5" />
+                              </div>
+                              <div>
+                                <h5 className="text-base sm:text-lg font-bold text-white leading-snug">
+                                  1 video largo de YouTube
+                                </h5>
+                                <p className="text-sm text-gray-400 mt-0.5 leading-relaxed">Guión y estructura optimizada para tu primer video largo en YouTube.</p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-start gap-4">
+                              <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-amber-400 shrink-0 mt-0.5">
                                 <Sparkles className="w-5 h-5" />
                               </div>
                               <div>
@@ -707,10 +720,10 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                               <Globe className="w-5 h-5" />
                             </div>
                             <h4 className="text-base sm:text-lg font-bold text-white">
-                              {proLimits.maxDomains} dominios propios con SSL
+                              1 dominio propio con SSL
                             </h4>
                             <p className="text-xs sm:text-sm text-gray-300 leading-relaxed font-medium">
-                              Publica cada uno de tus {proLimits.maxProjects} proyectos con su propio dominio personalizado y marca profesional.
+                              Publica tus proyectos bajo tu propio dominio personalizado y marca profesional.
                             </p>
                           </div>
                         </>
@@ -745,7 +758,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                             </div>
                             <h4 className="text-base sm:text-lg font-bold text-white">Tu ecosistema completo</h4>
                             <p className="text-xs sm:text-sm text-gray-300 leading-relaxed font-medium">
-                              {proLimits.maxLandings} landings, {proLimits.maxDomains} dominios, {proLimits.maxArticles} artículos SEO/mes, email marketing y WhatsApp.
+                              {proLimits.maxLandings} landings, 1 dominio propio, {proLimits.maxArticles} artículos SEO y {proLimits.maxArticles} videos de YouTube/mes.
                             </p>
                           </div>
                         </>
@@ -775,7 +788,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                           <div className="flex items-center gap-3">
                             <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
                             <span className="font-bold text-white">
-                              {proLimits.maxDomains} dominios propios con SSL
+                              1 dominio propio con SSL
                             </span>
                           </div>
                           <div className="flex items-center gap-3">
@@ -820,7 +833,11 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                           </div>
                           <div className="flex items-center gap-3">
                             <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
-                            <span>Sin marca Aprende.Marketing (Marca Blanca)</span>
+                            <span className="font-bold text-white">
+                              {billingPeriod === 'yearly'
+                                ? `${proLimits.maxArticles} videos largos de YouTube al mes (${proAnnualYoutubeVideos}/año)`
+                                : `${proLimits.maxArticles} videos largos de YouTube al mes`}
+                            </span>
                           </div>
                           <div className="flex items-center gap-3">
                             <Check className="w-5 h-5 text-[#FF5A1F] shrink-0" />
@@ -911,7 +928,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                     Plan Gratuito vs. Plan Pro Anual ($297/año)
                   </h3>
                   <p className="text-sm sm:text-base text-zinc-400 font-normal leading-relaxed max-w-3xl">
-                    Aprovecha tus {proLimits.maxProjects} proyectos activos, {proLimits.maxLandings} landings, {proAnnualHooks} reels y ganchos con IA al año, {proAnnualCarousels} carruseles magnéticos y {proLimits.maxDomains} dominios propios con el Plan Pro Anual (o consíguelo gratis por 12 meses con el Convenio DreamHost de ~$87).
+                    Aprovecha tus {proLimits.maxProjects} proyectos activos, {proLimits.maxLandings} landings, {proAnnualHooks} reels y ganchos con IA al año, {proAnnualCarousels} carruseles magnéticos, {proAnnualYoutubeVideos} videos largos de YouTube y 1 dominio propio con el Plan Pro Anual (o consíguelo gratis por 12 meses con el Convenio DreamHost de ~$87).
                   </p>
                 </div>
 
@@ -980,11 +997,11 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                           highlightCol3: true
                         },
                         { 
-                          feature: "Dominios propios personalizados", 
+                          feature: "Dominio propio personalizado", 
                           col2: freeLimits.maxDomains > 0
                             ? `${freeLimits.maxDomains} ${freeLimits.maxDomains === 1 ? 'dominio propio' : 'dominios propios'}`
                             : "Subdominio compartido (0 dominios propios)", 
-                          col3: `${proLimits.maxDomains} dominios propios con SSL`,
+                          col3: "1 dominio propio con SSL",
                           highlightCol3: true
                         },
                         { 
@@ -1003,6 +1020,12 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                           feature: "Artículos de blog para SEO con IA", 
                           col2: `${freeLimits.maxArticles} ${freeLimits.maxArticles === 1 ? 'artículo' : 'artículos'} en total`, 
                           col3: `${proLimits.maxArticles} artículos al mes (${proAnnualArticles} al año)`,
+                          highlightCol3: true
+                        },
+                        { 
+                          feature: "Videos largos de YouTube con IA", 
+                          col2: "1 video largo en total", 
+                          col3: `${proLimits.maxArticles} videos largos al mes (${proAnnualYoutubeVideos} al año)`,
                           highlightCol3: true
                         },
                         { 
@@ -1128,7 +1151,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                     */
                     {
                       q: "¿Cuántos proyectos y recursos puedo desbloquear en el Plan PRO Anual?",
-                      a: `El Plan PRO Anual ($297/año, o incluido por 12 meses con el Convenio DreamHost de ~$87) te permite gestionar hasta ${proLimits.maxProjects} proyectos activos simultáneos con ${proLimits.maxLandings} landings, ${proLimits.maxDomains} dominios propios con SSL, ${proLimits.maxHooks} reels y ganchos con IA al mes (${proAnnualHooks} al año), ${proLimits.maxCarousels} carruseles magnéticos al mes (${proAnnualCarousels} al año), ${proLimits.maxArticles} artículos SEO al mes (${proAnnualArticles} al año), ${proLimits.maxEmailSequences} secuencias de email de conversión, ${proLimits.maxEmailSequencesNurturing} de nutrición y ${proLimits.maxWhatsAppLaunches} lanzamientos de WhatsApp.`
+                      a: `El Plan PRO Anual ($297/año, o incluido por 12 meses con el Convenio DreamHost de ~$87) te permite gestionar hasta ${proLimits.maxProjects} proyectos activos simultáneos con ${proLimits.maxLandings} landings, 1 dominio propio con SSL, ${proLimits.maxHooks} reels y ganchos con IA al mes (${proAnnualHooks} al año), ${proLimits.maxCarousels} carruseles magnéticos al mes (${proAnnualCarousels} al año), ${proLimits.maxArticles} artículos SEO al mes (${proAnnualArticles} al año), ${proLimits.maxArticles} videos largos de YouTube al mes (${proAnnualYoutubeVideos} al año), ${proLimits.maxEmailSequences} secuencias de email de conversión, ${proLimits.maxEmailSequencesNurturing} de nutrición y ${proLimits.maxWhatsAppLaunches} lanzamientos de WhatsApp.`
                     },
                     { 
                       q: "¿Puedo cancelar cuando quiera?", 
