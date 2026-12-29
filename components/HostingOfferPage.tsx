@@ -248,8 +248,9 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
   ]);
 
   // Seguimiento de secciones mediante IntersectionObserver sin duplicados por sesión
+  // Espera linkResolutionReady para que initVisit cree primero la sesión con identidad autenticada y entrySource exacto.
   useEffect(() => {
-    if (!analyticsConsentGranted || typeof IntersectionObserver === 'undefined') return;
+    if (!analyticsConsentGranted || !linkResolutionReady || typeof IntersectionObserver === 'undefined') return;
 
     const orderByKey = new Map<HostingSectionKey, number>(
       TRACKED_HOSTING_SECTIONS.map((item) => [item.key, item.order])
@@ -291,7 +292,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
     return () => {
       observer.disconnect();
     };
-  }, [analyticsConsentGranted]);
+  }, [analyticsConsentGranted, linkResolutionReady]);
 
   // Envío seguro de eventos pendientes al ocultar pestaña o salir de la página
   useEffect(() => {

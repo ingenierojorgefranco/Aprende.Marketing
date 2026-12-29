@@ -17,6 +17,7 @@ import { api } from '../services/api';
 import { SocialCommentsBlock } from './shared/SocialCommentsBlock';
 import { ProductsMarqueeSection } from './shared/ProductsMarqueeSection';
 import { UpgradeModal } from './dashboard/UpgradeModal';
+import { openConsentPreferencesModal } from '../services/consentManager';
 
 const UserProfileModal = React.lazy(() => import('./dashboard/UserProfileModal'));
 
@@ -744,73 +745,74 @@ export const PublicHome: React.FC<PublicHomeProps> = ({ user, onLogout, onUpdate
       </section>
       {/* ////////// Fin de actualización - 01/01/2026 00:00 ////////// */}
 
-      {/* ////////// Footer Refinado con textos más grandes y limpieza de enlaces - 27/05/2025 10:00 ////////// */}
-      <footer id="footer" className="bg-[#0B0B0B] border-t border-white/5 pt-20 md:pt-24 pb-12">
-        <div className="container mx-auto px-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-12 md:gap-16 mb-16 md:mb-20">
-             <div className="space-y-6 md:space-y-8">
-                <div className="flex items-center gap-4">
-                  {/* ////////// Actualización: Logo Footer AM - 27/05/2025 02:15 ////////// */}
-                  <div className="w-12 md:w-14 h-10 md:h-12 bg-[#FF5A1F] rounded-xl flex items-center justify-center font-bold text-white text-xl md:text-2xl shadow-lg shadow-[#FF5A1F]/20 px-2">AM</div>
-                  {/* ////////// Fin de actualización - 27/05/2025 02:15 ////////// */}
-                  <span className="text-2xl md:text-3xl font-black text-white tracking-tight">Aprende.<span className="text-[#FF5A1F]">Marketing</span></span>
+      <footer id="footer" className="bg-[#0B0B0B] border-t border-white/5 pt-12 md:pt-14 pb-8">
+        <div className="container mx-auto max-w-6xl px-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 md:gap-10 mb-10">
+             <div className="space-y-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 bg-[#FF5A1F] rounded-lg flex items-center justify-center font-extrabold text-white text-sm shadow-md shadow-[#FF5A1F]/20 shrink-0">AM</div>
+                  <span className="text-lg font-black text-white tracking-tight">Aprende.<span className="text-[#FF5A1F]">Marketing</span></span>
                 </div>
-                <p className="text-[#B0B0B0] leading-relaxed text-base md:text-lg font-light">
+                <p className="text-[#B0B0B0] leading-relaxed text-xs md:text-sm font-normal max-w-xs">
                   La plataforma definitiva para afiliados y productores que buscan escalar su facturación utilizando Inteligencia Artificial y Embudos Automatizados de alto impacto.
                 </p>
-                {/* ////////// Actualización: Iconos Redes Sociales Facebook, Instagram, YouTube - 27/05/2025 01:45 ////////// */}
-                <div className="flex gap-4 md:gap-6">
-                   <div className="w-10 md:w-12 h-10 md:h-12 rounded-full bg-white/5 border border-white/10 flex items-center justify-center cursor-pointer hover:bg-[#FF5A1F] hover:border-[#FF5A1F] transition-all group shadow-lg">
-                      <Facebook className="w-5 md:w-6 h-5 md:h-6 text-[#B0B0B0] group-hover:text-white transition-colors" />
+                <div className="flex gap-2.5 pt-1">
+                   <div className="w-8 h-8 rounded-full bg-white/5 border border-white/10 flex items-center justify-center cursor-pointer hover:bg-[#FF5A1F] hover:border-[#FF5A1F] transition-all group">
+                      <Facebook className="w-4 h-4 text-[#B0B0B0] group-hover:text-white transition-colors" />
                    </div>
-                   <div className="w-10 md:w-12 h-10 md:h-12 rounded-full bg-white/5 border border-white/10 flex items-center justify-center cursor-pointer hover:bg-[#FF5A1F] hover:border-[#FF5A1F] transition-all group shadow-lg">
-                      <Instagram className="w-5 md:w-6 h-5 md:h-6 text-[#B0B0B0] group-hover:text-white transition-colors" />
+                   <div className="w-8 h-8 rounded-full bg-white/5 border border-white/10 flex items-center justify-center cursor-pointer hover:bg-[#FF5A1F] hover:border-[#FF5A1F] transition-all group">
+                      <Instagram className="w-4 h-4 text-[#B0B0B0] group-hover:text-white transition-colors" />
                    </div>
-                   <div className="w-10 md:w-12 h-10 md:h-12 rounded-full bg-white/5 border border-white/10 flex items-center justify-center cursor-pointer hover:bg-[#FF5A1F] hover:border-[#FF5A1F] transition-all group shadow-lg">
-                      <Youtube className="w-5 md:w-6 h-5 md:h-6 text-[#B0B0B0] group-hover:text-white transition-colors" />
+                   <div className="w-8 h-8 rounded-full bg-white/5 border border-white/10 flex items-center justify-center cursor-pointer hover:bg-[#FF5A1F] hover:border-[#FF5A1F] transition-all group">
+                      <Youtube className="w-4 h-4 text-[#B0B0B0] group-hover:text-white transition-colors" />
                    </div>
                 </div>
-                {/* ////////// Fin de actualización - 27/05/2025 01:45 ////////// */}
              </div>
 
-             <div className="mt-8 md:mt-0">
-                <h4 className="text-white font-black text-lg md:text-xl mb-6 md:mb-10 uppercase tracking-[0.2em] opacity-60">Producto</h4>
-                <ul className="space-y-4 md:space-y-6 text-lg md:text-xl text-[#B0B0B0]">
-                  <li><button onClick={() => scrollToSection('products-marquee')} className="hover:text-white hover:translate-x-2 transition-all flex items-center gap-3 font-bold"><ChevronRight className="w-4 h-4 text-[#FF5A1F]" /> Catálogo de Productos</button></li>
-                  <li><button onClick={() => navigate('/register')} className="hover:text-white hover:translate-x-2 transition-all flex items-center gap-3 font-bold"><ChevronRight className="w-4 h-4 text-[#FF5A1F]" /> Regístrate Gratis</button></li>
-                  <li><button onClick={() => scrollToSection('process')} className="hover:text-white hover:translate-x-2 transition-all flex items-center gap-3 font-bold"><ChevronRight className="w-4 h-4 text-[#FF5A1F]" /> ¿Cómo Funciona?</button></li>
-                  <li><button onClick={() => scrollToSection('social-comments')} className="hover:text-white hover:translate-x-2 transition-all flex items-center gap-3 font-bold"><ChevronRight className="w-4 h-4 text-[#FF5A1F]" /> Testimonios</button></li>
+             <div>
+                <h4 className="text-white/60 font-bold text-xs mb-4 uppercase tracking-[0.16em]">Producto</h4>
+                <ul className="space-y-2.5 text-sm text-[#B0B0B0]">
+                  <li><button type="button" onClick={() => scrollToSection('products-marquee')} className="hover:text-white hover:translate-x-1 transition-all flex items-center gap-2 font-medium text-left cursor-pointer"><ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#FF5A1F]" /> Catálogo de Productos</button></li>
+                  <li><button type="button" onClick={() => navigate('/register')} className="hover:text-white hover:translate-x-1 transition-all flex items-center gap-2 font-medium text-left cursor-pointer"><ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#FF5A1F]" /> Regístrate Gratis</button></li>
+                  <li><button type="button" onClick={() => scrollToSection('process')} className="hover:text-white hover:translate-x-1 transition-all flex items-center gap-2 font-medium text-left cursor-pointer"><ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#FF5A1F]" /> ¿Cómo Funciona?</button></li>
+                  <li><button type="button" onClick={() => scrollToSection('social-comments')} className="hover:text-white hover:translate-x-1 transition-all flex items-center gap-2 font-medium text-left cursor-pointer"><ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#FF5A1F]" /> Testimonios</button></li>
                 </ul>
              </div>
 
-             <div className="mt-8 md:mt-0">
-                <h4 className="text-white font-black text-lg md:text-xl mb-6 md:mb-10 uppercase tracking-[0.2em] opacity-60">Recursos</h4>
-                <ul className="space-y-4 md:space-y-6 text-lg md:text-xl text-[#B0B0B0]">
-                  <li><button onClick={() => scrollToSection('profitability')} className="hover:text-white hover:translate-x-2 transition-all flex items-center gap-3 font-bold"><ChevronRight className="w-4 h-4 text-[#FF5A1F]" /> Hoja de Ruta</button></li>
-                  <li><button onClick={() => navigate('/register')} className="hover:text-white hover:translate-x-2 transition-all flex items-center gap-3 font-bold"><ChevronRight className="w-4 h-4 text-[#FF5A1F]" /> Crear Cuenta Gratis</button></li>
+             <div>
+                <h4 className="text-white/60 font-bold text-xs mb-4 uppercase tracking-[0.16em]">Recursos</h4>
+                <ul className="space-y-2.5 text-sm text-[#B0B0B0]">
+                  <li><button type="button" onClick={() => scrollToSection('profitability')} className="hover:text-white hover:translate-x-1 transition-all flex items-center gap-2 font-medium text-left cursor-pointer"><ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#FF5A1F]" /> Hoja de Ruta</button></li>
+                  <li><button type="button" onClick={() => navigate('/register')} className="hover:text-white hover:translate-x-1 transition-all flex items-center gap-2 font-medium text-left cursor-pointer"><ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#FF5A1F]" /> Crear Cuenta Gratis</button></li>
                 </ul>
              </div>
 
-             <div className="mt-8 md:mt-0">
-                <h4 className="text-white font-black text-lg md:text-xl mb-6 md:mb-10 uppercase tracking-[0.2em] opacity-60">Soporte</h4>
-                <ul className="space-y-4 md:space-y-6 text-lg md:text-xl text-[#B0B0B0]">
-                  <li><button onClick={() => navigate('/contacto')} className="hover:text-white hover:translate-x-2 transition-all flex items-center gap-3 font-bold"><ChevronRight className="w-4 h-4 text-[#FF5A1F]" /> Contactar con Ventas</button></li>
-                  <li><button onClick={() => navigate('/terminos')} className="hover:text-white hover:translate-x-2 transition-all flex items-center gap-3 font-bold"><ChevronRight className="w-4 h-4 text-[#FF5A1F]" /> Términos y Condiciones</button></li>
-                  <li><button onClick={() => navigate('/privacidad')} className="hover:text-white hover:translate-x-2 transition-all flex items-center gap-3 font-bold"><ChevronRight className="w-4 h-4 text-[#FF5A1F]" /> Política de Privacidad</button></li>
+             <div>
+                <h4 className="text-white/60 font-bold text-xs mb-4 uppercase tracking-[0.16em]">Soporte</h4>
+                <ul className="space-y-2.5 text-sm text-[#B0B0B0]">
+                  <li><button type="button" onClick={() => navigate('/contacto')} className="hover:text-white hover:translate-x-1 transition-all flex items-center gap-2 font-medium text-left cursor-pointer"><ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#FF5A1F]" /> Contactar con Ventas</button></li>
+                  <li><button type="button" onClick={() => navigate('/terminos')} className="hover:text-white hover:translate-x-1 transition-all flex items-center gap-2 font-medium text-left cursor-pointer"><ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#FF5A1F]" /> Términos y Condiciones</button></li>
+                  <li><button type="button" onClick={() => navigate('/privacidad')} className="hover:text-white hover:translate-x-1 transition-all flex items-center gap-2 font-medium text-left cursor-pointer"><ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#FF5A1F]" /> Política de Privacidad</button></li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => openConsentPreferencesModal()}
+                      className="hover:text-white hover:translate-x-1 transition-all flex items-center gap-2 font-medium text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A1F] rounded"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#FF5A1F]" /> Preferencias de cookies
+                    </button>
+                  </li>
                 </ul>
              </div>
           </div>
 
-          <div className="pt-10 border-t border-white/5 flex flex-col md:flex-row justify-between items-center gap-8">
-              <p className="text-[#B0B0B0]/50 text-xs md:text-sm text-center md:text-left font-medium max-w-2xl">
+          <div className="pt-6 border-t border-white/5 flex flex-col sm:flex-row justify-between items-center gap-4">
+              <p className="text-[#B0B0B0]/60 text-xs leading-relaxed text-center sm:text-left font-normal max-w-2xl">
                   &copy; {new Date().getFullYear()} Aprende.Marketing. Todos los derechos reservados. Hotmart® es una marca registrada de Launch Pad Tecnologia, S.A. No tenemos relación oficial con Hotmart®.
               </p>
-              <div className="flex gap-8 text-[11px] font-black text-[#B0B0B0]/30 uppercase tracking-[0.4em]">
-              </div>
           </div>
         </div>
       </footer>
-      {/* ////////// Fin de actualización - 27/05/2025 10:00 ////////// */}
 
       {user && (
         <>

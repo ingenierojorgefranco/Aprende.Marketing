@@ -106,6 +106,7 @@ interface StoredHostingVisitSession {
   visitSessionId: string;
   sessionSecret: string;
   startedAtMs: number;
+  lastActivityAtMs?: number;
   entrySource: HostingEntrySource;
   stitchedUserId: number | null;
   startedAuthenticated?: boolean;
@@ -123,11 +124,19 @@ export const HOSTING_VISITOR_STORAGE_KEY = 'am_hosting_visitor_id_v1';
 export const HOSTING_ENTRY_HINT_KEY = 'am_hosting_entry_hint_v1';
 
 const ENTRY_HINT_TTL_MS = 15_000;
+const SESSION_IDLE_TTL_MS = 30 * 60 * 1000; // Rotar sesión tras 30 min de inactividad en la misma pestaña
 const MAX_BATCH_EVENTS = 15;
 const MAX_PAYLOAD_BYTES = 15_500;
 const FLUSH_DEBOUNCE_MS = 1_200;
 const MAX_STORED_DEDUPE_KEYS = 120;
 const TOKEN_STORAGE_KEY = 'plataformadeventacom_token';
+
+const RECOVERABLE_RESET_ERROR_CODES = new Set<string>([
+  'HOSTING_SESSION_CLOSED',
+  'HOSTING_INVALID_SESSION_PROOF',
+  'HOSTING_SESSION_USER_MISMATCH',
+  'HOSTING_SESSION_ALREADY_BOUND_TO_ANOTHER_USER'
+]);
 
 const ALLOWED_OUTBOUND_DOMAINS = new Set<HostingOutboundDomain>([
   'click.dreamhost.com',
@@ -1089,13 +1098,41 @@ export class HostingAnalyticsClient {
         headers.Authorization = `Bearer ${token}`;
       }
 
-      await this.deps.fetchFn(endpoint, {
+      const res = await this.deps.fetchFn(endpoint, {
         method: 'POST',
         headers,
         body,
         keepalive: true
       });
+
+      if (res && typeof res === 'object' && 'ok' in res && !res.ok) {
+        let errorCode = 'HTTP_ERROR';
+        try {
+          if (typeof res.json === 'function') {
+            const parsed = (await res.json()) as { code?: unknown } | null;
+            if (parsed && typeof parsed.code === 'string' && parsed.code.trim()) {
+              errorCode = parsed.code.trim();
+            }
+          }
+        } catch {
+          // noop
+        }
+
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn(`[HostingAnalytics] Evento no registrado en /events (HTTP ${res.status}): ${errorCode}`);
+        }
+
+        if ((res.status === 403 || res.status === 409) && RECOVERABLE_RESET_ERROR_CODES.has(errorCode)) {
+          this.resetSessionOnly();
+          return;
+        }
+
+        if (res.status >= 500 || res.status === 429) {
+          this.rollbackDedupeKeysForEvents(payload.events);
+        }
+      }
     } catch {
+      let beaconDelivered = false;
       // Último intento silencioso vía sendBeacon únicamente si es seguro (sin JWT requerido)
       if (canUseBeaconSafely) {
         try {
@@ -1103,21 +1140,92 @@ export class HostingAnalyticsClient {
             typeof Blob !== 'undefined'
               ? new Blob([body], { type: 'text/plain;charset=UTF-8' })
               : body;
-          this.deps.sendBeaconFn(endpoint, blob);
+          beaconDelivered = Boolean(this.deps.sendBeaconFn(endpoint, blob));
         } catch {
           // Nunca romper la experiencia comercial
         }
       }
+      if (!beaconDelivered) {
+        this.rollbackDedupeKeysForEvents(payload.events);
+      }
     }
   }
 
+  private resetSessionOnly(): void {
+    this.session = null;
+    this.stitchInFlightUserId = null;
+    removeStorageKey(this.deps.getSessionStorage(), HOSTING_SESSION_STORAGE_KEY);
+  }
+
+  private deriveDedupeKeyForEvent(event: HostingEventItem): string | null {
+    switch (event.eventName) {
+      case 'hosting_page_view':
+        return event.elementKey ? `page_view:${event.elementKey}` : null;
+      case 'hosting_section_view':
+        return event.elementKey ? `section_view:${event.elementKey}` : null;
+      case 'hosting_video_start': {
+        const videoId = typeof event.metadata?.videoId === 'string' ? event.metadata.videoId : '';
+        return event.elementKey && videoId ? `video_start:${event.elementKey}:${videoId}` : null;
+      }
+      case 'hosting_video_progress': {
+        const videoId = typeof event.metadata?.videoId === 'string' ? event.metadata.videoId : '';
+        const milestone = event.metadata?.milestonePct ?? event.numericValue;
+        return event.elementKey && videoId && milestone ? `video_progress:${event.elementKey}:${videoId}:${milestone}` : null;
+      }
+      case 'hosting_video_complete': {
+        const videoId = typeof event.metadata?.videoId === 'string' ? event.metadata.videoId : '';
+        return event.elementKey && videoId ? `video_complete:${event.elementKey}:${videoId}` : null;
+      }
+      case 'hosting_faq_open':
+        return event.elementKey ? `faq_open:${event.elementKey}` : null;
+      default:
+        return null;
+    }
+  }
+
+  private rollbackDedupeKeysForEvents(events: HostingEventItem[]): void {
+    const existing = this.loadSessionIfExists();
+    if (!existing) return;
+    const keysToRemove = new Set<string>();
+    for (const evt of events) {
+      const key = this.deriveDedupeKeyForEvent(evt);
+      if (key) keysToRemove.add(key);
+    }
+    if (keysToRemove.size === 0) return;
+    const nextKeys = existing.emittedDedupeKeys.filter((k) => !keysToRemove.has(k));
+    if (nextKeys.length !== existing.emittedDedupeKeys.length) {
+      existing.emittedDedupeKeys = nextKeys;
+      this.session = existing;
+      this.persistSession(existing);
+    }
+  }
+
+  private isSessionExpired(session: StoredHostingVisitSession): boolean {
+    const nowMs = this.deps.now();
+    const lastRef =
+      typeof session.lastActivityAtMs === 'number' && Number.isFinite(session.lastActivityAtMs)
+        ? session.lastActivityAtMs
+        : session.startedAtMs;
+    return nowMs - lastRef > SESSION_IDLE_TTL_MS;
+  }
+
   private loadSessionIfExists(): StoredHostingVisitSession | null {
-    if (this.session) return this.session;
+    if (this.session) {
+      if (this.isSessionExpired(this.session)) {
+        this.resetSessionOnly();
+        return null;
+      }
+      return this.session;
+    }
     const stored = readStorageJson<StoredHostingVisitSession>(
       this.deps.getSessionStorage(),
       HOSTING_SESSION_STORAGE_KEY
     );
     if (isValidStoredSession(stored)) {
+      if (this.isSessionExpired(stored)) {
+        this.resetSessionOnly();
+        return null;
+      }
       this.session = stored;
       return stored;
     }
@@ -1129,7 +1237,11 @@ export class HostingAnalyticsClient {
     authenticatedUserId: number | null = null
   ): StoredHostingVisitSession {
     const existing = this.loadSessionIfExists();
-    if (existing) return existing;
+    if (existing) {
+      existing.lastActivityAtMs = this.deps.now();
+      this.persistSession(existing);
+      return existing;
+    }
 
     const hintSource = consumeHostingEntryHint(this.deps.getLocalStorage(), this.deps.now());
     const entrySource = resolveEntrySource({
@@ -1140,11 +1252,13 @@ export class HostingAnalyticsClient {
     });
 
     const isStartedAuthenticated = Boolean(authenticatedUserId && this.deps.getAuthToken());
+    const nowMs = this.deps.now();
 
     const created: StoredHostingVisitSession = {
       visitSessionId: generateUuidV4(),
       sessionSecret: generateSessionSecret(),
-      startedAtMs: this.deps.now(),
+      startedAtMs: nowMs,
+      lastActivityAtMs: nowMs,
       entrySource,
       stitchedUserId: isStartedAuthenticated ? authenticatedUserId : null,
       startedAuthenticated: isStartedAuthenticated,
