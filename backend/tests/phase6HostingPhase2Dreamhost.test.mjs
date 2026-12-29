@@ -14,6 +14,7 @@ import {
   PRO_LINKAGE_TYPES,
   getHostingAttributionWindowDays,
   normalizeSqlDateOnly,
+  resolveOperationVerificationTimestamp,
   resolveDreamhostHostingAttribution,
   syncDreamhostOperationAnalyticsEvents,
   syncAdminManualProActivationHostingEvent,
@@ -1370,4 +1371,152 @@ test('Regresión mysql2 DATE como objeto JS Date: preserva fecha original 2026-0
   assert.equal(meta801AfterEdit.occurredAtIsDateBoundary, true);
   assert.equal(meta801AfterEdit.commissionApproved, true);
 });
+
+test('Regresión purchase_verified_at: nunca usa updated_at al conciliar, devuelve NULL si no hay fecha acreditada y no se altera en ediciones posteriores', async () => {
+  const purchaseDateObj = new Date(Date.UTC(2026, 4, 1)); // 2026-05-01 (SQL DATE como Date de mysql2)
+
+  // 1. Verificación directa de resolveOperationVerificationTimestamp
+  const resolvedWithApproved = resolveOperationVerificationTimestamp(
+    {
+      reported_purchase_date: purchaseDateObj,
+      purchase_verification_status: 'verified',
+      approved_at: new Date('2026-05-02T10:00:00.000Z'),
+      created_at: new Date('2026-05-01T14:00:00.000Z'),
+      updated_at: new Date('2026-05-10T18:00:00.000Z')
+    },
+    { isReconciliation: true, now: new Date('2026-05-15T12:00:00.000Z') }
+  );
+  assert.equal(resolvedWithApproved?.toISOString(), '2026-05-02T10:00:00.000Z');
+
+  const resolvedWithoutAccredited = resolveOperationVerificationTimestamp(
+    {
+      reported_purchase_date: purchaseDateObj,
+      purchase_verification_status: 'verified',
+      approved_at: null,
+      created_at: new Date('2026-05-02T10:00:00.000Z'),
+      updated_at: new Date('2026-05-10T18:00:00.000Z')
+    },
+    { isReconciliation: true, now: new Date('2026-05-15T12:00:00.000Z') }
+  );
+  assert.equal(resolvedWithoutAccredited, null);
+
+  // 2. Reconstrucción por conciliación:
+  //    - Op 901: verificación original acreditada el 02/05/2026 (approved_at) y editada el 10/05/2026 -> conserva 02/05/2026
+  //    - Op 902: sin fecha acreditada de verificación (approved_at = null) y editada el 10/05/2026 -> purchase_verified_at = NULL
+  const { dbPool, state } = createPhase2MockDb({
+    operations: [
+      {
+        id: 901,
+        user_id: 901,
+        referral_code: 'amref_000000000901',
+        reported_purchase_date: purchaseDateObj,
+        estimated_commission: 95,
+        actual_commission: 95,
+        currency: 'USD',
+        purchase_verification_status: 'verified',
+        commission_status: 'approved',
+        approved_at: new Date('2026-05-02T10:00:00.000Z'),
+        paid_at: null,
+        pro_activation_linked: 0,
+        created_at: new Date('2026-05-01T14:00:00.000Z'),
+        updated_at: new Date('2026-05-10T18:00:00.000Z')
+      },
+      {
+        id: 902,
+        user_id: 902,
+        referral_code: 'amref_000000000902',
+        reported_purchase_date: purchaseDateObj,
+        estimated_commission: 95,
+        actual_commission: null,
+        currency: 'USD',
+        purchase_verification_status: 'verified',
+        commission_status: 'pending',
+        approved_at: null,
+        paid_at: null,
+        pro_activation_linked: 0,
+        created_at: new Date('2026-05-02T10:00:00.000Z'),
+        updated_at: new Date('2026-05-10T18:00:00.000Z')
+      }
+    ]
+  });
+
+  const rec = await reconcileHostingCommercialEvents({
+    dryRun: false,
+    dbPool,
+    nowProvider: () => new Date('2026-05-15T12:00:00.000Z')
+  });
+  assert.equal(rec.applied.purchaseEventsCreated, 2);
+
+  // Op 901: conserva purchase_verified_at = 2026-05-02, reported_purchase_date = 2026-05-01, date_only
+  const evt901 = state.events.get('dreamhost_purchase_confirmed:op:901');
+  assert.equal(evt901.purchase_verified_at, '2026-05-02 10:00:00');
+  assert.equal(evt901.reported_purchase_date, '2026-05-01');
+  assert.equal(evt901.occurred_at, '2026-05-01 00:00:00');
+  const meta901 = JSON.parse(evt901.metadata_json);
+  assert.equal(meta901.purchaseVerifiedAt, '2026-05-02T10:00:00.000Z');
+  assert.equal(meta901.purchaseTimePrecision, 'date_only');
+
+  // Op 902: sin fecha acreditada -> purchase_verified_at = NULL (NO 2026-05-10 ni 2026-05-15), date_only intacto
+  const evt902 = state.events.get('dreamhost_purchase_confirmed:op:902');
+  assert.equal(evt902.purchase_verified_at, null);
+  assert.equal(evt902.reported_purchase_date, '2026-05-01');
+  assert.equal(evt902.occurred_at, '2026-05-01 00:00:00');
+  const meta902 = JSON.parse(evt902.metadata_json);
+  assert.equal(meta902.purchaseVerifiedAt, null);
+  assert.equal(meta902.purchaseTimePrecision, 'date_only');
+
+  // 3. Op 903: verificada en vivo el 02/05/2026 (sin approved_at), luego editada el 10/05/2026 y conciliada el 15/05/2026
+  const op903VerifiedLive = {
+    id: 903,
+    user_id: 903,
+    referral_code: 'amref_000000000903',
+    reported_purchase_date: purchaseDateObj,
+    estimated_commission: 95,
+    actual_commission: null,
+    currency: 'USD',
+    purchase_verification_status: 'verified',
+    commission_status: 'pending',
+    approved_at: null,
+    paid_at: null,
+    pro_activation_linked: 0,
+    created_at: new Date('2026-05-01T14:00:00.000Z'),
+    updated_at: new Date('2026-05-02T11:00:00.000Z')
+  };
+  await syncDreamhostOperationAnalyticsEvents(op903VerifiedLive, {
+    previousOperation: { purchase_verification_status: 'unverified' },
+    dbPool,
+    nowProvider: () => new Date('2026-05-02T11:00:00.000Z')
+  });
+  const evt903Initial = state.events.get('dreamhost_purchase_confirmed:op:903');
+  assert.equal(evt903Initial.purchase_verified_at, '2026-05-02 11:00:00');
+
+  // Edición posterior el 10/05/2026 + re-sincronización y conciliación el 15/05/2026 NO alteran purchase_verified_at
+  const op903EditedLater = {
+    ...op903VerifiedLive,
+    commission_status: 'approved',
+    actual_commission: 95,
+    approved_at: new Date('2026-05-10T18:00:00.000Z'),
+    updated_at: new Date('2026-05-10T18:00:00.000Z')
+  };
+  state.operations.set(903, op903EditedLater);
+  await syncDreamhostOperationAnalyticsEvents(op903EditedLater, {
+    previousOperation: op903VerifiedLive,
+    dbPool,
+    nowProvider: () => new Date('2026-05-10T18:05:00.000Z')
+  });
+  await reconcileHostingCommercialEvents({
+    dryRun: false,
+    dbPool,
+    nowProvider: () => new Date('2026-05-15T12:00:00.000Z')
+  });
+
+  const evt903After = state.events.get('dreamhost_purchase_confirmed:op:903');
+  assert.equal(evt903After.purchase_verified_at, '2026-05-02 11:00:00');
+  assert.equal(evt903After.reported_purchase_date, '2026-05-01');
+  assert.equal(evt903After.occurred_at, '2026-05-01 00:00:00');
+  const meta903After = JSON.parse(evt903After.metadata_json);
+  assert.equal(meta903After.purchaseVerifiedAt, '2026-05-02T11:00:00.000Z');
+  assert.equal(meta903After.purchaseTimePrecision, 'date_only');
+});
+
 

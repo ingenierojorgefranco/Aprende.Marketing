@@ -1260,6 +1260,7 @@ export const createDreamhostOperation = async (userId, payload = {}, adminUserId
     try {
       await syncDreamhostOperationAnalyticsEvents(createdRows[0], {
         previousOperation: null,
+        isCreation: true,
         dbPool: pool
       });
     } catch (syncErr) {

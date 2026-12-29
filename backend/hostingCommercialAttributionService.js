@@ -785,27 +785,44 @@ export const resolveDreamhostHostingAttribution = async ({
   };
 };
 
-const resolveOperationVerificationTimestamp = (op, { previousOperation = null, isReconciliation = false, now }) => {
+/**
+ * Resuelve la marca temporal acreditada de verificación comercial (`purchase_verified_at`):
+ * - Nunca utiliza `updated_at`, `created_at` (fuera de creación en vivo), `reported_purchase_date`
+ *   ni la hora de conciliación como fecha inventada de verificación.
+ * - Fuentes acreditadas admitidas:
+ *   1. Campo explícito de verificación en la operación (`purchase_verified_at` / `verified_at`), si existe.
+ *   2. Campo existente `approved_at` de `dreamhost_operations`, si existe.
+ *   3. Transición en vivo (no conciliación) a estado `verified`: cambio real desde
+ *      `unverified`/`rejected` → `verified` o creación directa en vivo como `verified`.
+ * - Si no existe evidencia acreditada (ej. reconstrucción por conciliación sin `approved_at` ni
+ *   `purchase_verified_at`), devuelve `null` en lugar de inventar una fecha.
+ */
+export const resolveOperationVerificationTimestamp = (
+  op,
+  { previousOperation = null, isReconciliation = false, isCreation = false, now = new Date() } = {}
+) => {
+  if (!op) return null;
+
+  const explicitVerifiedAt = parseDateOrNull(op.purchase_verified_at || op.verified_at);
+  if (explicitVerifiedAt) return explicitVerifiedAt;
+
   const approvedAt = parseDateOrNull(op.approved_at);
   if (approvedAt) return approvedAt;
 
-  const wasPreviouslyVerified =
-    previousOperation && String(previousOperation.purchase_verification_status || '').toLowerCase() === 'verified';
+  if (!isReconciliation) {
+    const wasPreviouslyVerified =
+      previousOperation && String(previousOperation.purchase_verification_status || '').toLowerCase() === 'verified';
 
-  if (!isReconciliation && previousOperation && !wasPreviouslyVerified) {
-    return now;
+    if (previousOperation && !wasPreviouslyVerified) {
+      return parseDateOrNull(now) || new Date();
+    }
+
+    if (isCreation) {
+      return parseDateOrNull(op.created_at) || parseDateOrNull(now) || new Date();
+    }
   }
 
-  const updatedAt = parseDateOrNull(op.updated_at);
-  if (updatedAt) return updatedAt;
-
-  const createdAt = parseDateOrNull(op.created_at);
-  if (createdAt) return createdAt;
-
-  const reportedDate = normalizeDateOnlyOrNull(op.reported_purchase_date);
-  if (reportedDate) return new Date(`${reportedDate}T00:00:00.000Z`);
-
-  return now;
+  return null;
 };
 
 /**
@@ -817,13 +834,14 @@ const resolveOperationVerificationTimestamp = (op, { previousOperation = null, i
  *    con `purchaseTimePrecision: 'date_only'` y `occurredAtIsDateBoundary: true`,
  *    sin sustituirlo nunca por la fecha de edición (`updated_at`), conciliación ni procesamiento.
  * 3. Solo si no hay `reported_purchase_date`, recurre a `operationCreatedAt` antes que a
- *    `purchaseVerifiedAt`.
+ *    `purchaseVerifiedAt` (o `fallbackNow` si no existe ninguna fecha).
  */
 const resolvePurchaseOccurredAt = ({
   reportedPurchaseDate,
   purchaseTimestamp,
   operationCreatedAt = null,
-  purchaseVerifiedAt
+  purchaseVerifiedAt = null,
+  fallbackNow = new Date()
 }) => {
   if (purchaseTimestamp && hasExplicitTimeComponent(purchaseTimestamp)) {
     const exact = parseDateOrNull(purchaseTimestamp);
@@ -854,8 +872,17 @@ const resolvePurchaseOccurredAt = ({
     };
   }
 
+  const verifiedAt = parseDateOrNull(purchaseVerifiedAt);
+  if (verifiedAt) {
+    return {
+      occurredAt: verifiedAt,
+      purchaseTimePrecision: 'exact',
+      occurredAtIsDateBoundary: false
+    };
+  }
+
   return {
-    occurredAt: purchaseVerifiedAt,
+    occurredAt: parseDateOrNull(fallbackNow) || new Date(),
     purchaseTimePrecision: 'exact',
     occurredAtIsDateBoundary: false
   };
@@ -962,7 +989,8 @@ export const syncDreamhostOperationAnalyticsEvents = async (
     dbPool = pool,
     env = process.env,
     nowProvider = () => new Date(),
-    isReconciliation = false
+    isReconciliation = false,
+    isCreation = false
   } = {}
 ) => {
   if (!operationRow) {
@@ -1035,13 +1063,15 @@ export const syncDreamhostOperationAnalyticsEvents = async (
       const purchaseVerifiedAt = resolveOperationVerificationTimestamp(operationRow, {
         previousOperation,
         isReconciliation,
+        isCreation,
         now
       });
       const { occurredAt, purchaseTimePrecision, occurredAtIsDateBoundary } = resolvePurchaseOccurredAt({
         reportedPurchaseDate: operationRow.reported_purchase_date,
         purchaseTimestamp: operationRow.purchase_occurred_at || null,
         operationCreatedAt: operationRow.created_at || null,
-        purchaseVerifiedAt
+        purchaseVerifiedAt,
+        fallbackNow: now
       });
       const attribution = await getAttribution(purchaseVerifiedAt, { useOperationPurchaseDate: true });
       const isAttributedToHostingLanding = Boolean(attribution.visitSessionId && !attribution.consentAnalyticsRevoked);
@@ -1064,7 +1094,7 @@ export const syncDreamhostOperationAnalyticsEvents = async (
         approvedCommissionAmount,
         paidCommissionAmount,
         reportedPurchaseDate,
-        purchaseVerifiedAt: purchaseVerifiedAt.toISOString(),
+        purchaseVerifiedAt: purchaseVerifiedAt ? purchaseVerifiedAt.toISOString() : null,
         purchaseTimePrecision,
         occurredAtIsDateBoundary,
         approvedAt: approvedAtIso,
