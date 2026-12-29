@@ -13,6 +13,7 @@ import {
   TEMPORAL_ORDER_STATUSES,
   PRO_LINKAGE_TYPES,
   getHostingAttributionWindowDays,
+  normalizeSqlDateOnly,
   resolveDreamhostHostingAttribution,
   syncDreamhostOperationAnalyticsEvents,
   syncAdminManualProActivationHostingEvent,
@@ -227,7 +228,7 @@ const createPhase2MockDb = (seed = {}) => {
       const list = Array.from(state.operations.values())
         .filter((op) => {
           if (Number(op.id) <= cursorId) return false;
-          const d = (op.reported_purchase_date || String(op.created_at || '').slice(0, 10)).slice(0, 10);
+          const d = normalizeSqlDateOnly(op.reported_purchase_date) || normalizeSqlDateOnly(op.created_at) || '';
           if (fromDate && d < fromDate) return false;
           if (toDate && d > toDate) return false;
           return true;
@@ -1167,3 +1168,206 @@ test('Escenario 8 (rotación de código opaco y ventana configurable) + Escenari
     console.warn = originalWarn;
   }
 });
+
+test('Regresión mysql2 DATE como objeto JS Date: preserva fecha original 2026-05-01, precisión date_only, ediciones posteriores y atribución temporal', async () => {
+  // 1. Verificar normalización sin desplazamiento de zona horaria tanto para UTC midnight (timezone:'Z'),
+  //    medianoche local (timezone:'local') como cadenas SQL DATE.
+  const mysql2UtcDate = new Date(Date.UTC(2026, 4, 1)); // 2026-05-01T00:00:00.000Z
+  const mysql2LocalDate = new Date(2026, 4, 1, 0, 0, 0, 0); // 2026-05-01 00:00:00 hora local
+  assert.equal(normalizeSqlDateOnly(mysql2UtcDate), '2026-05-01');
+  assert.equal(normalizeSqlDateOnly(mysql2LocalDate), '2026-05-01');
+  assert.equal(normalizeSqlDateOnly('2026-05-01'), '2026-05-01');
+  assert.equal(normalizeSqlDateOnly('2026-05-01T00:00:00.000Z'), '2026-05-01');
+
+  // 2. Reproducción exacta del caso MySQL 8.0.46 reportado por Codex:
+  //    - Fecha original de compra (columna SQL DATE devuelta por mysql2 como JS Date): 2026-05-01
+  //    - Última edición de la operación: 2026-05-10
+  //    - Conciliación ejecutada el 2026-05-15
+  //    Tres usuarios para validar los tres casos temporales:
+  //      * Usuario 801: clic el MISMO día (2026-05-01 09:30) -> orden indeterminable => low / ambiguo (NO high)
+  //      * Usuario 802: clic el 2026-05-05 (después de compra 01/05, antes de edición 10/05) -> EXCLUIDO
+  //      * Usuario 803: clic día anterior (2026-04-30 21:00) + reported_purchase_date local Date -> high / confirmado
+  const { dbPool, state } = createPhase2MockDb({
+    sessions: [
+      {
+        visit_session_id: 'd1111111-1111-4111-8111-111111111801',
+        user_id: 801,
+        referral_code: 'amref_000000000801',
+        channel_code: 'youtube_ads',
+        consent_marketing: 1,
+        landing_version: 'v2_pro_offer',
+        first_event_at: new Date('2026-05-01T09:00:00.000Z'),
+        last_event_at: new Date('2026-05-01T09:35:00.000Z')
+      },
+      {
+        visit_session_id: 'd2222222-2222-4222-8222-222222222802',
+        user_id: 802,
+        referral_code: 'amref_000000000802',
+        channel_code: 'youtube_ads',
+        consent_marketing: 1,
+        landing_version: 'v2_pro_offer',
+        first_event_at: new Date('2026-05-05T10:00:00.000Z'),
+        last_event_at: new Date('2026-05-05T11:05:00.000Z')
+      },
+      {
+        visit_session_id: 'd3333333-3333-4333-8333-333333333803',
+        user_id: 803,
+        referral_code: 'amref_000000000803',
+        channel_code: 'youtube_ads',
+        consent_marketing: 1,
+        landing_version: 'v2_pro_offer',
+        first_event_at: new Date('2026-04-30T20:30:00.000Z'),
+        last_event_at: new Date('2026-04-30T21:05:00.000Z')
+      }
+    ],
+    events: [
+      {
+        event_uid: 'evt-mysql2-sameday-801',
+        event_name: 'hosting_outbound_click',
+        event_source: 'frontend',
+        event_status: 'active',
+        visit_session_id: 'd1111111-1111-4111-8111-111111111801',
+        user_id: 801,
+        referral_code: 'amref_000000000801',
+        occurred_at: new Date('2026-05-01T09:30:00.000Z')
+      },
+      {
+        event_uid: 'evt-mysql2-after-purchase-802',
+        event_name: 'hosting_outbound_click',
+        event_source: 'frontend',
+        event_status: 'active',
+        visit_session_id: 'd2222222-2222-4222-8222-222222222802',
+        user_id: 802,
+        referral_code: 'amref_000000000802',
+        occurred_at: new Date('2026-05-05T11:00:00.000Z')
+      },
+      {
+        event_uid: 'evt-mysql2-prior-day-803',
+        event_name: 'hosting_outbound_click',
+        event_source: 'frontend',
+        event_status: 'active',
+        visit_session_id: 'd3333333-3333-4333-8333-333333333803',
+        user_id: 803,
+        referral_code: 'amref_000000000803',
+        occurred_at: new Date('2026-04-30T21:00:00.000Z')
+      }
+    ],
+    operations: [
+      {
+        id: 801,
+        user_id: 801,
+        referral_code: 'amref_000000000801',
+        reported_purchase_date: mysql2UtcDate,
+        estimated_commission: 95,
+        actual_commission: 95,
+        currency: 'USD',
+        purchase_verification_status: 'verified',
+        commission_status: 'pending',
+        approved_at: null,
+        paid_at: null,
+        pro_activation_linked: 0,
+        created_at: new Date('2026-05-02T10:00:00.000Z'),
+        updated_at: new Date('2026-05-10T18:30:00.000Z')
+      },
+      {
+        id: 802,
+        user_id: 802,
+        referral_code: 'amref_000000000802',
+        reported_purchase_date: mysql2UtcDate,
+        estimated_commission: 95,
+        actual_commission: 95,
+        currency: 'USD',
+        purchase_verification_status: 'verified',
+        commission_status: 'pending',
+        approved_at: null,
+        paid_at: null,
+        pro_activation_linked: 0,
+        created_at: new Date('2026-05-02T10:00:00.000Z'),
+        updated_at: new Date('2026-05-10T18:30:00.000Z')
+      },
+      {
+        id: 803,
+        user_id: 803,
+        referral_code: 'amref_000000000803',
+        reported_purchase_date: mysql2LocalDate,
+        estimated_commission: 95,
+        actual_commission: 95,
+        currency: 'USD',
+        purchase_verification_status: 'verified',
+        commission_status: 'pending',
+        approved_at: null,
+        paid_at: null,
+        pro_activation_linked: 0,
+        created_at: new Date('2026-05-02T10:00:00.000Z'),
+        updated_at: new Date('2026-05-10T18:30:00.000Z')
+      }
+    ]
+  });
+
+  const reconciled = await reconcileHostingCommercialEvents({
+    dryRun: false,
+    dbPool,
+    nowProvider: () => new Date('2026-05-15T12:00:00.000Z')
+  });
+  assert.equal(reconciled.applied.purchaseEventsCreated, 3);
+  assert.equal(reconciled.applied.errors.length, 0);
+
+  // Caso 801: conserva fecha 2026-05-01, precisión date_only, y clic del mismo día NO recibe confianza alta
+  const evt801 = state.events.get('dreamhost_purchase_confirmed:op:801');
+  assert.ok(evt801);
+  assert.equal(evt801.reported_purchase_date, '2026-05-01');
+  assert.equal(evt801.occurred_at, '2026-05-01 00:00:00');
+  const meta801 = JSON.parse(evt801.metadata_json);
+  assert.equal(meta801.reportedPurchaseDate, '2026-05-01');
+  assert.equal(meta801.purchaseTimePrecision, 'date_only');
+  assert.equal(meta801.occurredAtIsDateBoundary, true);
+  assert.equal(meta801.attributionMatchMethod, ATTRIBUTION_MATCH_METHODS.SAME_DAY_OUTBOUND_CLICK_AMBIGUOUS);
+  assert.equal(meta801.attributionConfidence, ATTRIBUTION_CONFIDENCE_LEVELS.LOW);
+  assert.equal(meta801.temporalOrderStatus, TEMPORAL_ORDER_STATUSES.AMBIGUOUS_SAME_DAY_DATE_ONLY);
+  assert.equal(meta801.isVerifiedLandingConversion, false);
+
+  // Caso 802: clic del 05/05 (posterior a compra 01/05, anterior a edición 10/05) queda EXCLUIDO
+  const evt802 = state.events.get('dreamhost_purchase_confirmed:op:802');
+  assert.ok(evt802);
+  assert.equal(evt802.reported_purchase_date, '2026-05-01');
+  assert.equal(evt802.occurred_at, '2026-05-01 00:00:00');
+  assert.equal(evt802.visit_session_id, null);
+  const meta802 = JSON.parse(evt802.metadata_json);
+  assert.equal(meta802.purchaseTimePrecision, 'date_only');
+  assert.equal(meta802.attributionMatchMethod, ATTRIBUTION_MATCH_METHODS.UNATTRIBUTED_TO_HOSTING);
+  assert.equal(meta802.isVerifiedLandingConversion, false);
+
+  // Caso 803: reported_purchase_date como medianoche local de mysql2 + clic del día anterior -> 2026-05-01, date_only, high
+  const evt803 = state.events.get('dreamhost_purchase_confirmed:op:803');
+  assert.ok(evt803);
+  assert.equal(evt803.reported_purchase_date, '2026-05-01');
+  assert.equal(evt803.occurred_at, '2026-05-01 00:00:00');
+  const meta803 = JSON.parse(evt803.metadata_json);
+  assert.equal(meta803.purchaseTimePrecision, 'date_only');
+  assert.equal(meta803.occurredAtIsDateBoundary, true);
+  assert.equal(meta803.attributionConfidence, ATTRIBUTION_CONFIDENCE_LEVELS.HIGH);
+  assert.equal(meta803.temporalOrderStatus, TEMPORAL_ORDER_STATUSES.CONFIRMED_BEFORE_PURCHASE);
+  assert.equal(meta803.isVerifiedLandingConversion, true);
+
+  // 3. Una modificación posterior el 2026-05-20 NO debe alterar la fecha original ni su precisión date_only
+  const editedOp801 = {
+    ...state.operations.get(801),
+    commission_status: 'approved',
+    approved_at: new Date('2026-05-20T14:00:00.000Z'),
+    updated_at: new Date('2026-05-20T14:00:00.000Z')
+  };
+  await syncDreamhostOperationAnalyticsEvents(editedOp801, {
+    previousOperation: state.operations.get(801),
+    dbPool,
+    nowProvider: () => new Date('2026-05-20T14:05:00.000Z')
+  });
+  const evt801AfterEdit = state.events.get('dreamhost_purchase_confirmed:op:801');
+  assert.equal(evt801AfterEdit.reported_purchase_date, '2026-05-01');
+  assert.equal(evt801AfterEdit.occurred_at, '2026-05-01 00:00:00');
+  const meta801AfterEdit = JSON.parse(evt801AfterEdit.metadata_json);
+  assert.equal(meta801AfterEdit.reportedPurchaseDate, '2026-05-01');
+  assert.equal(meta801AfterEdit.purchaseTimePrecision, 'date_only');
+  assert.equal(meta801AfterEdit.occurredAtIsDateBoundary, true);
+  assert.equal(meta801AfterEdit.commissionApproved, true);
+});
+

@@ -119,10 +119,30 @@ const toIsoOrNull = (val) => {
 
 const toDateOnlyOrNull = (val) => {
   if (!val) return null;
-  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())) {
-    return val.trim();
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return null;
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const isUtcMidnight =
+      val.getUTCHours() === 0 &&
+      val.getUTCMinutes() === 0 &&
+      val.getUTCSeconds() === 0 &&
+      val.getUTCMilliseconds() === 0;
+    const isLocalMidnight =
+      val.getHours() === 0 &&
+      val.getMinutes() === 0 &&
+      val.getSeconds() === 0 &&
+      val.getMilliseconds() === 0;
+    if (isLocalMidnight && !isUtcMidnight) {
+      return `${val.getFullYear()}-${pad2(val.getMonth() + 1)}-${pad2(val.getDate())}`;
+    }
+    return `${val.getUTCFullYear()}-${pad2(val.getUTCMonth() + 1)}-${pad2(val.getUTCDate())}`;
   }
-  const d = val instanceof Date ? val : new Date(val);
+  const str = String(val).trim();
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(str);
+  if (match) {
+    return match[1];
+  }
+  const d = new Date(str);
   if (Number.isNaN(d.getTime())) return null;
   return d.toISOString().slice(0, 10);
 };
@@ -135,7 +155,14 @@ const formatSqlDateTime = (val) => {
 };
 
 const parseOptionalDate = (val, fieldLabel) => {
-  if (val === undefined || val === null || String(val).trim() === '') return null;
+  if (val === undefined || val === null || (typeof val === 'string' && val.trim() === '')) return null;
+  if (val instanceof Date) {
+    const normalized = toDateOnlyOrNull(val);
+    if (!normalized) {
+      throw new CommercialTrackingError(`Fecha inválida en ${fieldLabel}.`, 400, 'INVALID_DATE');
+    }
+    return normalized;
+  }
   const raw = String(val).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
     const d = new Date(`${raw}T00:00:00.000Z`);

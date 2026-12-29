@@ -100,17 +100,64 @@ const normalizeMoneyOrNull = (value) => {
   return Number.isFinite(n) ? Number(n.toFixed(2)) : null;
 };
 
-const normalizeDateOnlyOrNull = (value) => {
-  if (!value) return null;
-  if (value instanceof Date) {
-    if (Number.isNaN(value.getTime())) return null;
-    return value.toISOString().slice(0, 10);
-  }
-  const str = String(value).trim();
-  const match = /^(\d{4}-\d{2}-\d{2})/.exec(str);
-  return match ? match[1] : null;
+const isValidCalendarDateParts = (year, month, day) => {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  if (year < 1970 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  );
 };
 
+/**
+ * Normaliza un valor proveniente de una columna SQL `DATE` (como `reported_purchase_date`)
+ * a formato canónico `YYYY-MM-DD`, independientemente de si `mysql2` lo entrega como objeto
+ * JavaScript `Date` o como cadena, evitando desplazamientos por zona horaria:
+ * - Si `mysql2` usó `timezone: 'local'` en un proceso fuera de UTC (medianoche local ≠ medianoche UTC),
+ *   extrae los componentes locales para preservar el día calendario exacto.
+ * - Si `mysql2` usó `timezone: 'Z'` (medianoche UTC), extrae los componentes UTC.
+ * - Si recibe cadena `YYYY-MM-DD...`, extrae el prefijo de fecha sin pasar por `new Date()`.
+ */
+export const normalizeSqlDateOnly = (value) => {
+  if (!value) return null;
+  const pad2 = (n) => String(n).padStart(2, '0');
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    const isUtcMidnight =
+      value.getUTCHours() === 0 &&
+      value.getUTCMinutes() === 0 &&
+      value.getUTCSeconds() === 0 &&
+      value.getUTCMilliseconds() === 0;
+    const isLocalMidnight =
+      value.getHours() === 0 &&
+      value.getMinutes() === 0 &&
+      value.getSeconds() === 0 &&
+      value.getMilliseconds() === 0;
+
+    if (isLocalMidnight && !isUtcMidnight) {
+      return `${value.getFullYear()}-${pad2(value.getMonth() + 1)}-${pad2(value.getDate())}`;
+    }
+    return `${value.getUTCFullYear()}-${pad2(value.getUTCMonth() + 1)}-${pad2(value.getUTCDate())}`;
+  }
+  const str = String(value).trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(str);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!isValidCalendarDateParts(year, month, day)) return null;
+  return `${match[1]}-${match[2]}-${match[3]}`;
+};
+
+const normalizeDateOnlyOrNull = normalizeSqlDateOnly;
+
+/**
+ * Evalúa si un campo semánticamente `DATETIME`/`TIMESTAMP` (como `purchase_occurred_at`)
+ * contiene una hora explícita acreditada. Nunca debe usarse para inferir hora sobre una
+ * columna SQL `DATE`, ya que `mysql2` devuelve columnas `DATE` como objetos JS `Date`.
+ */
 const hasExplicitTimeComponent = (value) => {
   if (!value) return false;
   if (value instanceof Date) return !Number.isNaN(value.getTime());
@@ -198,9 +245,11 @@ const resolveTemporalBounds = ({
     }
   }
 
-  // 2. Si existe reported_purchase_date (DATE sin hora)
+  // 2. Si existe reported_purchase_date (columna SQL DATE, sin hora de compra acreditada):
+  //    siempre se clasifica como `date_only`, independientemente de si mysql2 devolvió
+  //    un objeto JS Date o una cadena 'YYYY-MM-DD'.
   const dateOnly = normalizeDateOnlyOrNull(reportedPurchaseDate);
-  if (dateOnly && !hasExplicitTimeComponent(reportedPurchaseDate)) {
+  if (dateOnly) {
     const dayStartUtc = new Date(`${dateOnly}T00:00:00.000Z`);
     const dayEndUtc = new Date(`${dateOnly}T23:59:59.999Z`);
     const strictPriorCutoff = new Date(dayStartUtc.getTime() - 1); // Día anterior 23:59:59.999Z
@@ -223,12 +272,11 @@ const resolveTemporalBounds = ({
     };
   }
 
-  // 3. Caso sin reported_purchase_date date-only: usar timestamp exacto (referenceDate / created_at / now)
-  const exactRef =
-    parseDateOrNull(reportedPurchaseDate) ||
-    parseDateOrNull(referenceDate) ||
-    parseDateOrNull(operationCreatedAt) ||
-    now;
+  // 3. Caso sin reported_purchase_date ni purchaseTimestamp: usar el timestamp comercial más
+  //    temprano disponible (evitando expandir la ventana hacia una fecha posterior de edición)
+  const exactCandidates = [parseDateOrNull(operationCreatedAt), parseDateOrNull(referenceDate)].filter(Boolean);
+  exactCandidates.sort((a, b) => a.getTime() - b.getTime());
+  const exactRef = exactCandidates[0] || now;
 
   return {
     purchaseTimePrecision: 'exact',
@@ -761,12 +809,22 @@ const resolveOperationVerificationTimestamp = (op, { previousOperation = null, i
 };
 
 /**
- * Determina `occurred_at` sin inventar horas arbitrarias:
- * - Si solo se conoce `reported_purchase_date` (DATE), usa `YYYY-MM-DD 00:00:00` (límite de día UTC)
- *   y señala `occurredAtIsDateBoundary: true`, `purchaseTimePrecision: 'date_only'`.
- * - Si hay hora exacta (o no hay `reported_purchase_date`), usa la marca temporal exacta real.
+ * Determina `occurred_at` diferenciando según la semántica y el tipo SQL original:
+ * 1. Si existe un campo `DATETIME`/`TIMESTAMP` explícito con hora de compra acreditada
+ *    (`purchaseTimestamp`), usa esa marca temporal exacta (`purchaseTimePrecision: 'exact'`).
+ * 2. Si existe `reported_purchase_date` (columna SQL `DATE`, devuelva `mysql2` un objeto
+ *    `Date` o una cadena), conserva SIEMPRE ese día calendario en `YYYY-MM-DD 00:00:00Z`
+ *    con `purchaseTimePrecision: 'date_only'` y `occurredAtIsDateBoundary: true`,
+ *    sin sustituirlo nunca por la fecha de edición (`updated_at`), conciliación ni procesamiento.
+ * 3. Solo si no hay `reported_purchase_date`, recurre a `operationCreatedAt` antes que a
+ *    `purchaseVerifiedAt`.
  */
-const resolvePurchaseOccurredAt = ({ reportedPurchaseDate, purchaseTimestamp, purchaseVerifiedAt }) => {
+const resolvePurchaseOccurredAt = ({
+  reportedPurchaseDate,
+  purchaseTimestamp,
+  operationCreatedAt = null,
+  purchaseVerifiedAt
+}) => {
   if (purchaseTimestamp && hasExplicitTimeComponent(purchaseTimestamp)) {
     const exact = parseDateOrNull(purchaseTimestamp);
     if (exact) {
@@ -779,11 +837,20 @@ const resolvePurchaseOccurredAt = ({ reportedPurchaseDate, purchaseTimestamp, pu
   }
 
   const dateOnly = normalizeDateOnlyOrNull(reportedPurchaseDate);
-  if (dateOnly && !hasExplicitTimeComponent(reportedPurchaseDate)) {
+  if (dateOnly) {
     return {
       occurredAt: new Date(`${dateOnly}T00:00:00.000Z`),
       purchaseTimePrecision: 'date_only',
       occurredAtIsDateBoundary: true
+    };
+  }
+
+  const createdAt = parseDateOrNull(operationCreatedAt);
+  if (createdAt) {
+    return {
+      occurredAt: createdAt,
+      purchaseTimePrecision: 'exact',
+      occurredAtIsDateBoundary: false
     };
   }
 
@@ -973,6 +1040,7 @@ export const syncDreamhostOperationAnalyticsEvents = async (
       const { occurredAt, purchaseTimePrecision, occurredAtIsDateBoundary } = resolvePurchaseOccurredAt({
         reportedPurchaseDate: operationRow.reported_purchase_date,
         purchaseTimestamp: operationRow.purchase_occurred_at || null,
+        operationCreatedAt: operationRow.created_at || null,
         purchaseVerifiedAt
       });
       const attribution = await getAttribution(purchaseVerifiedAt, { useOperationPurchaseDate: true });
@@ -1116,7 +1184,7 @@ export const syncDreamhostOperationAnalyticsEvents = async (
     if (proActivationLinked) {
       const subRow = await fetchSubscriptionContext(dbPool, userId, proSubscriptionId);
       const subStartDate = parseDateOrNull(subRow?.start_date || subRow?.created_at);
-      const fallbackOpDate = parseDateOrNull(operationRow.updated_at || operationRow.created_at);
+      const fallbackOpDate = parseDateOrNull(operationRow.created_at || operationRow.updated_at);
       const wasPreviouslyLinked = Boolean(
         previousOperation &&
           (previousOperation.pro_activation_linked === 1 || previousOperation.pro_activation_linked === true)
