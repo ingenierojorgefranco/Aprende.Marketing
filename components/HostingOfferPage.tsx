@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
@@ -23,6 +23,13 @@ import {
 import { User } from '../types';
 import { api } from '../services/api';
 import { trackPersonalizedSupportAccess } from '../services/commercialActivityTracker';
+import { hasAnalyticsConsent, subscribeConsentChange } from '../services/consentManager';
+import {
+  hostingAnalytics,
+  HostingSectionKey,
+  HostingWhatsAppIntent,
+  normalizeHostingPagePath,
+} from '../services/hostingAnalyticsClient';
 import {
   buildDreamhostGenericAffiliateLink,
   DREAMHOST_SOURCES,
@@ -39,6 +46,7 @@ import {
 } from '../config/hostingOfferContent';
 import { HostingOfferCountdownBanner } from './HostingOfferCountdownBanner';
 import { HostingOfferReviews } from './HostingOfferReviews';
+import { HostingTrackedYouTubePlayer } from './HostingTrackedYouTubePlayer';
 
 interface HostingOfferPageProps {
   user: User | null;
@@ -60,11 +68,20 @@ const isSafeDreamhostLink = (candidate: unknown): candidate is string => {
 
 const SUPPORT_WHATSAPP_NUMBER = '34641941902';
 
-const MAIN_VIDEO_EMBED_URL =
-  'https://www.youtube.com/embed/BLsUomgV88c?rel=0&modestbranding=1';
+const MAIN_VIDEO_ID = 'BLsUomgV88c';
+const HOW_TO_BUY_VIDEO_ID = '_Tr7My6cYD0';
 
-const HOW_TO_BUY_VIDEO_EMBED_URL =
-  'https://www.youtube.com/embed/_Tr7My6cYD0?autoplay=1&rel=0&modestbranding=1';
+const TRACKED_HOSTING_SECTIONS: ReadonlyArray<{ key: HostingSectionKey; order: number }> = [
+  { key: 'hero', order: 1 },
+  { key: 'pro_tools', order: 2 },
+  { key: 'benefits', order: 3 },
+  { key: 'comparison', order: 4 },
+  { key: 'methodology', order: 5 },
+  { key: 'how_it_works', order: 6 },
+  { key: 'reviews', order: 7 },
+  { key: 'faq', order: 8 },
+  { key: 'final_cta', order: 9 },
+];
 
 const renderToolIcon = (iconKey: HostingOfferToolItem['iconKey']) => {
   switch (iconKey) {
@@ -87,7 +104,19 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
   const location = useLocation();
   const [isHowToBuyOpen, setIsHowToBuyOpen] = useState(false);
   const [personalizedHostingUrl, setPersonalizedHostingUrl] = useState<string | null>(null);
+  const [linkResolutionReady, setLinkResolutionReady] = useState<boolean>(() => !user?.id);
   const [openFaqId, setOpenFaqId] = useState<string | null>(HOSTING_OFFER_FAQS[0]?.id || null);
+  const [analyticsConsentGranted, setAnalyticsConsentGranted] = useState<boolean>(() =>
+    hasAnalyticsConsent()
+  );
+
+  const sectionRefs = useRef<Partial<Record<HostingSectionKey, HTMLElement | null>>>({});
+  const setSectionRef = useCallback(
+    (sectionKey: HostingSectionKey) => (el: HTMLElement | null) => {
+      sectionRefs.current[sectionKey] = el;
+    },
+    []
+  );
 
   const firstName = useMemo(() => {
     const raw = user?.name?.trim();
@@ -101,12 +130,22 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
   }, [user?.email]);
 
   useEffect(() => {
+    setAnalyticsConsentGranted(hasAnalyticsConsent());
+    const unsubscribe = subscribeConsentChange((prefs) => {
+      setAnalyticsConsentGranted(prefs.status === 'granted' && prefs.analytics === true);
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
     if (!user?.id) {
       setPersonalizedHostingUrl(null);
+      setLinkResolutionReady(true);
       return;
     }
 
     let cancelled = false;
+    setLinkResolutionReady(false);
     api
       .getMyDreamhostHostingLink()
       .then((res) => {
@@ -121,6 +160,11 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
         if (!cancelled) {
           // Fallback seguro al enlace genérico si falla la recuperación personalizada
           setPersonalizedHostingUrl(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLinkResolutionReady(true);
         }
       });
 
@@ -174,7 +218,110 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
     };
   }, [isHowToBuyOpen]);
 
+  // Inicializa la sesión comercial propia solo con consentimiento de analítica
+  useEffect(() => {
+    if (!analyticsConsentGranted || !linkResolutionReady) return;
+
+    const explicitEntrySource =
+      location.state && typeof location.state === 'object' && 'entrySource' in location.state
+        ? String((location.state as { entrySource?: string }).entrySource || '')
+        : null;
+
+    hostingAnalytics.initVisit({
+      pagePath: normalizeHostingPagePath(location.pathname),
+      hasPersonalizedLink: Boolean(personalizedHostingUrl),
+      countdownActive: true,
+      explicitEntrySource,
+      authenticatedUserId: user?.id ?? null,
+    });
+
+    if (user?.id) {
+      void hostingAnalytics.stitchSessionIfNeeded(user.id);
+    }
+  }, [
+    analyticsConsentGranted,
+    linkResolutionReady,
+    location.pathname,
+    location.state,
+    personalizedHostingUrl,
+    user?.id,
+  ]);
+
+  // Seguimiento de secciones mediante IntersectionObserver sin duplicados por sesión
+  useEffect(() => {
+    if (!analyticsConsentGranted || typeof IntersectionObserver === 'undefined') return;
+
+    const orderByKey = new Map<HostingSectionKey, number>(
+      TRACKED_HOSTING_SECTIONS.map((item) => [item.key, item.order])
+    );
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const viewportH = typeof window !== 'undefined' ? window.innerHeight || 720 : 720;
+        const minVisiblePx = Math.min(180, viewportH * 0.3);
+
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const isMeaningfullyVisible =
+            entry.intersectionRatio >= 0.2 || entry.intersectionRect.height >= minVisiblePx;
+          if (!isMeaningfullyVisible) continue;
+
+          const sectionKey = entry.target.getAttribute('data-analytics-section') as
+            | HostingSectionKey
+            | null;
+          if (!sectionKey) continue;
+
+          const sectionOrder = orderByKey.get(sectionKey);
+          if (sectionOrder) {
+            hostingAnalytics.trackSectionView(sectionKey, sectionOrder);
+            observer.unobserve(entry.target);
+          }
+        }
+      },
+      { threshold: [0, 0.05, 0.1, 0.2, 0.35] }
+    );
+
+    for (const { key } of TRACKED_HOSTING_SECTIONS) {
+      const el = sectionRefs.current[key];
+      if (el) {
+        observer.observe(el);
+      }
+    }
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [analyticsConsentGranted]);
+
+  // Envío seguro de eventos pendientes al ocultar pestaña o salir de la página
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void hostingAnalytics.flush({ urgent: true, isUnload: true });
+      }
+    };
+
+    const handlePageHide = () => {
+      void hostingAnalytics.flush({ urgent: true, isUnload: true });
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      void hostingAnalytics.flush({ urgent: true });
+    };
+  }, []);
+
   const handleGoToLogin = () => {
+    hostingAnalytics.trackCtaClick({
+      elementKey: 'cta_top_nav_login',
+      ctaType: 'internal',
+      placement: 'top_nav',
+      linkMode: 'internal',
+    });
     if (typeof window !== 'undefined') {
       const targetPath = location.pathname === '/oferta' ? '/oferta' : '/hosting';
       localStorage.setItem('pre_login_redirect', targetPath);
@@ -182,17 +329,67 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
     navigate('/login');
   };
 
-  const scrollToSection = (sectionId: string) => {
+  const scrollToSection = (sectionId: string, placement: 'top_nav' | 'hero' | 'footer' = 'top_nav') => {
+    const normalizedId = sectionId.replace(/[^a-z0-9_]+/gi, '_').toLowerCase();
+    hostingAnalytics.trackCtaClick({
+      elementKey: `cta_${placement}_${normalizedId}`,
+      ctaType: 'anchor',
+      placement,
+      linkMode: 'internal',
+    });
     const el = document.getElementById(sectionId);
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
 
-  const handlePrimaryOfferClick = () => {
+  const handleDreamhostOutboundClick = (
+    placement: 'top_nav' | 'hero' | 'comparison' | 'final_cta' | 'how_to_buy_modal'
+  ) => {
     if (user?.id) {
       trackPersonalizedSupportAccess('hosting_dreamhost_cta');
     }
+    hostingAnalytics.trackOutboundClick({
+      elementKey: `outbound_${placement}`,
+      placement,
+      destinationUrl: hostingUrl,
+      linkMode: personalizedHostingUrl ? 'personalized' : 'generic',
+      targetBlank: true,
+    });
+  };
+
+  const handleOpenHowToBuyModal = (placement: 'hero' | 'how_it_works' | 'final_cta') => {
+    hostingAnalytics.trackCtaClick({
+      elementKey: `cta_${placement}_how_to_buy`,
+      ctaType: 'modal',
+      placement,
+      linkMode: 'internal',
+    });
+    setIsHowToBuyOpen(true);
+  };
+
+  const handleWhatsAppClick = (
+    placement: 'hero' | 'how_it_works' | 'final_cta',
+    intent: HostingWhatsAppIntent
+  ) => {
+    if (user?.id) {
+      trackPersonalizedSupportAccess(
+        intent === 'activation' ? 'hosting_whatsapp_activate' : 'hosting_whatsapp_help'
+      );
+    }
+    hostingAnalytics.trackWhatsAppClick({
+      elementKey: `whatsapp_${placement}_${intent}`,
+      intent,
+      placement,
+    });
+  };
+
+  const handleToggleFaq = (faqId: string, faqIndex: number) => {
+    const willOpen = openFaqId !== faqId;
+    if (willOpen) {
+      hostingAnalytics.trackFaqOpen(faqId, faqIndex);
+    }
+    setOpenFaqId(willOpen ? faqId : null);
   };
 
   return (
@@ -204,7 +401,15 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
         <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4">
           <button
             type="button"
-            onClick={() => navigate(user ? '/dashboard' : '/')}
+            onClick={() => {
+              hostingAnalytics.trackCtaClick({
+                elementKey: 'cta_top_nav_brand',
+                ctaType: 'internal',
+                placement: 'top_nav',
+                linkMode: 'internal',
+              });
+              navigate(user ? '/dashboard' : '/');
+            }}
             className="flex items-center gap-2.5 text-left group cursor-pointer shrink-0"
           >
             <div className="w-10 h-8 bg-[#FF5A1F] rounded-lg flex items-center justify-center font-black text-white text-sm tracking-tight shadow-md shadow-[#FF5A1F]/25 group-hover:brightness-110 transition">
@@ -218,35 +423,35 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
           <nav className="hidden lg:flex items-center gap-7 text-base font-medium text-zinc-200">
             <button
               type="button"
-              onClick={() => scrollToSection('que-es')}
+              onClick={() => scrollToSection('que-es', 'top_nav')}
               className="hover:text-white transition-colors cursor-pointer"
             >
               Qué es
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection('que-incluye')}
+              onClick={() => scrollToSection('que-incluye', 'top_nav')}
               className="hover:text-white transition-colors cursor-pointer"
             >
               Qué incluye
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection('como-funciona')}
+              onClick={() => scrollToSection('como-funciona', 'top_nav')}
               className="hover:text-white transition-colors cursor-pointer"
             >
               Cómo funciona
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection('resenas')}
+              onClick={() => scrollToSection('resenas', 'top_nav')}
               className="hover:text-white transition-colors cursor-pointer"
             >
               Opiniones
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection('preguntas')}
+              onClick={() => scrollToSection('preguntas', 'top_nav')}
               className="hover:text-white transition-colors cursor-pointer"
             >
               Preguntas
@@ -257,7 +462,15 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
             {user ? (
               <button
                 type="button"
-                onClick={() => navigate('/dashboard')}
+                onClick={() => {
+                  hostingAnalytics.trackCtaClick({
+                    elementKey: 'cta_top_nav_dashboard',
+                    ctaType: 'internal',
+                    placement: 'top_nav',
+                    linkMode: 'internal',
+                  });
+                  navigate('/dashboard');
+                }}
                 className="inline-flex items-center gap-1.5 text-sm sm:text-base font-semibold text-zinc-200 hover:text-white transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4 text-[#FF5A1F]" />
@@ -278,7 +491,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
               href={hostingUrl}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={handlePrimaryOfferClick}
+              onClick={() => handleDreamhostOutboundClick('top_nav')}
               className="inline-flex items-center justify-center px-4 sm:px-5 py-2.5 rounded-xl bg-[#FF5A1F] hover:bg-[#FF6D2E] text-white font-bold text-sm sm:text-base tracking-tight shadow-md shadow-[#FF5A1F]/25 transition-colors whitespace-nowrap"
             >
               Activar mi Plan PRO
@@ -291,7 +504,11 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
         {/* ================================================================= */}
         {/* BAND 1: DARK ATMOSPHERIC HERO                                     */}
         {/* ================================================================= */}
-        <section className="relative bg-[#0B0B0C] overflow-hidden">
+        <section
+          ref={setSectionRef('hero')}
+          data-analytics-section="hero"
+          className="relative bg-[#0B0B0C] overflow-hidden"
+        >
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -top-24 -left-24 w-[620px] h-[520px] bg-amber-600/12 rounded-full blur-[140px]"
@@ -312,12 +529,12 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                 <HostingOfferCountdownBanner />
 
                 <div className="w-full rounded-2xl overflow-hidden bg-[#121318] border border-white/12 shadow-[0_24px_75px_rgba(0,0,0,0.68)] aspect-video">
-                  <iframe
-                    src={MAIN_VIDEO_EMBED_URL}
+                  <HostingTrackedYouTubePlayer
+                    videoId={MAIN_VIDEO_ID}
+                    placement="hero_main_video"
                     title="¡Hagamos realidad tu negocio digital! - Aprende.Marketing"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                    referrerPolicy="strict-origin-when-cross-origin"
-                    allowFullScreen
+                    autoplay={false}
+                    trackingEnabled={analyticsConsentGranted}
                     className="w-full h-full border-0"
                   />
                 </div>
@@ -328,7 +545,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                 {/* Verified Rating Summary */}
                 <button
                   type="button"
-                  onClick={() => scrollToSection('resenas')}
+                  onClick={() => scrollToSection('resenas', 'hero')}
                   className="inline-flex items-center gap-3 text-left group cursor-pointer w-fit focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A1F] rounded-lg"
                 >
                   <div className="flex -space-x-2">
@@ -405,7 +622,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                     href={hostingUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={handlePrimaryOfferClick}
+                    onClick={() => handleDreamhostOutboundClick('hero')}
                     className="w-full py-4 sm:py-[1.125rem] px-6 rounded-xl bg-[#FF5A1F] hover:bg-[#FF6D2E] active:scale-[0.99] text-white font-black text-lg sm:text-xl tracking-tight shadow-[0_14px_38px_rgba(255,90,31,0.36)] hover:shadow-[0_18px_46px_rgba(255,90,31,0.5)] transition-all duration-200 flex items-center justify-center gap-2.5 group"
                   >
                     <span>Activar mi Plan PRO</span>
@@ -415,7 +632,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <button
                       type="button"
-                      onClick={() => setIsHowToBuyOpen(true)}
+                      onClick={() => handleOpenHowToBuyModal('hero')}
                       className="inline-flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl text-base font-bold text-zinc-100 hover:text-white border border-white/15 hover:border-white/30 bg-white/[0.04] hover:bg-white/[0.08] transition-colors cursor-pointer"
                     >
                       <PlayCircle className="w-5 h-5 text-[#FF5A1F] shrink-0" />
@@ -426,9 +643,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                       href={helpWhatsappUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      onClick={() =>
-                        user?.id && trackPersonalizedSupportAccess('hosting_whatsapp_help')
-                      }
+                      onClick={() => handleWhatsAppClick('hero', 'doubts')}
                       className="inline-flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl text-base font-bold text-emerald-300 hover:text-white border border-emerald-500/40 hover:border-emerald-400 bg-emerald-500/[0.08] hover:bg-emerald-500/15 transition-colors"
                     >
                       <MessageCircle className="w-5 h-5 text-[#25D366] shrink-0" />
@@ -450,7 +665,11 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
         >
           <div className="max-w-7xl mx-auto px-4 sm:px-8 space-y-14 sm:space-y-16">
             {/* Full-width Intro Block on top + Full-width 5 Editorial Tool Cards underneath */}
-            <div className="space-y-10">
+            <div
+              ref={setSectionRef('pro_tools')}
+              data-analytics-section="pro_tools"
+              className="space-y-10"
+            >
               <div className="w-full space-y-4">
                 <p className="text-sm font-extrabold uppercase tracking-[0.18em] text-[#FF5A1F]">
                   Crea, comunica y vende
@@ -490,6 +709,8 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
             {/* Full 9-Benefit Checklist */}
             <div
               id="que-incluye"
+              ref={setSectionRef('benefits')}
+              data-analytics-section="benefits"
               className="scroll-mt-24 pt-12 border-t border-[#E6DDD1]"
             >
               <div className="rounded-3xl bg-white border border-[#E6DDD1] shadow-[0_12px_36px_rgba(20,16,12,0.05)] p-7 sm:p-11">
@@ -523,6 +744,8 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
         {/* ================================================================= */}
         <section
           id="comparativa"
+          ref={setSectionRef('comparison')}
+          data-analytics-section="comparison"
           className="scroll-mt-16 bg-[#0C0C0E] text-white py-16 sm:py-24"
         >
           <div className="max-w-7xl mx-auto px-4 sm:px-8 space-y-10">
@@ -626,7 +849,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                   href={hostingUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={handlePrimaryOfferClick}
+                  onClick={() => handleDreamhostOutboundClick('comparison')}
                   className="mt-7 w-full py-4 px-5 rounded-xl bg-[#FF5A1F] hover:bg-[#FF6D2E] text-white font-black text-lg tracking-tight flex items-center justify-center gap-2 transition-colors"
                 >
                   <span>Activar esta promoción</span>
@@ -662,7 +885,11 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
         {/* ================================================================= */}
         {/* BAND 4: EDITORIAL DARK SPLIT BAND — METODOLOGÍA Y ACOMPAÑAMIENTO  */}
         {/* ================================================================= */}
-        <section className="relative bg-[#09090B] border-y border-white/[0.06] overflow-hidden">
+        <section
+          ref={setSectionRef('methodology')}
+          data-analytics-section="methodology"
+          className="relative bg-[#09090B] border-y border-white/[0.06] overflow-hidden"
+        >
           <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 items-center">
             <div className="lg:col-span-6 relative h-[320px] sm:h-[420px] lg:h-[560px] w-full overflow-hidden">
               <img
@@ -723,6 +950,8 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
         {/* ================================================================= */}
         <section
           id="como-funciona"
+          ref={setSectionRef('how_it_works')}
+          data-analytics-section="how_it_works"
           className="scroll-mt-16 bg-[#FBF7F2] text-[#171615] py-16 sm:py-24 border-b border-[#E9E0D5]"
         >
           <div className="max-w-7xl mx-auto px-4 sm:px-8 space-y-14">
@@ -757,7 +986,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                   </p>
                   <button
                     type="button"
-                    onClick={() => setIsHowToBuyOpen(true)}
+                    onClick={() => handleOpenHowToBuyModal('how_it_works')}
                     className="mt-3.5 inline-flex items-center gap-2 text-base font-bold text-[#FF5A1F] hover:underline w-fit cursor-pointer"
                   >
                     <PlayCircle className="w-5 h-5" />
@@ -826,9 +1055,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                 href={activateWhatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={() =>
-                  user?.id && trackPersonalizedSupportAccess('hosting_whatsapp_activate')
-                }
+                onClick={() => handleWhatsAppClick('how_it_works', 'activation')}
                 className="shrink-0 inline-flex items-center justify-center gap-2.5 py-4 px-8 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-extrabold text-lg shadow-lg shadow-emerald-950/50 transition-all active:scale-[0.98]"
               >
                 <MessageCircle className="w-6 h-6 shrink-0" />
@@ -841,7 +1068,11 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
         {/* ================================================================= */}
         {/* BAND 6: DARK REVIEWS BAND — OPINIONES DE LA COMUNIDAD (FACEBOOK)  */}
         {/* ================================================================= */}
-        <section className="bg-[#0C0C0E] text-white py-16 sm:py-24">
+        <section
+          ref={setSectionRef('reviews')}
+          data-analytics-section="reviews"
+          className="bg-[#0C0C0E] text-white py-16 sm:py-24"
+        >
           <div className="max-w-5xl mx-auto px-4 sm:px-8">
             <HostingOfferReviews reviews={HOSTING_OFFER_REVIEWS} />
           </div>
@@ -855,7 +1086,11 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
           className="scroll-mt-16 bg-[#FBF7F2] text-[#171615] py-16 sm:py-24"
         >
           <div className="max-w-7xl mx-auto px-4 sm:px-8 space-y-16">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+            <div
+              ref={setSectionRef('faq')}
+              data-analytics-section="faq"
+              className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start"
+            >
               <div className="lg:col-span-4 space-y-3.5">
                 <p className="text-sm font-extrabold uppercase tracking-[0.18em] text-[#FF5A1F]">
                   Preguntas frecuentes
@@ -870,13 +1105,13 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
               </div>
 
               <div className="lg:col-span-8 divide-y divide-[#E5DCCF] border-y border-[#E5DCCF]">
-                {HOSTING_OFFER_FAQS.map((faq) => {
+                {HOSTING_OFFER_FAQS.map((faq, index) => {
                   const isOpen = openFaqId === faq.id;
                   return (
                     <div key={faq.id} className="py-5 sm:py-6">
                       <button
                         type="button"
-                        onClick={() => setOpenFaqId(isOpen ? null : faq.id)}
+                        onClick={() => handleToggleFaq(faq.id, index + 1)}
                         aria-expanded={isOpen}
                         className="w-full flex items-center justify-between gap-4 text-left cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A1F] rounded-lg py-1"
                       >
@@ -899,7 +1134,11 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
             </div>
 
             {/* Closing Dark-to-Orange Gradient CTA Banner */}
-            <div className="relative overflow-hidden rounded-3xl bg-[#0D0C0C] text-white p-8 sm:p-11 lg:px-12 lg:py-12 shadow-[0_24px_60px_rgba(20,14,10,0.28)] border border-black/15">
+            <div
+              ref={setSectionRef('final_cta')}
+              data-analytics-section="final_cta"
+              className="relative overflow-hidden rounded-3xl bg-[#0D0C0C] text-white p-8 sm:p-11 lg:px-12 lg:py-12 shadow-[0_24px_60px_rgba(20,14,10,0.28)] border border-black/15"
+            >
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute -left-20 top-1/2 -translate-y-1/2 w-80 h-80 rounded-full bg-[#FF5A1F]/40 blur-[90px]"
@@ -927,7 +1166,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                   <div className="flex flex-wrap items-center gap-4 pt-1">
                     <button
                       type="button"
-                      onClick={() => setIsHowToBuyOpen(true)}
+                      onClick={() => handleOpenHowToBuyModal('final_cta')}
                       className="inline-flex items-center gap-2 text-base font-semibold text-zinc-200 hover:text-white transition-colors cursor-pointer"
                     >
                       <PlayCircle className="w-5 h-5 text-[#FF5A1F]" />
@@ -938,9 +1177,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                       href={helpWhatsappUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      onClick={() =>
-                        user?.id && trackPersonalizedSupportAccess('hosting_whatsapp_help')
-                      }
+                      onClick={() => handleWhatsAppClick('final_cta', 'doubts')}
                       className="inline-flex items-center gap-2 text-base font-semibold text-emerald-300 hover:text-white transition-colors"
                     >
                       <MessageCircle className="w-5 h-5 text-[#25D366]" />
@@ -954,7 +1191,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                     href={hostingUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={handlePrimaryOfferClick}
+                    onClick={() => handleDreamhostOutboundClick('final_cta')}
                     className="w-full lg:w-auto inline-flex items-center justify-center gap-2.5 py-4 sm:py-5 px-8 rounded-xl bg-[#FF5A1F] hover:bg-[#FF6D2E] active:scale-[0.99] text-white font-black text-lg sm:text-xl tracking-tight shadow-[0_14px_38px_rgba(255,90,31,0.42)] transition-all group whitespace-nowrap"
                   >
                     <span>Activar mi Plan PRO</span>
@@ -984,7 +1221,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
           <div className="flex flex-wrap items-center justify-center gap-4 text-zinc-300">
             <button
               type="button"
-              onClick={() => scrollToSection('que-es')}
+              onClick={() => scrollToSection('que-es', 'footer')}
               className="hover:text-white transition-colors cursor-pointer"
             >
               Qué es
@@ -992,7 +1229,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
             <span className="text-zinc-700">|</span>
             <button
               type="button"
-              onClick={() => scrollToSection('que-incluye')}
+              onClick={() => scrollToSection('que-incluye', 'footer')}
               className="hover:text-white transition-colors cursor-pointer"
             >
               Qué incluye
@@ -1000,7 +1237,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
             <span className="text-zinc-700">|</span>
             <button
               type="button"
-              onClick={() => scrollToSection('como-funciona')}
+              onClick={() => scrollToSection('como-funciona', 'footer')}
               className="hover:text-white transition-colors cursor-pointer"
             >
               Cómo funciona
@@ -1008,7 +1245,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
             <span className="text-zinc-700">|</span>
             <button
               type="button"
-              onClick={() => scrollToSection('preguntas')}
+              onClick={() => scrollToSection('preguntas', 'footer')}
               className="hover:text-white transition-colors cursor-pointer"
             >
               Preguntas
@@ -1074,12 +1311,12 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
             </div>
 
             <div className="bg-black aspect-video w-full">
-              <iframe
-                src={HOW_TO_BUY_VIDEO_EMBED_URL}
+              <HostingTrackedYouTubePlayer
+                videoId={HOW_TO_BUY_VIDEO_ID}
+                placement="purchase_guide_modal_video"
                 title="Cómo comprar tu Hosting en DreamHost"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                referrerPolicy="strict-origin-when-cross-origin"
-                allowFullScreen
+                autoplay={true}
+                trackingEnabled={analyticsConsentGranted}
                 className="w-full h-full border-0"
               />
             </div>
@@ -1092,7 +1329,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                 href={hostingUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={handlePrimaryOfferClick}
+                onClick={() => handleDreamhostOutboundClick('how_to_buy_modal')}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 py-3 px-6 rounded-xl bg-[#FF5A1F] hover:bg-[#FF6D2E] text-white font-bold text-base transition-colors"
               >
                 <span>Activar mi Plan PRO</span>

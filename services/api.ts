@@ -4,6 +4,11 @@ import { buildDreamhostGenericAffiliateLink, DREAMHOST_SOURCES } from "../shared
 import { MOCK_USER, MOCK_PROJECTS, MOCK_PAGES, MOCK_ARTICLES, MOCK_LEADS, MOCK_CREDENTIALS, MOCK_COURSES, MOCK_COMMENTS, MOCK_CRM_CONTACTS, MOCK_CRM_ACTIVITIES, MOCK_NEWS, MOCK_EMAIL_SEQUENCES, MOCK_EMAIL_MESSAGES, MOCK_MASTER_STRATEGY, MOCK_PROJECT_HOOKS } from "./mockData";
 import { ProjectMasterStrategy } from "./strategySchema";
 import { RegistrationAttributionPayload, consumeAttributionAfterRegistration, clearStoredAttribution } from "./attributionTracker";
+import {
+  clearHostingAnalyticsSessionOnLogout,
+  getPendingHostingSessionForAuth,
+  markHostingSessionStitched,
+} from "./hostingAnalyticsClient";
 
 // --- HELPER PARA OBTENER BASE URL ---
 const getBaseUrl = () => {
@@ -677,12 +682,20 @@ export const api = {
           }
       }
 
+      const hostingSession = getPendingHostingSessionForAuth();
       const user = await fetchWithFallback('/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password })
+          body: JSON.stringify({
+            email,
+            password,
+            ...(hostingSession ? { hostingSession } : {}),
+          })
       });
       if (user.token) localStorage.setItem('plataformadeventacom_token', user.token);
+      if (hostingSession && user?.user?.id) {
+        markHostingSessionStitched(user.user.id);
+      }
       clearStoredAttribution();
       clearCache();
       return user.user;
@@ -703,12 +716,19 @@ export const api = {
           clearCache();
           return MOCK_USER;
       }
+      const hostingSession = getPendingHostingSessionForAuth();
       const user = await fetchWithFallback('/auth/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
+          body: JSON.stringify({
+            ...payload,
+            ...(hostingSession ? { hostingSession } : {}),
+          })
       });
       if (user.token) localStorage.setItem('plataformadeventacom_token', user.token);
+      if (hostingSession && user?.user?.id) {
+        markHostingSessionStitched(user.user.id);
+      }
       consumeAttributionAfterRegistration();
       clearCache();
       return user.user;
@@ -717,6 +737,7 @@ export const api = {
   logout: async (): Promise<void> => {
       clearCache();
       clearStoredAttribution();
+      clearHostingAnalyticsSessionOnLogout();
       try {
         const keysToRemove: string[] = [];
         for (let i = 0; i < sessionStorage.length; i++) {

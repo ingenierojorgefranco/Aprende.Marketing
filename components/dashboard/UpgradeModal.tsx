@@ -12,6 +12,7 @@ import {
   trackFreePlanLimitReached,
   trackPersonalizedSupportAccess
 } from '../../services/commercialActivityTracker';
+import { markHostingEntryHint } from '../../services/hostingAnalyticsClient';
 
 interface UpgradeModalProps {
   isOpen: boolean;
@@ -366,7 +367,10 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                         href="/hosting"
                         target="_blank"
                         rel="noopener noreferrer"
-                        onClick={() => trackPersonalizedSupportAccess('upgrade_modal_dreamhost')}
+                        onClick={() => {
+                          markHostingEntryHint('upgrade_modal');
+                          trackPersonalizedSupportAccess('upgrade_modal_dreamhost');
+                        }}
                         className="w-full py-3.5 px-5 rounded-xl bg-[#00DF8F] hover:bg-[#19f0a3] text-black font-black text-sm sm:text-base transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 shadow-lg shadow-[#00DF8F]/25 active:scale-[0.98]"
                       >
                         <span>Ver beneficio de $87</span>

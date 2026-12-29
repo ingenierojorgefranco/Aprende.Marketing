@@ -100,6 +100,8 @@ export const ALLOWED_VIDEO_MILESTONES = new Set([25, 50, 75]);
 export const ALLOWED_SECTION_KEYS = new Set([
   'hero',
   'countdown',
+  'pro_tools',
+  'benefits',
   'what_you_get',
   'comparison',
   'methodology',

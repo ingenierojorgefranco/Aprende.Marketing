@@ -1,5 +1,10 @@
 // services/auth.ts
 import { clearStoredAttribution, consumeAttributionAfterRegistration } from './attributionTracker';
+import {
+  clearHostingAnalyticsSessionOnLogout,
+  getPendingHostingSessionForAuth,
+  markHostingSessionStitched,
+} from './hostingAnalyticsClient';
 
 // Helper robusto para obtener la URL base del backend
 const getApiBaseUrl = (): string => {
@@ -64,10 +69,14 @@ export interface LoginCredentials {
 export const login = async (
   credentials: LoginCredentials
 ): Promise<LoginResponse> => {
+  const hostingSession = getPendingHostingSessionForAuth();
   const res = await fetch(`${API_URL}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(credentials),
+    body: JSON.stringify({
+      ...credentials,
+      ...(hostingSession ? { hostingSession } : {}),
+    }),
   });
 
   if (!res.ok) {
@@ -79,6 +88,9 @@ export const login = async (
 
   // Guardar token en localStorage y limpiar atribución residual del navegador compartido
   authStorage.setToken(data.token);
+  if (hostingSession && data?.user?.id) {
+    markHostingSessionStitched(data.user.id);
+  }
   clearStoredAttribution();
 
   return data;
@@ -93,10 +105,14 @@ export const register = async (payload: {
   password: string;
   role?: string;
 }): Promise<LoginResponse> => {
+  const hostingSession = getPendingHostingSessionForAuth();
   const res = await fetch(`${API_URL}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      ...payload,
+      ...(hostingSession ? { hostingSession } : {}),
+    }),
   });
 
   if (!res.ok) {
@@ -107,6 +123,9 @@ export const register = async (payload: {
   const data = (await res.json()) as LoginResponse;
 
   authStorage.setToken(data.token);
+  if (hostingSession && data?.user?.id) {
+    markHostingSessionStitched(data.user.id);
+  }
   consumeAttributionAfterRegistration();
 
   return data;
@@ -141,6 +160,7 @@ export const getCurrentUser = async (): Promise<AuthUser | null> => {
 export const logout = () => {
   authStorage.clearToken();
   clearStoredAttribution();
+  clearHostingAnalyticsSessionOnLogout();
   try {
     const keysToRemove: string[] = [];
     for (let i = 0; i < sessionStorage.length; i++) {

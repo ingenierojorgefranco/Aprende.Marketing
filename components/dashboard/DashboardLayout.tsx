@@ -10,6 +10,7 @@ import { NewsHistoryModal } from './NewsHistoryModal';
 import { getCurrentUser } from '../../services/auth';
 import { WaitlistView } from './WaitlistView';
 import { WhatsAppPromptModal, WHATSAPP_GROUP_URL, markWhatsAppGroupJoined } from './WhatsAppPhoneCapture';
+import { markHostingEntryHint } from '../../services/hostingAnalyticsClient';
 
 // Lazy Load User Profile Modal
 const UserProfileModal = React.lazy(() => import('./UserProfileModal'));
@@ -919,6 +920,7 @@ export const DashboardLayout = ({
                                         href="/hosting"
                                         target="_blank"
                                         rel="noopener noreferrer"
+                                        onClick={() => markHostingEntryHint('dashboard_banner')}
                                         className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl bg-[#00DF8F] hover:bg-[#19f0a3] text-black font-extrabold text-xs transition-all cursor-pointer active:scale-[0.98] whitespace-nowrap shadow-md shadow-[#00DF8F]/20"
                                     >
                                         <span>Ver beneficio</span>

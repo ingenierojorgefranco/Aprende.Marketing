@@ -27,6 +27,11 @@ import {
   getBiMasterProjectsPerformance,
   getBiUserProjects
 } from '../biMasterProjectsService.js';
+import {
+  getBiHostingFunnel,
+  getBiHostingEngagement,
+  getBiHostingAttribution
+} from '../biHostingService.js';
 
 /**
  * Fase 3 & Fase 4 — Rutas de la API Empresarial BI de Solo Lectura (`/api/bi/v1/*`).
@@ -456,6 +461,34 @@ export const createBiRouter = ({
     }
   });
 
+  // Fase 4 — Analítica comercial de `/hosting` y `/oferta` (solo lectura bajo BI_API_SERVICE_TOKEN)
+  router.get('/hosting/funnel', async (req, res) => {
+    try {
+      const data = await getBiHostingFunnel(req.query, dbPool);
+      return res.json(data);
+    } catch (err) {
+      return handleBiError(res, err, '/hosting/funnel');
+    }
+  });
+
+  router.get('/hosting/engagement', async (req, res) => {
+    try {
+      const data = await getBiHostingEngagement(req.query, dbPool);
+      return res.json(data);
+    } catch (err) {
+      return handleBiError(res, err, '/hosting/engagement');
+    }
+  });
+
+  router.get('/hosting/attribution', async (req, res) => {
+    try {
+      const data = await getBiHostingAttribution(req.query, dbPool);
+      return res.json(data);
+    } catch (err) {
+      return handleBiError(res, err, '/hosting/attribution');
+    }
+  });
+
   // Fallback 404 específico dentro de /api/bi/v1/*
   router.use((_req, res) => {
     return res.status(404).json({
@@ -469,7 +502,10 @@ export const createBiRouter = ({
         '/api/bi/v1/activation',
         '/api/bi/v1/dreamhost',
         '/api/bi/v1/master-projects',
-        '/api/bi/v1/master-projects/performance'
+        '/api/bi/v1/master-projects/performance',
+        '/api/bi/v1/hosting/funnel',
+        '/api/bi/v1/hosting/engagement',
+        '/api/bi/v1/hosting/attribution'
       ]
     });
   });
