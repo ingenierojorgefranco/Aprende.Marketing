@@ -523,24 +523,8 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
           />
 
           <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-8 pt-8 sm:pt-12 lg:pt-14 pb-16 lg:pb-20">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-11 items-start">
-              {/* Left Column: Countdown Banner full width on top + Main Video */}
-              <div className="lg:col-span-7 space-y-5">
-                <HostingOfferCountdownBanner />
-
-                <div className="w-full rounded-2xl overflow-hidden bg-[#121318] border border-white/12 shadow-[0_24px_75px_rgba(0,0,0,0.68)] aspect-video">
-                  <HostingTrackedYouTubePlayer
-                    videoId={MAIN_VIDEO_ID}
-                    placement="hero_main_video"
-                    title="¡Hagamos realidad tu negocio digital! - Aprende.Marketing"
-                    autoplay={false}
-                    trackingEnabled={analyticsConsentGranted}
-                    className="w-full h-full border-0"
-                  />
-                </div>
-              </div>
-
-              {/* Right Column: Reviews Strip above OFERTA ESPECIAL + Headline + Bullets + CTAs */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start lg:items-center">
+              {/* Left Column: Reviews Strip + Offer Headline + Price Anchoring + Bullets + CTAs */}
               <div className="lg:col-span-5 flex flex-col gap-5">
                 {/* Verified Rating Summary */}
                 <button
@@ -596,7 +580,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                   <span className="text-2xl sm:text-3xl font-bold text-zinc-400 line-through decoration-zinc-500">
                     $297 USD
                   </span>
-                  <span className="inline-flex items-center px-4 py-1.5 rounded-lg bg-[#FF5A1F] text-white text-sm sm:text-base font-extrabold uppercase tracking-wide shadow-md shadow-[#FF5A1F]/25">
+                  <span className="inline-flex items-center px-4 py-1.5 rounded-lg bg-[#FF5A1F] text-white text-sm sm:text-base font-extrabold uppercase tracking-wide shadow-md shadow-[#FF5A1F]/25 whitespace-nowrap">
                     Ahorra $210 USD
                   </span>
                 </div>
@@ -623,7 +607,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => handleDreamhostOutboundClick('hero')}
-                    className="w-full py-4 sm:py-[1.125rem] px-6 rounded-xl bg-[#FF5A1F] hover:bg-[#FF6D2E] active:scale-[0.99] text-white font-black text-lg sm:text-xl tracking-tight shadow-[0_14px_38px_rgba(255,90,31,0.36)] hover:shadow-[0_18px_46px_rgba(255,90,31,0.5)] transition-all duration-200 flex items-center justify-center gap-2.5 group"
+                    className="w-full py-4 sm:py-[1.125rem] px-6 rounded-xl bg-[#FF5A1F] hover:bg-[#FF6D2E] active:scale-[0.99] text-white font-black text-lg sm:text-xl tracking-tight shadow-[0_14px_38px_rgba(255,90,31,0.36)] hover:shadow-[0_18px_46px_rgba(255,90,31,0.5)] transition-all duration-200 flex items-center justify-center gap-2.5 group whitespace-nowrap"
                   >
                     <span>Activar mi Plan PRO</span>
                     <ArrowRight className="w-5 h-5 transition-transform duration-200 group-hover:translate-x-1 shrink-0" />
@@ -633,7 +617,7 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                     <button
                       type="button"
                       onClick={() => handleOpenHowToBuyModal('hero')}
-                      className="inline-flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl text-base font-bold text-zinc-100 hover:text-white border border-white/15 hover:border-white/30 bg-white/[0.04] hover:bg-white/[0.08] transition-colors cursor-pointer"
+                      className="inline-flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl text-base font-bold text-zinc-100 hover:text-white border border-white/15 hover:border-white/30 bg-white/[0.04] hover:bg-white/[0.08] transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <PlayCircle className="w-5 h-5 text-[#FF5A1F] shrink-0" />
                       <span>Cómo comprar</span>
@@ -644,12 +628,28 @@ export const HostingOfferPage: React.FC<HostingOfferPageProps> = ({ user }) => {
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => handleWhatsAppClick('hero', 'doubts')}
-                      className="inline-flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl text-base font-bold text-emerald-300 hover:text-white border border-emerald-500/40 hover:border-emerald-400 bg-emerald-500/[0.08] hover:bg-emerald-500/15 transition-colors"
+                      className="inline-flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl text-base font-bold text-emerald-300 hover:text-white border border-emerald-500/40 hover:border-emerald-400 bg-emerald-500/[0.08] hover:bg-emerald-500/15 transition-colors whitespace-nowrap"
                     >
                       <MessageCircle className="w-5 h-5 text-[#25D366] shrink-0" />
                       <span>¿Dudas? Escríbeme</span>
                     </a>
                   </div>
+                </div>
+              </div>
+
+              {/* Right Column (wider): Countdown Banner on top + Main Video */}
+              <div className="lg:col-span-7 space-y-5">
+                <HostingOfferCountdownBanner />
+
+                <div className="w-full rounded-2xl overflow-hidden bg-[#121318] border border-white/12 shadow-[0_24px_75px_rgba(0,0,0,0.68)] aspect-video">
+                  <HostingTrackedYouTubePlayer
+                    videoId={MAIN_VIDEO_ID}
+                    placement="hero_main_video"
+                    title="¡Hagamos realidad tu negocio digital! - Aprende.Marketing"
+                    autoplay={false}
+                    trackingEnabled={analyticsConsentGranted}
+                    className="w-full h-full border-0"
+                  />
                 </div>
               </div>
             </div>

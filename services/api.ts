@@ -1,5 +1,11 @@
 
 import { LandingPage, Lead, GeneratedPageContent, Article, User, Project, PlanLimits, Course, Comment, CourseLesson, Plan, SystemLog, UserUsageStats, StrategyJSON, CRMContact, CRMActivity, DashboardNews, EmailSequence, EmailMessage, WhatsAppLaunch, SupportTicket, ProjectHook, ProjectCarousel, MasterStepVideo, UserAttribution, AdminUserAttributionResponse, UserCommercialActivity, AdminUserCommercialActivityResponse, UserCommercialTracking, AdminUserCommercialTrackingResponse, DreamhostOperation, DreamhostOperationPayload } from "../types";
+import type {
+  HostingFunnelResponse,
+  HostingEngagementResponse,
+  HostingAttributionResponse,
+  AdminUserCommercialIntelligenceResponse
+} from "../types/commercialIntelligence";
 import { buildDreamhostGenericAffiliateLink, DREAMHOST_SOURCES } from "../shared/dreamhostAffiliateLink";
 import { MOCK_USER, MOCK_PROJECTS, MOCK_PAGES, MOCK_ARTICLES, MOCK_LEADS, MOCK_CREDENTIALS, MOCK_COURSES, MOCK_COMMENTS, MOCK_CRM_CONTACTS, MOCK_CRM_ACTIVITIES, MOCK_NEWS, MOCK_EMAIL_SEQUENCES, MOCK_EMAIL_MESSAGES, MOCK_MASTER_STRATEGY, MOCK_PROJECT_HOOKS } from "./mockData";
 import { ProjectMasterStrategy } from "./strategySchema";
@@ -2046,6 +2052,103 @@ export const api = {
         return {
             tracking: (res?.tracking as UserCommercialTracking | null) ?? null
         };
+    },
+
+    getAdminHostingFunnel: async (
+        params: Record<string, string | number | null | undefined> = {}
+    ): Promise<HostingFunnelResponse> => {
+        const qs = new URLSearchParams();
+        Object.entries(params).forEach(([k, v]) => {
+            if (v !== undefined && v !== null && String(v).trim() !== '') {
+                qs.set(k, String(v).trim());
+            }
+        });
+        const suffix = qs.toString() ? `?${qs.toString()}` : '';
+        const res = await fetch(`${API_URL}/admin/commercial-intelligence/hosting/funnel${suffix}`, {
+            method: 'GET',
+            headers: getAuthHeaders()
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            const err: any = new Error(body?.error || `Error ${res.status} al consultar el embudo comercial.`);
+            err.status = res.status;
+            err.code = body?.code || 'HTTP_ERROR';
+            throw err;
+        }
+        return body as HostingFunnelResponse;
+    },
+
+    getAdminHostingEngagement: async (
+        params: Record<string, string | number | null | undefined> = {}
+    ): Promise<HostingEngagementResponse> => {
+        const qs = new URLSearchParams();
+        Object.entries(params).forEach(([k, v]) => {
+            if (v !== undefined && v !== null && String(v).trim() !== '') {
+                qs.set(k, String(v).trim());
+            }
+        });
+        const suffix = qs.toString() ? `?${qs.toString()}` : '';
+        const res = await fetch(`${API_URL}/admin/commercial-intelligence/hosting/engagement${suffix}`, {
+            method: 'GET',
+            headers: getAuthHeaders()
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            const err: any = new Error(body?.error || `Error ${res.status} al consultar el engagement comercial.`);
+            err.status = res.status;
+            err.code = body?.code || 'HTTP_ERROR';
+            throw err;
+        }
+        return body as HostingEngagementResponse;
+    },
+
+    getAdminHostingAttribution: async (
+        params: Record<string, string | number | null | undefined> = {}
+    ): Promise<HostingAttributionResponse> => {
+        const qs = new URLSearchParams();
+        Object.entries(params).forEach(([k, v]) => {
+            if (v !== undefined && v !== null && String(v).trim() !== '') {
+                qs.set(k, String(v).trim());
+            }
+        });
+        const suffix = qs.toString() ? `?${qs.toString()}` : '';
+        const res = await fetch(`${API_URL}/admin/commercial-intelligence/hosting/attribution${suffix}`, {
+            method: 'GET',
+            headers: getAuthHeaders()
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            const err: any = new Error(body?.error || `Error ${res.status} al consultar la atribución comercial.`);
+            err.status = res.status;
+            err.code = body?.code || 'HTTP_ERROR';
+            throw err;
+        }
+        return body as HostingAttributionResponse;
+    },
+
+    getAdminUserCommercialIntelligence: async (
+        userId: string | number,
+        params: Record<string, string | number | null | undefined> = {}
+    ): Promise<AdminUserCommercialIntelligenceResponse> => {
+        const qs = new URLSearchParams();
+        Object.entries(params).forEach(([k, v]) => {
+            if (v !== undefined && v !== null && String(v).trim() !== '') {
+                qs.set(k, String(v).trim());
+            }
+        });
+        const suffix = qs.toString() ? `?${qs.toString()}` : '';
+        const res = await fetch(`${API_URL}/admin/users/${encodeURIComponent(String(userId))}/commercial-intelligence${suffix}`, {
+            method: 'GET',
+            headers: getAuthHeaders()
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            const err: any = new Error(body?.error || `Error ${res.status} al consultar la inteligencia comercial del usuario.`);
+            err.status = res.status;
+            err.code = body?.code || 'HTTP_ERROR';
+            throw err;
+        }
+        return body as AdminUserCommercialIntelligenceResponse;
     },
 
     updateAdminUserWhatsappContact: async (

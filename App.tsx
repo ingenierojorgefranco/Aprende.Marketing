@@ -89,6 +89,11 @@ import { AdminHotmartPanel } from "./components/dashboard/admin/AdminHotmartPane
 ////////// Importación del Panel de Novedades - 07/06/2025 10:00 //////////
 import { AdminNews } from "./components/dashboard/admin/AdminNews";
 ////////// Fin de actualización - 07/06/2025 10:00 //////////
+const AdminCommercialIntelligencePage = React.lazy(() =>
+  import("./components/dashboard/admin/commercial-intelligence/AdminCommercialIntelligencePage").then((m) => ({
+    default: m.AdminCommercialIntelligencePage,
+  }))
+);
 
 // Dashboard Training
 import { AcademyCatalog } from "./components/dashboard/training/AcademyCatalog";
@@ -694,6 +699,20 @@ const App: React.FC = () => {
           {/* ////////// Ruta del Panel de Novedades - 07/06/2025 10:00 ////////// */}
           <Route path="admin/news" element={<AdminRoute><AdminNews /></AdminRoute>} />
           {/* ////////// Fin de actualización - 07/06/2025 10:00 ////////// */}
+          <Route
+            path="admin/commercial-intelligence"
+            element={<AdminRoute><Navigate to="/dashboard/admin/commercial-intelligence/hosting" replace /></AdminRoute>}
+          />
+          <Route
+            path="admin/commercial-intelligence/hosting"
+            element={
+              <AdminRoute>
+                <Suspense fallback={<EmpiezaRouteFallback />}>
+                  <AdminCommercialIntelligencePage />
+                </Suspense>
+              </AdminRoute>
+            }
+          />
 
           {/* ACADEMIA */}
           <Route path="training" element={<AcademyCatalog />} />

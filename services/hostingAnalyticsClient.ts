@@ -117,7 +117,7 @@ interface StoredEntryHint {
   ts: number;
 }
 
-export const HOSTING_LANDING_VERSION = 'v2_pro_offer';
+export const HOSTING_LANDING_VERSION = 'v2_pro_offer_video_right';
 export const HOSTING_SESSION_STORAGE_KEY = 'am_hosting_visit_session_v1';
 export const HOSTING_VISITOR_STORAGE_KEY = 'am_hosting_visitor_id_v1';
 export const HOSTING_ENTRY_HINT_KEY = 'am_hosting_entry_hint_v1';

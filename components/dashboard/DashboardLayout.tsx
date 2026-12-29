@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
 import { User, Plan } from '../../types';
 ////////// Adición de iconos HelpCircle, Send y CheckCircle para el sistema de ayuda - 05/06/2025 10:00 //////////
-import { LayoutDashboard, PlusCircle, MessageSquare, MessageCircle, Mail, LogOut, FileText, Menu, X, ChevronDown, ChevronRight, ChevronLeft, PenTool, Wrench, BookOpen, List, Briefcase, Plus, Database, Shield, GraduationCap, PlayCircle, Bot, Video, Users, Sparkles, Crown, CreditCard, Settings, Loader2, Activity, Wifi, WifiOff, Eye, ShoppingCart, HelpCircle, Send, CheckCircle, Newspaper, Layers, Rocket, Smartphone, Zap, Bell, ChevronsUpDown, RefreshCw, User as UserIcon, Gift, ArrowRight } from 'lucide-react';
+import { LayoutDashboard, PlusCircle, MessageSquare, MessageCircle, Mail, LogOut, FileText, Menu, X, ChevronDown, ChevronRight, ChevronLeft, PenTool, Wrench, BookOpen, List, Briefcase, Plus, Database, Shield, GraduationCap, PlayCircle, Bot, Video, Users, Sparkles, Crown, CreditCard, Settings, Loader2, Activity, Wifi, WifiOff, Eye, ShoppingCart, HelpCircle, Send, CheckCircle, Newspaper, Layers, Rocket, Smartphone, Zap, Bell, ChevronsUpDown, RefreshCw, User as UserIcon, Gift, ArrowRight, BarChart3 } from 'lucide-react';
 import { Link, useLocation, useNavigate, Outlet, useSearchParams } from 'react-router-dom';
 import { api } from '../../services/api';
 import { UpgradeModal } from './UpgradeModal';
@@ -63,6 +63,9 @@ export const DashboardLayout = ({
     // Categoría: Academia / Entrenamiento
     if (pathname.startsWith('/dashboard/training')) return 'training';
     
+    // Categoría: Inteligencia Comercial (Admin)
+    if (pathname.startsWith('/dashboard/admin/commercial-intelligence')) return 'commercial-intelligence';
+
     // Categoría: Administración
     if (pathname.startsWith('/dashboard/admin')) return 'admin';
     
@@ -85,6 +88,7 @@ export const DashboardLayout = ({
   // Función auxiliar para determinar si un sub-ítem específico debe estar activo basándose en rutas relacionadas
   const isSubItemActive = (subPath: string, currentPath: string) => {
     if (currentPath === subPath) return true;
+    if (subPath === '/dashboard/admin') return currentPath === '/dashboard/admin';
     
     // Lógica para Mis Proyectos
     if (subPath === '/dashboard/projects' && currentPath.startsWith('/dashboard/projects/')) return true;
@@ -364,6 +368,10 @@ export const DashboardLayout = ({
             { label: 'WhatsApp Lanzamientos', path: '/dashboard/whatsapp-launch', icon: Smartphone }
           ]
         }] : []),
+        { id: 'commercial-intelligence', label: 'Inteligencia Comercial', icon: BarChart3, adminOnly: true, subItems: [
+              { label: 'Rendimiento de Hosting y Plan PRO', path: '/dashboard/admin/commercial-intelligence/hosting', icon: Activity }
+          ]
+        },
         { id: 'admin', label: 'Administración', icon: Shield, adminOnly: true, subItems: [
               { label: 'Usuarios', path: '/dashboard/admin', icon: Users },
               { label: 'Tickets de Soporte', path: '/dashboard/admin?tab=tickets', icon: HelpCircle },

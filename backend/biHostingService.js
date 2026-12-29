@@ -76,23 +76,23 @@ export const PHASE3_SECTIONS_CATALOG = Object.freeze([
   { sectionKey: 'final_cta', sectionOrder: 9, label: 'Oferta final' }
 ]);
 
-const LEGACY_SECTION_LABELS = Object.freeze({
+export const LEGACY_SECTION_LABELS = Object.freeze({
   countdown: 'Contador de oferta (legado)',
   what_you_get: 'Qué incluye (legado)'
 });
 
-const VIDEO_PLACEMENT_LABELS = Object.freeze({
+export const VIDEO_PLACEMENT_LABELS = Object.freeze({
   hero_main_video: 'Vídeo principal de oferta (Hero)',
   purchase_guide_modal_video: 'Vídeo guía de compra (Modal)'
 });
 
-const ORIGIN_TYPE_LABELS = Object.freeze({
+export const ORIGIN_TYPE_LABELS = Object.freeze({
   internal: 'Origen interno (app Aprende Marketing)',
   external: 'Origen externo o directo',
   unknown: 'Origen desconocido'
 });
 
-const ENTRY_SOURCE_LABELS = Object.freeze({
+export const ENTRY_SOURCE_LABELS = Object.freeze({
   upgrade_modal: 'Modal de mejora (UpgradeModal)',
   dashboard_banner: 'Banner del panel (Dashboard)',
   internal_nav: 'Navegación interna',
@@ -101,14 +101,14 @@ const ENTRY_SOURCE_LABELS = Object.freeze({
   unknown: 'Desconocido'
 });
 
-const DEVICE_LABELS = Object.freeze({
+export const DEVICE_LABELS = Object.freeze({
   mobile: 'Móvil',
   tablet: 'Tablet',
   desktop: 'Escritorio',
   unknown: 'Desconocido'
 });
 
-const AUTH_STATE_LABELS = Object.freeze({
+export const AUTH_STATE_LABELS = Object.freeze({
   authenticated_entry: 'Usuario autenticado al entrar',
   anonymous_stitched: 'Visitante anónimo autenticado después (stitched)',
   anonymous_visitor: 'Visitante anónimo'
@@ -536,7 +536,7 @@ const resolveMoneyNumber = (val) => {
   return Number.isFinite(n) ? round2(n) : null;
 };
 
-const extractCommissionDetails = (eventRow, meta) => {
+export const extractCommissionDetails = (eventRow, meta) => {
   const currencyRaw = eventRow.dh_currency || meta.currency || 'USD';
   const currency = String(currencyRaw).trim().toUpperCase() || 'USD';
 
@@ -578,7 +578,7 @@ const extractCommissionDetails = (eventRow, meta) => {
   };
 };
 
-const aggregateCommissionsByCurrency = (purchaseEntries) => {
+export const aggregateCommissionsByCurrency = (purchaseEntries) => {
   const map = new Map();
 
   for (const entry of purchaseEntries) {
@@ -632,7 +632,7 @@ const aggregateCommissionsByCurrency = (purchaseEntries) => {
  * y activaciones PRO por `pro_subscription_id` (priorizando vínculo explícito sobre inferido)
  * para garantizar cero doble conteo incluso ante inconsistencias históricas.
  */
-const deduplicateBackendCommercialEvents = (rawEvents) => {
+export const deduplicateBackendCommercialEvents = (rawEvents) => {
   const purchaseByKey = new Map();
   const proByKey = new Map();
 

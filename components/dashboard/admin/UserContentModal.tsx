@@ -4,7 +4,8 @@ import { api } from '../../../services/api';
 import { UserAttributionCard } from './UserAttributionCard';
 import { UserCommercialActivityCard } from './UserCommercialActivityCard';
 import { UserCommercialTrackingPanel } from './UserCommercialTrackingPanel';
-import { X, ChevronDown, ChevronUp, Folder, FileText, Globe, Eye, Loader2, Trash2, Mail, Smartphone, Zap, CreditCard, Power, Edit, Check, Calendar, User as UserIcon, Shield, MapPin, Target, Award, Clock, HelpCircle, BookOpen, Megaphone, Activity, Briefcase } from 'lucide-react';
+import { UserCommercialIntelligencePanel } from './UserCommercialIntelligencePanel';
+import { X, ChevronDown, ChevronUp, Folder, FileText, Globe, Eye, Loader2, Trash2, Mail, Smartphone, Zap, CreditCard, Power, Edit, Check, Calendar, User as UserIcon, Shield, MapPin, Target, Award, Clock, HelpCircle, BookOpen, Megaphone, Activity, Briefcase, BarChart3 } from 'lucide-react';
 
 ////////// Actualización: Creación de archivo independiente para carga dinámica - 05/06/2025 21:30 //////////
 const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdated?: () => void }> = ({ user, onClose, onUserUpdated }) => {
@@ -30,7 +31,7 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
         carousels: any[] | null;
     }>({ attribution: null, attributionDiagnostic: null, attributionLoaded: false, attributionError: null, commercialActivity: null, commercialLoaded: false, commercialError: null, commercialTracking: null, trackingLoaded: false, trackingError: null, plans: null, systemPlans: null, projects: null, pages: null, articles: null, emails: null, whatsapp: null, hooks: null, carousels: null });
 
-    const [expandedSection, setExpandedSection] = useState<'user-data' | 'attribution' | 'commercial' | 'tracking' | 'plans' | 'projects' | 'pages' | 'articles' | 'emails' | 'whatsapp' | 'hooks' | 'carousels' | null>(null);
+    const [expandedSection, setExpandedSection] = useState<'user-data' | 'attribution' | 'commercial' | 'tracking' | 'commercial-intelligence' | 'plans' | 'projects' | 'pages' | 'articles' | 'emails' | 'whatsapp' | 'hooks' | 'carousels' | null>(null);
     const [loadingSection, setLoadingSection] = useState<string | null>(null);
 
     const formatRelativeTime = (dateInput: any) => {
@@ -108,7 +109,7 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
         }
     };
 
-    const toggleSection = async (section: 'user-data' | 'attribution' | 'commercial' | 'tracking' | 'plans' | 'projects' | 'pages' | 'articles' | 'emails' | 'whatsapp' | 'hooks' | 'carousels') => {
+    const toggleSection = async (section: 'user-data' | 'attribution' | 'commercial' | 'tracking' | 'commercial-intelligence' | 'plans' | 'projects' | 'pages' | 'articles' | 'emails' | 'whatsapp' | 'hooks' | 'carousels') => {
         if (expandedSection === section) {
             setExpandedSection(null);
             return;
@@ -116,7 +117,7 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
 
         setExpandedSection(section);
 
-        if (section === 'user-data') return;
+        if (section === 'user-data' || section === 'commercial-intelligence') return;
 
         if (section === 'attribution') {
             if (!loadedData.attributionLoaded) {
@@ -621,6 +622,28 @@ const UserContentModal: React.FC<{ user: User, onClose: () => void, onUserUpdate
                                         setLoadedData(prev => ({ ...prev, commercialTracking: next, trackingLoaded: true, trackingError: null }))
                                     }
                                 />
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Inteligencia Comercial Individual (/hosting y /oferta) */}
+                    <div className="border border-[#FF5A1F]/35 rounded-xl overflow-hidden">
+                        <button
+                            onClick={() => toggleSection('commercial-intelligence')}
+                            className="w-full flex items-center justify-between p-4 bg-gray-800 hover:bg-gray-750 transition text-left"
+                        >
+                            <div className="flex items-center gap-3 font-bold text-white">
+                                <BarChart3 className="w-5 h-5 text-[#FF5A1F]" /> Inteligencia Comercial
+                                <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-[#FF5A1F]/15 text-[#FF8C61] border border-[#FF5A1F]/30">
+                                    /hosting · Plan PRO
+                                </span>
+                            </div>
+                            {expandedSection === 'commercial-intelligence' ? <ChevronUp className="w-5 h-5 text-gray-400" /> : <ChevronDown className="w-5 h-5 text-gray-400" />}
+                        </button>
+
+                        {expandedSection === 'commercial-intelligence' && (
+                            <div className="bg-black/60 p-5 border-t border-gray-700 animate-in slide-in-from-top-2">
+                                <UserCommercialIntelligencePanel userId={user.id} />
                             </div>
                         )}
                     </div>

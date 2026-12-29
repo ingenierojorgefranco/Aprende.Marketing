@@ -38,52 +38,53 @@ export const HostingOfferCountdownBanner: React.FC = () => {
             <Clock className="w-5 h-5 text-[#FF5A1F] shrink-0" />
             <span>Oferta Especial Plan PRO</span>
           </div>
-          <p className="text-sm sm:text-base text-zinc-200 mt-1">
+          <p className="text-sm text-zinc-200 mt-1 leading-snug">
             Válida hasta el{' '}
-            <strong className="text-amber-300 font-bold">{countdown.formattedDeadline}</strong>
-            {' · '}Termina en
+            <strong className="text-amber-300 font-bold whitespace-nowrap">{countdown.formattedDeadline}</strong>
+            {' · '}
+            <span className="whitespace-nowrap">Termina en</span>
           </p>
         </div>
 
         <div
-          className="flex items-start gap-2 sm:gap-2.5 tabular-nums shrink-0"
+          className="flex items-start gap-2 tabular-nums shrink-0"
           aria-label={`La oferta termina en ${countdown.days} días, ${countdown.hours} horas, ${countdown.minutes} minutos y ${countdown.seconds} segundos`}
         >
           {showDays && (
             <>
               <div className="flex flex-col items-center">
-                <div className="min-w-[50px] sm:min-w-[56px] h-12 sm:h-14 px-2 rounded-xl bg-[#242022] border border-white/15 flex items-center justify-center text-2xl sm:text-[1.7rem] font-extrabold text-white shadow-inner">
+                <div className="min-w-[46px] sm:min-w-[52px] h-12 sm:h-[3.25rem] px-2 rounded-xl bg-[#242022] border border-white/15 flex items-center justify-center text-xl sm:text-2xl font-extrabold text-white shadow-inner">
                   {pad2(countdown.days)}
                 </div>
-                <span className="text-xs sm:text-sm font-medium text-zinc-300 mt-1">días</span>
+                <span className="text-xs font-medium text-zinc-300 mt-1">días</span>
               </div>
               <span className="text-[#FF5A1F] font-black text-xl pt-2.5">:</span>
             </>
           )}
 
           <div className="flex flex-col items-center">
-            <div className="min-w-[50px] sm:min-w-[56px] h-12 sm:h-14 px-2 rounded-xl bg-[#242022] border border-white/15 flex items-center justify-center text-2xl sm:text-[1.7rem] font-extrabold text-white shadow-inner">
+            <div className="min-w-[46px] sm:min-w-[52px] h-12 sm:h-[3.25rem] px-2 rounded-xl bg-[#242022] border border-white/15 flex items-center justify-center text-xl sm:text-2xl font-extrabold text-white shadow-inner">
               {pad2(countdown.hours)}
             </div>
-            <span className="text-xs sm:text-sm font-medium text-zinc-300 mt-1">hrs</span>
+            <span className="text-xs font-medium text-zinc-300 mt-1">hrs</span>
           </div>
 
           <span className="text-[#FF5A1F] font-black text-xl pt-2.5">:</span>
 
           <div className="flex flex-col items-center">
-            <div className="min-w-[50px] sm:min-w-[56px] h-12 sm:h-14 px-2 rounded-xl bg-[#242022] border border-white/15 flex items-center justify-center text-2xl sm:text-[1.7rem] font-extrabold text-white shadow-inner">
+            <div className="min-w-[46px] sm:min-w-[52px] h-12 sm:h-[3.25rem] px-2 rounded-xl bg-[#242022] border border-white/15 flex items-center justify-center text-xl sm:text-2xl font-extrabold text-white shadow-inner">
               {pad2(countdown.minutes)}
             </div>
-            <span className="text-xs sm:text-sm font-medium text-zinc-300 mt-1">min</span>
+            <span className="text-xs font-medium text-zinc-300 mt-1">min</span>
           </div>
 
           <span className="text-[#FF5A1F] font-black text-xl pt-2.5">:</span>
 
           <div className="flex flex-col items-center">
-            <div className="min-w-[50px] sm:min-w-[56px] h-12 sm:h-14 px-2 rounded-xl bg-[#242022] border border-white/15 flex items-center justify-center text-2xl sm:text-[1.7rem] font-extrabold text-white shadow-inner">
+            <div className="min-w-[46px] sm:min-w-[52px] h-12 sm:h-[3.25rem] px-2 rounded-xl bg-[#242022] border border-white/15 flex items-center justify-center text-xl sm:text-2xl font-extrabold text-white shadow-inner">
               {pad2(countdown.seconds)}
             </div>
-            <span className="text-xs sm:text-sm font-medium text-zinc-300 mt-1">seg</span>
+            <span className="text-xs font-medium text-zinc-300 mt-1">seg</span>
           </div>
         </div>
       </div>

@@ -29,6 +29,13 @@ import {
     validateAndNormalizeTrackingPayload
 } from '../trackingConfigUtils.js';
 import { resolveAdminUserCommercialRowStatus } from '../adminUserRowStatus.js';
+import {
+    getBiHostingFunnel,
+    getBiHostingEngagement,
+    getBiHostingAttribution
+} from '../biHostingService.js';
+import { BiValidationError } from '../biReportingService.js';
+import { getAdminUserCommercialIntelligence } from '../adminCommercialIntelligenceService.js';
 
 const router = express.Router();
 
@@ -251,6 +258,68 @@ router.put('/users/:id/commercial-tracking/dreamhost-operations/:operationId', a
         res.json(result);
     } catch (e) {
         return handleCommercialTrackingError(res, e, 'updateDreamhostOperation', id);
+    }
+});
+
+// ======================================================
+//  CENTRO DE INTELIGENCIA COMERCIAL (/hosting y /oferta)
+//  Solo lectura, exclusivo Admin (protegido por authMiddleware + adminMiddleware)
+// ======================================================
+
+const handleCommercialIntelligenceError = (res, err, contextLabel) => {
+    if (err instanceof BiValidationError || err?.name === 'BiValidationError') {
+        return res.status(err.statusCode || 400).json({
+            error: err.message,
+            code: err.code || 'BI_VALIDATION_ERROR'
+        });
+    }
+    console.error(`[AdminCommercialIntelligence] Error en ${contextLabel}:`, err?.code || err?.message);
+    return res.status(500).json({
+        error: 'Error al consultar la inteligencia comercial.',
+        code: 'COMMERCIAL_INTELLIGENCE_INTERNAL_ERROR'
+    });
+};
+
+router.get('/commercial-intelligence/hosting/funnel', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, private');
+    try {
+        const data = await getBiHostingFunnel(req.query, pool);
+        return res.json(data);
+    } catch (e) {
+        return handleCommercialIntelligenceError(res, e, 'hosting/funnel');
+    }
+});
+
+router.get('/commercial-intelligence/hosting/engagement', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, private');
+    try {
+        const data = await getBiHostingEngagement(req.query, pool);
+        return res.json(data);
+    } catch (e) {
+        return handleCommercialIntelligenceError(res, e, 'hosting/engagement');
+    }
+});
+
+router.get('/commercial-intelligence/hosting/attribution', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, private');
+    try {
+        const data = await getBiHostingAttribution(req.query, pool);
+        return res.json(data);
+    } catch (e) {
+        return handleCommercialIntelligenceError(res, e, 'hosting/attribution');
+    }
+});
+
+router.get('/users/:id/commercial-intelligence', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, private');
+    try {
+        const data = await getAdminUserCommercialIntelligence(req.params.id, req.query, pool);
+        if (!data) {
+            return res.status(404).json({ error: 'Usuario no encontrado', code: 'USER_NOT_FOUND' });
+        }
+        return res.json(data);
+    } catch (e) {
+        return handleCommercialIntelligenceError(res, e, `users/${req.params.id}/commercial-intelligence`);
     }
 });
 
